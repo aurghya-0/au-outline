@@ -142,6 +142,22 @@ describe("inline semantic highlighting", () => {
     expect(texts("see (https://example.com/Dec%2027) Dec 27")).toEqual(["Dec 27"]);
   });
 
+  it("recognises localized month and weekday names with the locale option", () => {
+    const de = tokenize("Dezember 28 Montag 9am", { locale: "de-DE" });
+    expect(de.map((s) => ["Dezember 28 Montag 9am".slice(s.start, s.end), s.kind])).toEqual([
+      ["Dezember 28", "date"],
+      ["Montag", "date"],
+      ["9am", "time"],
+    ]);
+    const fr = tokenize("28 décembre lundi", { locale: "fr-FR" });
+    expect(fr.map((s) => ["28 décembre lundi".slice(s.start, s.end), s.kind])).toEqual([
+      ["28 décembre", "date"],
+      ["lundi", "date"],
+    ]);
+    // English still works when the UI locale is not English.
+    expect(texts("Dec 27")).toEqual(["Dec 27"]);
+  });
+
   it("returns spans in ascending non-overlapping order", () => {
     const text = "do #todo 2026-12-28 09:30 !Dec 27 9am 2025-02-29 #done";
     const spans = tokenize(text);

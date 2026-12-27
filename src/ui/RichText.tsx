@@ -1,0 +1,91 @@
+import { useMemo } from "react";
+import type { ReactNode } from "react";
+import type { HighlightKind } from "../model/highlight";
+import { parseRichText } from "../model/richText";
+import { openExternalUrl } from "../openUrl";
+
+export interface RichTokenClick {
+  kind: HighlightKind;
+  /** Offsets in the original row text. */
+  start: number;
+  end: number;
+  text: string;
+}
+
+interface RichTextProps {
+  text: string;
+  onTokenClick?: (token: RichTokenClick) => void;
+}
+
+export function RichText({ text, onTokenClick }: RichTextProps) {
+  const segments = useMemo(() => parseRichText(text), [text]);
+  return (
+    <>
+      {segments.map((seg, index) => {
+        let node: ReactNode = seg.text;
+        if (seg.semanticClass && seg.semanticKind) {
+          const kind = seg.semanticKind;
+          const token = {
+            kind,
+            start: seg.sourceStart,
+            end: seg.sourceStart + seg.text.length,
+            text: seg.text,
+          };
+          node = onTokenClick ? (
+            <span
+              className={`${seg.semanticClass} tok-clickable`}
+              role="button"
+              tabIndex={0}
+              title={`Edit ${kind}: ${seg.text}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onTokenClick(token);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onTokenClick(token);
+                }
+              }}
+            >
+              {seg.text}
+            </span>
+          ) : (
+            <span className={seg.semanticClass}>{seg.text}</span>
+          );
+        }
+        if (seg.code) node = <code className="md-code">{node}</code>;
+        if (seg.strike) node = <s>{node}</s>;
+        if (seg.italic) node = <em>{node}</em>;
+        if (seg.bold) node = <strong>{node}</strong>;
+        if (seg.link) {
+          const href = seg.link;
+          node = (
+            <a
+              className="md-link"
+              href={href}
+              title={href}
+              rel="noopener noreferrer"
+              target="_blank"
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                void openExternalUrl(href);
+              }}
+            >
+              {node}
+            </a>
+          );
+        }
+        return <span key={`${index}:${seg.sourceStart}`}>{node}</span>;
+      })}
+    </>
+  );
+}

@@ -8,7 +8,8 @@ import type { FlattenFlags } from "../model/flatten";
 import { newId } from "../model/id";
 import { compareSiblings, MAX_RANK_LENGTH, rankBetween, ranksBetween } from "../model/ranks";
 import { OutlineState } from "../model/state";
-import type { NodeId, NodeState, Row } from "../model/types";
+import { parseTodoStatus } from "../model/types";
+import type { NodeId, NodeState, Row, TodoStatus } from "../model/types";
 
 export interface InsertNodeOptions {
   parentId: NodeId | null;
@@ -52,6 +53,7 @@ export class OutlineStore {
   readonly state = new OutlineState();
   readonly #nodes: LoroMap;
   readonly #texts: LoroMap;
+  readonly #status: LoroMap;
   readonly #meta: LoroMap;
   readonly #undo: UndoManager;
   readonly #listeners = new Set<() => void>();
@@ -71,9 +73,12 @@ export class OutlineStore {
     this.doc = doc;
     this.#nodes = doc.getMap("nodes");
     this.#texts = doc.getMap("text");
+    this.#status = doc.getMap("status");
     this.#meta = doc.getMap("meta");
     const initial = this.#nodes.getShallowValue();
     for (const id in initial) this.state.applyNode(id, initial[id]);
+    const initialStatus = this.#status.getShallowValue();
+    for (const id in initialStatus) this.state.applyStatus(id, initialStatus[id]);
     this.#undo = new UndoManager(doc, { mergeInterval: 0, maxUndoSteps: 500 });
     this.#unsubscribe = doc.subscribe((batch) => this.#onEvents(batch));
   }
@@ -107,6 +112,51 @@ export class OutlineStore {
   title(): string {
     const t = this.#meta.get("title");
     return typeof t === "string" ? t : "";
+  }
+
+  statusOf(id: NodeId): TodoStatus | null {
+    return this.state.isLive(id) ? (this.state.status.get(id) ?? null) : null;
+  }
+
+  setStatus(id: NodeId, status: TodoStatus | null): boolean {
+    if (!this.state.isLive(id)) return false;
+    if (status !== null && parseTodoStatus(status) === null) return false;
+    const current = this.state.status.get(id) ?? null;
+    if (current === status) return false;
+    if (status === null) this.#status.delete(id);
+    else this.#status.set(id, status);
+    this.#commit();
+    return true;
+  }
+
+  /** none → todo → doing → done → none */
+  cycleStatus(id: NodeId): TodoStatus | null {
+    const current = this.statusOf(id);
+    const next: TodoStatus | null =
+      current === null ? "todo" : current === "todo" ? "doing" : current === "doing" ? "done" : null;
+    return this.setStatus(id, next) ? next : current;
+  }
+
+  /** Advance every selected root to the next status in one undo step. */
+  cycleStatusMany(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (const id of roots) {
+        const current = this.statusOf(id);
+        const next: TodoStatus | null =
+          current === null
+            ? "todo"
+            : current === "todo"
+              ? "doing"
+              : current === "doing"
+                ? "done"
+                : null;
+        if (this.setStatus(id, next)) changed = true;
+      }
+      return changed;
+    });
   }
 
   /** Any change: text, metadata, structure, zoom. */
@@ -550,6 +600,160 @@ export class OutlineStore {
     return null;
   }
 
+  /** Selected ids in order, dropping deleted ids and any node whose selected ancestor covers it. */
+  selectedRoots(ids: readonly NodeId[]): NodeId[] {
+    const seen = new Set<NodeId>();
+    const live: NodeId[] = [];
+    for (const id of ids) {
+      if (seen.has(id) || !this.state.isLive(id)) continue;
+      seen.add(id);
+      live.push(id);
+    }
+    if (seen.size <= 1) return live;
+    return live.filter((id) => {
+      let cur = this.liveParentOf(this.state.nodes.get(id)!);
+      let guard = 0;
+      while (cur !== null && guard++ < 100_000) {
+        if (seen.has(cur)) return false;
+        const n = this.state.liveNode(cur);
+        if (!n) break;
+        cur = this.liveParentOf(n);
+      }
+      return true;
+    });
+  }
+
+  #grouped(fn: () => boolean): boolean {
+    this.#undo.groupStart();
+    let changed = false;
+    try {
+      changed = fn();
+    } finally {
+      this.#undo.groupEnd();
+    }
+    return changed;
+  }
+
+  /** Indent selected roots; contiguous siblings all become children of the preceding sibling. */
+  indentMany(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (const id of roots) if (this.indent(id)) changed = true;
+      return changed;
+    });
+  }
+
+  outdentMany(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (let i = roots.length - 1; i >= 0; i--) if (this.outdent(roots[i]!)) changed = true;
+      return changed;
+    });
+  }
+
+  moveUpMany(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (const id of roots) if (this.moveUp(id)) changed = true;
+      return changed;
+    });
+  }
+
+  moveDownMany(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (let i = roots.length - 1; i >= 0; i--) if (this.moveDown(roots[i]!)) changed = true;
+      return changed;
+    });
+  }
+
+  toggleCollapseMany(ids: readonly NodeId[], collapsed?: boolean): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    const target =
+      collapsed ??
+      roots.some((id) => {
+        const n = this.state.liveNode(id);
+        return n !== undefined && !n.collapsed;
+      });
+    return this.#grouped(() => {
+      let changed = false;
+      for (const id of roots) if (this.toggleCollapse(id, target)) changed = true;
+      return changed;
+    });
+  }
+
+  removeSubtrees(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (const id of roots) if (this.removeSubtree(id)) changed = true;
+      return changed;
+    });
+  }
+
+  /** Move selected roots relative to a target row (drag-and-drop); one transaction. */
+  dropNodes(ids: readonly NodeId[], targetId: NodeId, position: "before" | "after" | "inside"): boolean {
+    const target = this.state.liveNode(targetId);
+    if (!target) return false;
+    const roots = this.selectedRoots(ids).filter((id) => id !== targetId);
+    if (roots.length === 0) return false;
+    const rootSet = new Set(roots);
+    for (const root of roots) {
+      if (this.#isAncestorOf(root, targetId)) return false;
+    }
+    let parentId: NodeId | null;
+    let remaining: NodeId[];
+    let index: number;
+    if (position === "inside") {
+      if (rootSet.has(targetId)) return false;
+      parentId = targetId;
+      remaining = [...this.state.liveChildren(targetId)].filter((id) => !rootSet.has(id));
+      index = remaining.length;
+    } else {
+      parentId = this.liveParentOf(target);
+      const siblings = [...this.state.liveChildren(parentId)];
+      remaining = siblings.filter((id) => !rootSet.has(id));
+      const tIdx = remaining.indexOf(targetId);
+      if (tIdx < 0) return false;
+      index = position === "before" ? tIdx : tIdx + 1;
+    }
+    if (parentId !== null && roots.some((root) => this.#isAncestorOf(root, parentId))) return false;
+
+    const prevRank = index > 0 ? this.state.nodes.get(remaining[index - 1]!)!.rank : null;
+    const nextRank = index < remaining.length ? this.state.nodes.get(remaining[index]!)!.rank : null;
+    let newRanks = ranksBetween(prevRank, nextRank, roots.length);
+    const needsRebalance =
+      newRanks.some((r) => r.length > MAX_RANK_LENGTH) ||
+      (prevRank !== null && nextRank !== null && prevRank >= nextRank);
+    if (needsRebalance) {
+      const total = remaining.length + roots.length;
+      const keys = ranksBetween(null, null, total);
+      remaining.forEach((sid, i) => {
+        const targetIdx = i < index ? i : i + roots.length;
+        this.#setNode(sid, { ...this.state.nodes.get(sid)!, rank: keys[targetIdx]! });
+      });
+      newRanks = roots.map((_, i) => keys[index + i]!);
+    }
+    roots.forEach((id, i) => {
+      this.#setNode(id, { ...this.state.nodes.get(id)!, parentId, rank: newRanks[i]! });
+    });
+    if (position === "inside" && target.collapsed) {
+      this.#setNode(targetId, { ...this.state.nodes.get(targetId)!, collapsed: false });
+    }
+    this.#commitPatched(() => this.#invalidateRows());
+    return true;
+  }
+
   /** Insert clipboard/pasted subtrees under parentId, after afterId (or at the end). */
   pasteNodes(parentId: NodeId | null, afterId: NodeId | null, roots: readonly ClipboardNode[]): NodeId[] {
     const rootIds = this.#insertSiblingRoots(parentId, afterId, roots);
@@ -688,6 +892,12 @@ export class OutlineStore {
           touched.add(id);
         }
         structural = true;
+        changed = true;
+      } else if (e.diff.type === "map" && e.target === this.#status.id) {
+        for (const id in e.diff.updated) {
+          this.state.applyStatus(id, e.diff.updated[id]);
+          touched.add(id);
+        }
         changed = true;
       } else {
         if (e.diff.type === "text") {

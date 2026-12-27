@@ -1,14 +1,23 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { ClipboardEvent, KeyboardEvent, MutableRefObject, ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { ClipboardEvent, DragEvent, KeyboardEvent, MutableRefObject } from "react";
 import { SUBTREE_MIME } from "../model/clipboard";
-import { tokenize } from "../model/highlight";
 import type { NodeId } from "../model/types";
+import {
+  collectScheduledReminders,
+  findDueReminder,
+  nextReminderDue,
+} from "../remindersScheduler";
+import type { ScheduledReminder } from "../remindersScheduler";
 import { OutlineSearch } from "../search/search";
 import type { SearchHit } from "../search/search";
 import type { OutlineStore } from "../store/outlineStore";
+import { RichText } from "./RichText";
+import type { RichTokenClick } from "./RichText";
 import { RowEditor } from "./RowEditor";
 import type { CaretRequest, EditorApi } from "./RowEditor";
+import { StatusButton } from "./StatusButton";
+import { TokenEditor } from "./TokenEditor";
 
 interface OutlineViewProps {
   store: OutlineStore;
@@ -17,7 +26,10 @@ interface OutlineViewProps {
   /** Set on mount so App can move focus from the title into the outline. */
   focusRef?: MutableRefObject<(() => void) | null>;
   onFlushSave: () => void;
+  onReminder?: (reminder: ScheduledReminder) => void;
 }
+
+type DropPosition = "before" | "after" | "inside";
 
 function HighlightedText({
   text,
@@ -43,44 +55,31 @@ function RowText({
   store,
   id,
   onFocus,
+  onTokenClick,
 }: {
   store: OutlineStore;
   id: NodeId;
-  onFocus: () => void;
+  onFocus: (shiftKey: boolean) => void;
+  onTokenClick: (token: RichTokenClick) => void;
 }) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
-  const highlighted = useMemo<ReactNode>(() => {
-    const spans = tokenize(text);
-    if (spans.length === 0) return text;
-    const parts: ReactNode[] = [];
-    let pos = 0;
-    for (const span of spans) {
-      if (span.start > pos) parts.push(text.slice(pos, span.start));
-      parts.push(
-        <span key={span.start} className={span.className}>
-          {text.slice(span.start, span.end)}
-        </span>,
-      );
-      pos = span.end;
-    }
-    if (pos < text.length) parts.push(text.slice(pos));
-    return <>{parts}</>;
-  }, [text]);
   return (
     <div
       className="row-text"
       onMouseDown={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest("a, .tok-clickable")) return;
         e.preventDefault();
-        onFocus();
+        onFocus(e.shiftKey);
       }}
     >
-      {highlighted}
+      <RichText text={text} onTokenClick={onTokenClick} />
     </div>
   );
 }
 
-export function OutlineView({ store, commitRef, focusRef, onFlushSave }: OutlineViewProps) {
+export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminder }: OutlineViewProps) {
   const subscribeStructure = useCallback((cb: () => void) => store.subscribeStructure(cb), [store]);
   const structVersion = useSyncExternalStore(subscribeStructure, () => store.structureVersion());
 
@@ -98,8 +97,26 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
   const [searchActive, setSearchActive] = useState(0);
   const searchIndexRef = useRef<OutlineSearch | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const selectionAnchorRef = useRef<NodeId | null>(null);
+  const selectionFocusRef = useRef<NodeId | null>(null);
+  const [selectionAnchor, setSelectionAnchor] = useState<NodeId | null>(null);
+  const [selectionFocus, setSelectionFocus] = useState<NodeId | null>(null);
+  const [tokenEdit, setTokenEdit] = useState<{ rowId: NodeId; token: RichTokenClick } | null>(null);
+  const dragSourceRef = useRef<NodeId | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: NodeId; position: DropPosition } | null>(null);
 
   const rows = store.rows();
+  let selectedIds: NodeId[] = [];
+  if (selectionAnchor !== null && selectionFocus !== null) {
+    const a = rows.findIndex((r) => r.id === selectionAnchor);
+    const b = rows.findIndex((r) => r.id === selectionFocus);
+    if (a >= 0 && b >= 0) {
+      selectedIds = rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((r) => r.id);
+    }
+  }
+  const selectedIdsRef = useRef<NodeId[]>(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  const selectedSet = new Set(selectedIds);
   const rowCount = rows.length;
   const showingSearch = searchOpen && searchQuery.trim() !== "" && searchSearched;
   const itemCount = showingSearch ? searchResults.length : rows.length;
@@ -141,6 +158,44 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
       if (searchIndexRef.current === index) searchIndexRef.current = null;
     };
   }, [store]);
+
+  useEffect(() => {
+    if (!onReminder) return;
+    let disposed = false;
+    let timer: number | null = null;
+    const fired = new Set<string>();
+    const schedule = (ms: number) => {
+      if (disposed) return;
+      clearTimeout(timer ?? undefined);
+      timer = window.setTimeout(scan, Math.max(25, Math.min(ms, 60_000)));
+    };
+    const scan = () => {
+      if (disposed) return;
+      timer = null;
+      const index = searchIndexRef.current;
+      if (!index || !index.isReady()) {
+        schedule(250);
+        return;
+      }
+      const now = new Date();
+      const reminders = collectScheduledReminders(index.textEntries(), now);
+      let due = findDueReminder(reminders, now, fired);
+      while (due) {
+        fired.add(due.key);
+        onReminder(due.reminder);
+        due = findDueReminder(reminders, now, fired);
+      }
+      const next = nextReminderDue(reminders, now);
+      schedule(next ? next.getTime() - now.getTime() + 50 : 60_000);
+    };
+    const unsubscribe = store.subscribe(() => schedule(400));
+    schedule(250);
+    return () => {
+      disposed = true;
+      unsubscribe();
+      clearTimeout(timer ?? undefined);
+    };
+  }, [onReminder, store]);
 
   const openSearch = useCallback(() => {
     if (searchOpen) {
@@ -259,16 +314,36 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
     return () => window.removeEventListener("keydown", onKey);
   }, [openSearch]);
 
-  const focusNode = useCallback((id: NodeId, caret?: { offset?: number; column?: number }) => {
-    columnRef.current = caret?.column ?? null;
-    if (focusedIdRef.current === id && apiRef.current) {
-      apiRef.current.applyCaret(caret ?? {});
-      return;
+  const clearSelection = useCallback(() => {
+    if (selectionAnchorRef.current !== null || selectionFocusRef.current !== null) {
+      selectionAnchorRef.current = null;
+      selectionFocusRef.current = null;
+      setSelectionAnchor(null);
+      setSelectionFocus(null);
     }
-    caretRef.current = { id, ...(caret ?? {}) };
-    focusedIdRef.current = id;
-    setFocusedId(id);
   }, []);
+
+  const setSelectionRange = useCallback((anchor: NodeId, focus: NodeId) => {
+    selectionAnchorRef.current = anchor;
+    selectionFocusRef.current = focus;
+    setSelectionAnchor(anchor);
+    setSelectionFocus(focus);
+  }, []);
+
+  const focusNode = useCallback(
+    (id: NodeId, caret?: { offset?: number; column?: number }, preserveSelection = false) => {
+      if (!preserveSelection) clearSelection();
+      columnRef.current = caret?.column ?? null;
+      if (focusedIdRef.current === id && apiRef.current) {
+        apiRef.current.applyCaret(caret ?? {});
+        return;
+      }
+      caretRef.current = { id, ...(caret ?? {}) };
+      focusedIdRef.current = id;
+      setFocusedId(id);
+    },
+    [clearSelection],
+  );
 
   const zoomInto = useCallback(
     (id: NodeId) => {
@@ -333,38 +408,131 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
     [store, focusNode],
   );
 
-  const copyNode = useCallback(
-    (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => {
-      e.preventDefault();
-      e.clipboardData.setData(SUBTREE_MIME, store.subtreeJson([id]));
-      e.clipboardData.setData("text/plain", store.markdown([id]));
+  const clipboardRoots = useCallback(
+    (id: NodeId): NodeId[] => {
+      const selected = selectedIdsRef.current;
+      const ids = selected.length > 1 && selected.includes(id) ? selected : [id];
+      return store.selectedRoots(ids);
     },
     [store],
   );
 
-  const removeSubtreeAndFocus = useCallback(
-    (id: NodeId) => {
+  const copyNode = useCallback(
+    (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => {
+      e.preventDefault();
+      const roots = clipboardRoots(id);
+      if (roots.length === 0) return;
+      e.clipboardData.setData(SUBTREE_MIME, store.subtreeJson(roots));
+      e.clipboardData.setData("text/plain", store.markdown(roots));
+    },
+    [store, clipboardRoots],
+  );
+
+  const removeRootsAndFocus = useCallback(
+    (roots: readonly NodeId[]) => {
+      if (roots.length === 0) return;
       const before = store.rows();
-      const idx = before.findIndex((r) => r.id === id);
-      if (!store.removeSubtree(id)) return;
+      const idx = before.findIndex((r) => r.id === roots[0]);
+      if (!store.removeSubtrees(roots)) return;
+      clearSelection();
       const after = store.rows();
       if (after.length === 0) {
         focusedIdRef.current = null;
         setFocusedId(null);
         return;
       }
-      const next = after[Math.min(idx < 0 ? 0 : idx, after.length - 1)];
+      const next = after[Math.min(idx < 0 ? 0 : idx, after.length - 1)]!;
       focusNode(next.id, { offset: store.getText(next.id).length });
     },
-    [store, focusNode],
+    [store, focusNode, clearSelection],
   );
 
   const cutNode = useCallback(
     (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => {
       copyNode(e, id);
-      removeSubtreeAndFocus(id);
+      removeRootsAndFocus(clipboardRoots(id));
     },
-    [copyNode, removeSubtreeAndFocus],
+    [copyNode, clipboardRoots, removeRootsAndFocus],
+  );
+
+  const cycleStatus = useCallback(
+    (id: NodeId) => {
+      if (id === focusedIdRef.current) apiRef.current?.commit();
+      store.cycleStatus(id);
+    },
+    [store],
+  );
+
+  const applyTokenEdit = useCallback(
+    (rowId: NodeId, token: RichTokenClick, replacement: string) => {
+      const current = store.getText(rowId);
+      let start = token.start;
+      let end = token.end;
+      if (current.slice(start, end) !== token.text) {
+        const found = current.indexOf(token.text);
+        if (found < 0) return;
+        start = found;
+        end = found + token.text.length;
+      }
+      store.setText(rowId, current.slice(0, start) + replacement + current.slice(end));
+    },
+    [store],
+  );
+
+  const dragSelectedIds = useCallback((sourceId: NodeId): NodeId[] => {
+    const selected = selectedIdsRef.current;
+    return selected.length > 1 && selected.includes(sourceId) ? selected : [sourceId];
+  }, []);
+
+  const onRowDragStart = useCallback((e: DragEvent<HTMLElement>, id: NodeId) => {
+    apiRef.current?.commit();
+    // Blur first: moving a focused textarea in the DOM makes Chromium emit an
+    // empty input event that would otherwise clear the row's text.
+    const active = document.activeElement as HTMLElement | null;
+    if (active?.tagName === "TEXTAREA") active.blur();
+    dragSourceRef.current = id;
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", id);
+  }, []);
+
+  const onRowDragEnd = useCallback(() => {
+    dragSourceRef.current = null;
+    setDropTarget(null);
+  }, []);
+
+  const onRowDragOver = useCallback((e: DragEvent<HTMLElement>, id: NodeId) => {
+    if (dragSourceRef.current === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    const rect = e.currentTarget.getBoundingClientRect();
+    const rel = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+    const position: DropPosition = rel < 0.3 ? "before" : rel > 0.7 ? "after" : "inside";
+    setDropTarget((prev) => (prev?.id === id && prev.position === position ? prev : { id, position }));
+    const viewport = viewportRef.current;
+    if (viewport) {
+      const vr = viewport.getBoundingClientRect();
+      const edge = 36;
+      if (e.clientY < vr.top + edge) viewport.scrollBy({ top: -18 });
+      else if (e.clientY > vr.bottom - edge) viewport.scrollBy({ top: 18 });
+    }
+  }, []);
+
+  const onRowDrop = useCallback(
+    (e: DragEvent<HTMLElement>, targetId: NodeId) => {
+      e.preventDefault();
+      const sourceId = dragSourceRef.current;
+      const position = dropTarget?.id === targetId ? dropTarget.position : "after";
+      dragSourceRef.current = null;
+      setDropTarget(null);
+      if (sourceId === null) return;
+      apiRef.current?.commit();
+      const ids = dragSelectedIds(sourceId);
+      if (store.dropNodes(ids, targetId, position)) {
+        clearSelection();
+        requestAnimationFrame(() => apiRef.current?.applyCaret({}));
+      }
+    },
+    [store, dropTarget, dragSelectedIds, clearSelection],
   );
 
   const pasteNode = useCallback(
@@ -384,10 +552,13 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key;
       const flush = () => apiRef.current?.commit();
+      const selectedNow = selectedIdsRef.current;
+      const bulk = selectedNow.length > 1 ? selectedNow : null;
 
       if (mod && key.toLowerCase() === "z") {
         e.preventDefault();
         flush();
+        clearSelection();
         if (e.shiftKey) store.redo();
         else store.undo();
         return;
@@ -395,13 +566,22 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
       if (mod && key.toLowerCase() === "y") {
         e.preventDefault();
         flush();
+        clearSelection();
         store.redo();
+        return;
+      }
+      if (mod && e.shiftKey && key === "Enter") {
+        e.preventDefault();
+        flush();
+        if (bulk) store.cycleStatusMany(bulk);
+        else cycleStatus(id);
         return;
       }
       if (mod && key === "Enter") {
         e.preventDefault();
         flush();
-        store.toggleCollapse(id);
+        if (bulk) store.toggleCollapseMany(bulk);
+        else store.toggleCollapse(id);
         return;
       }
       if (mod && (key === "]" || key === "[")) {
@@ -414,7 +594,8 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
       if (mod && e.shiftKey && key === "Backspace") {
         e.preventDefault();
         flush();
-        deleteNodeFocused(id);
+        if (bulk) removeRootsAndFocus(store.selectedRoots(bulk));
+        else deleteNodeFocused(id);
         return;
       }
       if (key === "Enter" && !e.shiftKey) {
@@ -437,14 +618,20 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
       if (key === "Tab") {
         e.preventDefault();
         flush();
-        if (e.shiftKey) store.outdent(id);
+        if (bulk) {
+          if (e.shiftKey) store.outdentMany(bulk);
+          else store.indentMany(bulk);
+        } else if (e.shiftKey) store.outdent(id);
         else store.indent(id);
         return;
       }
       if ((e.altKey || e.metaKey) && e.shiftKey && (key === "ArrowUp" || key === "ArrowDown")) {
         e.preventDefault();
         flush();
-        if (key === "ArrowUp") store.moveUp(id);
+        if (bulk) {
+          if (key === "ArrowUp") store.moveUpMany(bulk);
+          else store.moveDownMany(bulk);
+        } else if (key === "ArrowUp") store.moveUp(id);
         else store.moveDown(id);
         return;
       }
@@ -454,6 +641,35 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
         const res = store.backspaceAtStart(id);
         if (res) focusNode(res.targetId, { offset: res.offset });
         return;
+      }
+      if (
+        e.shiftKey &&
+        !mod &&
+        !e.altKey &&
+        (key === "ArrowUp" || key === "ArrowDown") &&
+        el.selectionStart === el.selectionEnd
+      ) {
+        const up = key === "ArrowUp";
+        const before = el.value.slice(0, el.selectionStart);
+        const after = el.value.slice(el.selectionStart);
+        const atBoundary = up ? !before.includes("\n") : !after.includes("\n");
+        if (atBoundary) {
+          e.preventDefault();
+          flush();
+          const currentRows = store.rows();
+          const anchor = selectionAnchorRef.current ?? id;
+          const currentFocus = selectionFocusRef.current ?? id;
+          const focusIdx = currentRows.findIndex((r) => r.id === currentFocus);
+          const baseIdx =
+            focusIdx >= 0 ? focusIdx : currentRows.findIndex((r) => r.id === id);
+          if (baseIdx < 0) return;
+          const nextIdx = Math.max(0, Math.min(currentRows.length - 1, baseIdx + (up ? -1 : 1)));
+          const target = currentRows[nextIdx];
+          if (!target) return;
+          setSelectionRange(anchor, target.id);
+          virtualizer.scrollToIndex(nextIdx, { align: "auto" });
+          return;
+        }
       }
       if ((key === "ArrowUp" || key === "ArrowDown") && el.selectionStart === el.selectionEnd) {
         const up = key === "ArrowUp";
@@ -489,7 +705,7 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
         return;
       }
     },
-    [store, focusNode, zoomInto, zoomOut, deleteNodeFocused],
+    [store, focusNode, zoomInto, zoomOut, deleteNodeFocused, clearSelection, cycleStatus, removeRootsAndFocus, setSelectionRange, virtualizer],
   );
 
   // Keep the focused row rendered and scrolled into view.
@@ -540,7 +756,7 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
             className="search-input"
             type="text"
             aria-label="Search outline"
-            placeholder="Search rows…"
+            placeholder="Search rows… (status:todo has:reminder due:today)"
             spellCheck={false}
             autoComplete="off"
             value={searchQuery}
@@ -619,7 +835,7 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
                         <HighlightedText
                           text={hit.text}
                           matchIndex={hit.matchIndex}
-                          matchLength={searchQuery.trim().length}
+                          matchLength={hit.matchLength}
                         />
                       </button>
                     </div>
@@ -629,6 +845,17 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
               const row = rows[vi.index];
               if (!row) return null;
               const focused = row.id === focusedId;
+              const selected = selectedIds.length > 1 && selectedSet.has(row.id);
+              const drop =
+                dropTarget?.id === row.id ? `drop-${dropTarget.position}` : "";
+              const rowClass = [
+                "row",
+                focused ? "focused" : "",
+                selected ? "selected" : "",
+                drop,
+              ]
+                .filter(Boolean)
+                .join(" ");
               return (
                 <div
                   key={row.id}
@@ -638,11 +865,24 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
                   style={{ transform: `translateY(${vi.start}px)` }}
                 >
                   <div
-                    className={focused ? "row focused" : "row"}
+                    className={rowClass}
                     data-depth={row.depth}
                     data-testid="outline-row"
+                    data-selected={selected ? "true" : undefined}
                     style={{ paddingLeft: 8 + row.depth * 20 }}
+                    onDragOver={(e) => onRowDragOver(e, row.id)}
+                    onDrop={(e) => onRowDrop(e, row.id)}
                   >
+                    <span
+                      className="drag-handle"
+                      draggable
+                      aria-hidden="true"
+                      title="Drag to move"
+                      onDragStart={(e) => onRowDragStart(e, row.id)}
+                      onDragEnd={onRowDragEnd}
+                    >
+                      ⠿
+                    </span>
                     {row.hasChildren ? (
                       <button
                         type="button"
@@ -661,6 +901,7 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
                     ) : (
                       <span className="triangle-spacer" aria-hidden="true" />
                     )}
+                    <StatusButton store={store} id={row.id} onCycle={cycleStatus} />
                     <button
                       type="button"
                       className="bullet"
@@ -687,7 +928,20 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
                       <RowText
                         store={store}
                         id={row.id}
-                        onFocus={() => focusNode(row.id, { offset: store.getText(row.id).length })}
+                        onFocus={(shiftKey) => {
+                          if (shiftKey) {
+                            const anchor = selectionAnchorRef.current ?? focusedIdRef.current ?? row.id;
+                            setSelectionRange(anchor, row.id);
+                            focusNode(
+                              row.id,
+                              { offset: store.getText(row.id).length },
+                              true,
+                            );
+                          } else {
+                            focusNode(row.id, { offset: store.getText(row.id).length });
+                          }
+                        }}
+                        onTokenClick={(token) => setTokenEdit({ rowId: row.id, token })}
                       />
                     )}
                   </div>
@@ -696,6 +950,13 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave }: Outline
             })}
           </div>
         </div>
+      )}
+      {tokenEdit && (
+        <TokenEditor
+          token={tokenEdit.token}
+          onApply={(replacement) => applyTokenEdit(tokenEdit.rowId, tokenEdit.token, replacement)}
+          onClose={() => setTokenEdit(null)}
+        />
       )}
     </div>
   );

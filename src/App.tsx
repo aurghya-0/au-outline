@@ -1,16 +1,18 @@
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { initCrdt } from "./crdt";
 import { isTauri } from "./ipc";
 import { buildClipboardNodes, toOpml } from "./model/clipboard";
 import { newId } from "./model/id";
+import { detectImportFormat, MAX_IMPORT_BYTES, parseImport } from "./model/importers";
 import {
   IpcStorage,
   createOutline,
   emptyIndex,
   openOutline,
   readIndex,
+  readTextFile,
   writeIndex,
   writeTextFile,
 } from "./persistence";
@@ -22,6 +24,7 @@ import {
   writeSyncToken,
 } from "./settings";
 import type { AppSettings } from "./settings";
+import type { ScheduledReminder } from "./remindersScheduler";
 import { markInteractive, markStartup } from "./startup";
 import { OutlineSyncEngine, listRemoteOutlineIds } from "./sync/engine";
 import type { SyncStatus } from "./sync/engine";
@@ -115,6 +118,8 @@ export default function App() {
   const tokenRef = useRef<string | null>(null);
   const engineRef = useRef<OutlineSyncEngine | null>(null);
   const syncGenerationRef = useRef(0);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+  const importModeRef = useRef<"new" | "append">("new");
 
   const sessionOptions = useRef<SessionOptions>({
     onStatus: (s) => {
@@ -608,6 +613,116 @@ export default function App() {
     await discoverOutlines();
   }, [discoverOutlines]);
 
+  const handleReminder = useCallback(
+    (reminder: ScheduledReminder) => {
+      pushToast(`Reminder: ${reminder.nodeText}`);
+      try {
+        if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+          new Notification("au-outline reminder", { body: reminder.nodeText });
+        }
+      } catch {
+        // Notifications are best-effort; the in-app toast already fired.
+      }
+    },
+    [pushToast],
+  );
+
+  const importParsed = useCallback(
+    async (content: string, fileName: string, target: "new" | "append") => {
+      try {
+        const roots = parseImport(content, detectImportFormat(fileName));
+        if (roots.length === 0) throw new Error("no outline items found");
+        if (target === "append") {
+          const current = sessionRef.current;
+          if (!current) throw new Error("no outline is open");
+          commitRef.current?.();
+          const ids = current.store.pasteNodes(null, null, roots);
+          if (ids.length === 0) throw new Error("nothing imported");
+          void current.flush();
+          pushToast(`Imported ${ids.length} item${ids.length === 1 ? "" : "s"} into the outline`);
+          return;
+        }
+        const id = newId();
+        const outlineTitle = fileName.replace(/\.[^.]+$/, "").trim().slice(0, 200) || "Imported outline";
+        const token = ++openTokenRef.current;
+        commitRef.current?.();
+        setSession(null);
+        await closeCurrent();
+        const storage = storageRef.current;
+        const created = await createOutline(id, outlineTitle, storage, sessionOptions);
+        if (token !== openTokenRef.current) {
+          created.session.dispose();
+          created.store.close();
+          void storage.remove(id).catch(() => {});
+          return;
+        }
+        const ids = created.store.pasteNodes(null, null, roots);
+        if (ids.length === 0) {
+          created.session.dispose();
+          created.store.close();
+          void storage.remove(id).catch(() => {});
+          throw new Error("nothing imported");
+        }
+        await created.session.flush();
+        const latest = indexRef.current ?? emptyIndex();
+        const next: OutlineIndexFile = {
+          ...latest,
+          outlines: [...latest.outlines, { id, title: outlineTitle, updatedAt: Date.now() }],
+          lastOpenedId: id,
+        };
+        writeIndexSoon(next);
+        activate(created, next);
+        pushToast(`Imported ${ids.length} top-level item${ids.length === 1 ? "" : "s"}`);
+      } catch (e) {
+        pushToast(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [activate, closeCurrent, pushToast, sessionOptions, writeIndexSoon],
+  );
+
+  const importFile = useCallback(
+    async (file: File, target: "new" | "append") => {
+      if (file.size > MAX_IMPORT_BYTES) {
+        pushToast("Import failed: file is too large (limit 5 MB)");
+        return;
+      }
+      try {
+        const content = await file.text();
+        await importParsed(content, file.name, target);
+      } catch (e) {
+        pushToast(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [importParsed, pushToast],
+  );
+
+  const triggerImport = useCallback(
+    async (target: "new" | "append") => {
+      if (!isTauri) {
+        importModeRef.current = target;
+        const input = importInputRef.current;
+        if (input) {
+          input.value = "";
+          input.click();
+        }
+        return;
+      }
+      try {
+        const path = await open({
+          multiple: false,
+          filters: [{ name: "Outline", extensions: ["md", "markdown", "opml", "xml"] }],
+        });
+        if (!path || Array.isArray(path)) return;
+        const content = await readTextFile(path);
+        const name = path.split(/[\\/]/).pop() || "import.md";
+        await importParsed(content, name, target);
+      } catch (e) {
+        pushToast(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [importParsed, pushToast],
+  );
+
   const doExport = useCallback(async (format: ExportFormat) => {
     const current = sessionRef.current;
     if (!current) return;
@@ -719,6 +834,20 @@ export default function App() {
                 <option value="opml">OPML</option>
                 <option value="json">JSON</option>
               </select>
+              <select
+                className="export-select"
+                aria-label="Import outline"
+                value=""
+                onChange={(e) => {
+                  const value = e.target.value as "new" | "append" | "";
+                  e.target.value = "";
+                  if (value) void triggerImport(value);
+                }}
+              >
+                <option value="">Import…</option>
+                <option value="new">Markdown/OPML as new outline</option>
+                <option value="append">Append to open outline</option>
+              </select>
               <button
                 type="button"
                 className="topbar-button"
@@ -745,12 +874,26 @@ export default function App() {
                 ?
               </button>
             </header>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".md,.markdown,.opml,.xml,text/markdown,text/xml"
+                aria-label="Import file"
+                hidden
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  const target = importModeRef.current;
+                  e.target.value = "";
+                  if (file) void importFile(file, target);
+                }}
+              />
             <OutlineView
               key={session.id}
               store={session.store}
               commitRef={commitRef}
               focusRef={focusRef}
               onFlushSave={flushLocal}
+              onReminder={handleReminder}
             />
           </>
         ) : (

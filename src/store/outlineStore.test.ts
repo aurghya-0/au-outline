@@ -329,6 +329,124 @@ describe("OutlineStore editing", () => {
     expect(loaded.getText(b)).toBe("B");
   });
 
+  it("stores optional todo status in its own map and round-trips snapshots", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    expect(s.statusOf(a)).toBeNull();
+    expect(s.setStatus(a, "todo")).toBe(true);
+    expect(s.setStatus(a, "todo")).toBe(false);
+    expect(s.statusOf(a)).toBe("todo");
+    expect(s.cycleStatus(a)).toBe("doing");
+    expect(s.cycleStatus(a)).toBe("done");
+    expect(s.cycleStatus(a)).toBeNull();
+    expect(s.cycleStatus(a)).toBe("todo");
+    expect(s.setStatus(a, null)).toBe(true);
+    expect(s.setStatus(a, "nope" as never)).toBe(false);
+    expect(s.setStatus("missing", "todo")).toBe(false);
+    s.setStatus(a, "done");
+    expect(s.undo()).toBe(true);
+    expect(s.statusOf(a)).toBeNull();
+    expect(s.redo()).toBe(true);
+    expect(s.statusOf(a)).toBe("done");
+
+    const loaded = OutlineStore.load(s.save());
+    expect(loaded.statusOf(a)).toBe("done");
+    expect(loaded.getText(a)).toBe("A");
+    // Older shapes without the status map still load.
+    const bare = OutlineStore.create();
+    const b = bare.insertNode({ parentId: null, text: "B" })!;
+    expect(OutlineStore.load(bare.save()).statusOf(b)).toBeNull();
+  });
+
+  it("bulk indents, outdents, moves and deletes with one undo step", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    const b = s.insertNode({ parentId: null, text: "B" })!;
+    const c = s.insertNode({ parentId: null, text: "C" })!;
+    const d = s.insertNode({ parentId: null, text: "D" })!;
+    expect(s.indentMany([a])).toBe(false);
+    expect(s.indentMany([b, c])).toBe(true);
+    expect(outline(s)).toEqual(["A", "  B", "  C", "D"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "C", "D"]);
+
+    expect(s.moveDownMany([b, c])).toBe(true);
+    expect(outline(s)).toEqual(["A", "D", "B", "C"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "C", "D"]);
+
+    expect(s.moveUpMany([c, d])).toBe(true);
+    expect(outline(s)).toEqual(["A", "C", "D", "B"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "C", "D"]);
+
+    expect(s.indentMany([b, c, d])).toBe(true);
+    expect(outline(s)).toEqual(["A", "  B", "  C", "  D"]);
+    expect(s.outdentMany([b, c])).toBe(true);
+    expect(outline(s)).toEqual(["A", "  D", "B", "C"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "  B", "  C", "  D"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "C", "D"]);
+  });
+
+  it("drops selected roots before, after and inside targets with cycle protection", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    const b = s.insertNode({ parentId: null, text: "B" })!;
+    const b1 = s.insertNode({ parentId: b, text: "B1" })!;
+    const c = s.insertNode({ parentId: null, text: "C" })!;
+    const d = s.insertNode({ parentId: null, text: "D" })!;
+    expect(outline(s)).toEqual(["A", "B", "  B1", "C", "D"]);
+
+    expect(s.dropNodes([a, b], c, "after")).toBe(true);
+    expect(outline(s)).toEqual(["C", "A", "B", "  B1", "D"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "  B1", "C", "D"]);
+
+    expect(s.dropNodes([c], a, "inside")).toBe(true);
+    expect(outline(s)).toEqual(["A", "  C", "B", "  B1", "D"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "  B1", "C", "D"]);
+
+    expect(b1).toBeTruthy();
+    expect(s.dropNodes([b], b1, "inside")).toBe(false);
+    expect(s.dropNodes([b], b, "after")).toBe(false);
+    expect(s.dropNodes([b], d, "before")).toBe(true);
+    expect(outline(s)).toEqual(["A", "C", "B", "  B1", "D"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "  B1", "C", "D"]);
+
+    // Collapsed target expands when dropping inside.
+    s.toggleCollapse(b, true);
+    expect(outline(s)).toEqual(["A", "B", "C", "D"]);
+    expect(s.dropNodes([d], b, "inside")).toBe(true);
+    expect(outline(s)).toEqual(["A", "B", "  B1", "  D", "C"]);
+    expect(s.state.liveNode(b)!.collapsed).toBe(false);
+  });
+
+  it("collapses and removes selected roots as grouped undo", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    const a1 = s.insertNode({ parentId: a, text: "A1" })!;
+    const b = s.insertNode({ parentId: null, text: "B" })!;
+    s.insertNode({ parentId: b, text: "B1" });
+    expect(s.toggleCollapseMany([a, b], true)).toBe(true);
+    expect(outline(s)).toEqual(["A", "B"]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "  A1", "B", "  B1"]);
+    expect(s.removeSubtrees([a, b])).toBe(true);
+    expect(outline(s)).toEqual([]);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "  A1", "B", "  B1"]);
+    // Selecting both a parent and its child removes only the parent subtree once.
+    expect(s.selectedRoots([a, a1, b])).toEqual([a, b]);
+    expect(s.removeSubtrees([a, a1])).toBe(true);
+    expect(outline(s)).toEqual(["B", "  B1"]);
+    expect(s.state.isLive(a)).toBe(false);
+    expect(s.state.isLive(a1)).toBe(false);
+  });
+
   it("notifies subscribers on mutations, zoom and undo, and unsubscribes", () => {
     const s = OutlineStore.create();
     let calls = 0;

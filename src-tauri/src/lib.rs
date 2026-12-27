@@ -32,6 +32,38 @@ fn log_line(state: &Startup, stage: &str, extra: &str) {
 }
 
 #[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    if !allowed_external_url(&url) {
+        return Err("unsupported URL".into());
+    }
+    #[cfg(target_os = "windows")]
+    let result = std::process::Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", &url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let result = std::process::Command::new("open").arg(&url).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+    result.map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed_external_url;
+
+    #[test]
+    fn allows_only_web_and_mailto_urls() {
+        assert!(allowed_external_url("https://example.com/a"));
+        assert!(allowed_external_url("http://localhost:8787"));
+        assert!(allowed_external_url("mailto:a@example.com"));
+        assert!(!allowed_external_url("javascript:alert(1)"));
+        assert!(!allowed_external_url("data:text/html,hi"));
+        assert!(!allowed_external_url("https://example.com/a b"));
+        assert!(!allowed_external_url("https://example.com/\n"));
+    }
+}
+
+#[tauri::command]
 fn startup_mark(stage: String, frontend_ms: Option<f64>, state: State<'_, Startup>) -> u64 {
     let extra = match frontend_ms {
         Some(ms) => format!("frontend=+{ms:.1}ms"),
@@ -83,6 +115,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             startup_mark,
+            open_url,
             files::outline_open,
             files::outline_append,
             files::outline_compact,
@@ -90,6 +123,7 @@ pub fn run() {
             files::index_read,
             files::index_write,
             files::write_text_file,
+            files::read_text_file,
             files::settings_read,
             files::settings_write,
             files::outline_sync_read,

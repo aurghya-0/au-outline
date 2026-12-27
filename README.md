@@ -5,8 +5,11 @@ Local-first desktop outline editor in the spirit of Workflowy / Dynalist.
 - **Fast by construction**: Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows, incremental row cache.
 - **Multiple outlines** stored locally with crash-safe append logs and compacted snapshots.
 - **Optional sync** through a Cloudflare Worker + R2 bucket (single personal token, device shards + snapshots).
-- **Plain-text outlines** with subtree copy/cut/paste, zoom, search, undo/redo, Markdown / OPML / JSON export.
-- **Inline semantic highlighting** for dates, times, statuses (`todo` / `doing` / `done`) and `!` reminders.
+- **Outlines** with multi-row selection + bulk operations, drag-and-drop reorder, subtree copy/cut/paste, zoom, search, undo/redo, Markdown / OPML / JSON export.
+- **Simple rich text** via inline Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, safe `[text](url)` links) rendered on non-focused rows; the focused row stays raw text.
+- **Structured todo status** (`none → todo → doing → done`) stored in its own CRDT map.
+- **Inline semantic highlighting** for dates, times, statuses (`todo` / `doing` / `done`) and `!` reminders, with click-to-edit date/time pills, recurring `daily` / `weekly` reminders (`xN` for finite), and structured search (`status:todo`, `has:reminder`, `due:today`).
+- **Markdown / OPML import** as a new outline or appended at root, plus Markdown / OPML / JSON export.
 - **No account or server required** unless you enable sync. No telemetry.
 
 See [`docs/plan.md`](docs/plan.md) for architecture, data model, performance budgets, measurements, milestones and known limits.
@@ -59,8 +62,14 @@ cargo test
 | `Tab` / `Shift+Tab` | Indent under previous sibling / outdent |
 | `Alt+Shift+↑/↓` (mac: `Cmd+Shift+↑/↓`) | Move row among siblings |
 | `Ctrl/Cmd+Enter` | Collapse / expand row |
+| `Ctrl/Cmd+Shift+Enter` | Cycle status: none → todo → doing → done |
+| `Shift+↑/↓` or `Shift+click` | Select a contiguous range of rows for bulk operations |
+| `Tab` / `Shift+Tab` over a range | Bulk indent / outdent selected rows |
+| `Alt+Shift+↑/↓` over a range | Bulk move selected rows |
+| Drag the `⠿` handle | Move a row or selected range before / after / inside another row |
+| Click a date/time/reminder pill | Edit it in the date/time dialog |
 | `Ctrl/Cmd+]` / `Ctrl/Cmd+[` | Zoom into row / zoom out |
-| `Ctrl/Cmd+Shift+Backspace` | Delete row (clears text first when it has children) |
+| `Ctrl/Cmd+Shift+Backspace` | Delete row (clears text first when it has children); over a range deletes selected subtrees |
 | `Backspace` at row start | Merge into previous expanded row, or clear first row |
 | `↑` / `↓` | Move between rows with column memory; native inside multi-line rows |
 | `Ctrl/Cmd+Home` / `End` | First / last row |
@@ -69,7 +78,9 @@ cargo test
 | `Ctrl/Cmd+F` | Search the open outline (Enter jumps, Esc closes) |
 | `F1` | Shortcut help |
 
-Click a triangle to collapse/expand; click a bullet to zoom into that row. Inline semantic highlighting is presentational only — text stays plain and nothing extra is stored.
+Click a triangle to collapse/expand; click a bullet to zoom into that row. Inline markdown and semantic highlighting are presentational over plain text — the focused row always shows the source; no formatted-span CRDT is stored. Reminder chips fire an in-app toast while the app is open; markdown links open through the validated external opener.
+
+Import Markdown or OPML from the topbar **Import…** menu: choose *Markdown/OPML as new outline* or *Append to open outline*. Files are capped at 5 MB / 100k nodes / depth 200.
 
 ## Local data
 
@@ -112,7 +123,7 @@ Sync model: each outline is a Loro document; local updates are appended as immut
 
 ```text
 src/                     React + TypeScript frontend
-  model/                 outline model, diff, clipboard, semantic highlight tokenizer
+  model/                 outline model, diff, clipboard, semantic highlighting, locale dates, markdown/rich text, importers, reminders
   store/                 Loro-backed OutlineStore + OutlineState mirror
   search/                in-outline search index
   sync/                  sync engine, Worker HTTP transport, blob framing
@@ -128,17 +139,16 @@ docs/plan.md             architecture, budgets, milestones and known limits
 
 ## Testing
 
-- `pnpm test` — 125 Vitest tests across model, row cache, CRDT convergence, persistence, search, sync engine, Worker handler and highlighting.
-- `pnpm e2e` — 35 Playwright tests (run serially because sync tests share one local fake-R2 server): editing/keymap, multi-outline workflows, persistence/reload, search, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting.
+- `pnpm test` — 156 Vitest tests across model, row cache, CRDT convergence, persistence, search, sync engine, Worker handler, highlighting, markdown/rich-text, importers, reminders and scheduler.
+- `pnpm e2e` — 43 Playwright tests (run serially because sync tests share one local fake-R2 server): editing/keymap, multi-outline workflows, persistence/reload, search, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, structured status, bulk selection, drag-and-drop, Markdown/OPML import, token editor and reminder toast.
 - `pnpm bench` — gates on 100k-node outlines: load ≤ 1.5 s, flatten ≤ 300 ms, collapse ≤ 5 ms, search ≤ 100 ms, RSS ≤ 500 MB.
 - Rust unit tests cover framed logs, path validation, URL/method validation, keychain roundtrip and settings/sync state.
 
 ## Status and limits
 
-v1 milestones M0–M4, the post-M4 hardening pass and M5 inline highlighting are complete. Three planned milestones cover the remaining work (details in `docs/plan.md`):
+v1 milestones M0–M4, the post-M4 hardening pass, M5 inline highlighting and M6 editing/content are complete. Two planned milestones cover the remaining work (details in `docs/plan.md`):
 
-- **M6 Editing & content** — multi-row selection, drag-and-drop, inline markdown, Markdown/OPML import, structured todos, reminder/date-picker followups.
 - **M7 Organization, search & data maintenance** — cross-outline search, mirrors/tags/backlinks, history, node/shard GC, worker split, CI bench.
 - **M8 Sync, security & release** — Cloudflare deployment, multi-user OAuth, E2E encryption, remote outline lifecycle, background sync, platform validation and installers.
 
-Known limits: sync is single-user with one personal token and only auto-pushes the open outline; remote outline deletion is not propagated; highlighting is display-only (no notifications or date pickers); Linux/macOS native behavior is compile-tested only; see `docs/plan.md` for the full risk list.
+Known limits: sync is single-user with one personal token and only auto-pushes the open outline; remote outline deletion is not propagated; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission; relative date/recurrence words are English while month/weekday names follow `Intl` locale; Linux/macOS native behavior is compile-tested only; see `docs/plan.md` for the full risk list.

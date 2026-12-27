@@ -174,6 +174,17 @@ pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|e| format!("write {path}: {e}"))
 }
 
+const MAX_IMPORT_FILE_BYTES: u64 = 5 * 1024 * 1024;
+
+#[tauri::command]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    let meta = fs::metadata(&path).map_err(|e| format!("read {path}: {e}"))?;
+    if meta.len() > MAX_IMPORT_FILE_BYTES {
+        return Err("import file is too large (limit 5 MB)".into());
+    }
+    fs::read_to_string(&path).map_err(|e| format!("read {path}: {e}"))
+}
+
 #[tauri::command]
 pub fn settings_read(dir: State<'_, DataDir>) -> Result<Option<String>, String> {
     match fs::read_to_string(dir.0.join("settings.json")) {
