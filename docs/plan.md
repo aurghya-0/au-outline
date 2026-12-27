@@ -19,6 +19,7 @@ All numbers below are **budgets**; rows marked measured were verified on this ma
 - Web / mobile clients.
 - Plugins, attachments, images, rich-text editing (text is plain; inline markdown rendering is v1.1).
 - Backlinks, mirrors, tags/filters, drag-and-drop reordering, multi-row selection (v1.1).
+- Inline semantic highlighting and reminder notifications (v1.1; see the section below).
 - Change history UI / per-node versions.
 - iOS/Android. Targets: Windows 10/11, macOS. Linux best-effort, untested.
 
@@ -310,6 +311,45 @@ Keymap:
 
 Arrow keys, Home/End, word/line selection inside the textarea remain native.
 
+### Planned for v1.1: inline semantic highlighting
+
+Highlight recognised tokens inside row text: dates, times, `todo` / `doing` / `done`
+status, and reminders. Purely presentational — the text stays plain, nothing new is
+stored in the Loro doc or on disk, and spans are derived from the row text on render
+so concurrent edits and undo need no special handling. No new dependency.
+
+Proposed syntax (English only in v1.1, case-insensitive, word boundaries required):
+
+| Kind | Recognised | Look |
+|---|---|---|
+| Status | `#todo`, `#doing`, `#done`; also a standalone `todo` / `doing` / `done` at the start of a row | colour-coded pill: neutral / amber / green |
+| Date | `today`, `tomorrow`, `yesterday`, weekday names, `YYYY-MM-DD`, `Dec 27` / `27 Dec` | date pill |
+| Time | `HH:MM` (24 h), `h(:mm)am` / `h(:mm)pm`, optional range `14:00-15:30` | time pill |
+| Reminder | `!` directly before a date and/or time token: `!tomorrow 9am`, `!2026-12-28 14:00` | reminder pill wrapping the date/time |
+
+Design constraints:
+
+- Tokenizer is one pure function (`src/model/highlight.ts`: `tokenize(text) -> Span[]`),
+  overlapping matches resolved deterministically (longest match wins, left to right),
+  invalid calendar dates (`2026-02-30`) rejected, no NLP / fuzzy parsing.
+- Rendered for non-focused rows as `<span class="tok-date">…` children of `.row-text`;
+  memoised per row text, visible rows only — 100k hidden rows are never tokenized,
+  so bench gates and store notifications are unaffected (budget ≤ 0.5 ms per visible
+  row).
+- The focused row keeps its plain `<textarea>` while editing (no per-keystroke DOM
+  work, no IME/caret risk); its highlights appear on blur. A synchronized highlight
+  backdrop under the textarea is a stretch item only if it passes the IME matrix check.
+- `today` / `tomorrow` / weekday names are resolved against the local date at render
+  time; if the app stays open past midnight, highlight relative dates lazily on next
+  render (no timer required for v1.1).
+- Tests: table-driven tokenizer tests (boundaries, invalid dates, times, reminder
+  prefix, no match inside words/URLs) and one Playwright test asserting span classes
+  on a non-focused row while another row is being edited.
+
+Out of scope for v1.1: notification delivery / scheduling, date pickers, recurring
+rules, timezone conversion, locale-aware month names and non-English keywords,
+click-to-edit interactions, and making status/reminder tokens a structured query.
+
 ## Repo layout
 
 ```
@@ -360,7 +400,8 @@ sync-worker/               (M3) Cloudflare Worker: src/index.ts, wrangler.toml, 
 
 v1.1 candidates (not built): cross-outline search index, multi-row selection, drag-and-drop,
 inline markdown rendering, markdown/OPML import, multi-user OAuth, E2E encryption,
-checkbox/todo status, mirrors/tags/backlinks, shard GC.
+checkbox/todo status, inline semantic highlighting (dates, times, todo/doing/done,
+reminders — section above), mirrors/tags/backlinks, shard GC.
 
 ## Testing
 
