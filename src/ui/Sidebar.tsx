@@ -44,6 +44,7 @@ export function Sidebar({ index, currentId, onNew, onSelect, onDelete }: Sidebar
                   <button
                     type="button"
                     className="outline-delete confirm"
+                    aria-label={`Confirm delete ${o.title || "outline"}`}
                     onClick={() => {
                       setConfirmId(null);
                       void onDelete(o.id);

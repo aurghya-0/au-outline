@@ -193,7 +193,10 @@ export function RowEditor({
       onCompositionStart={() => {
         composingRef.current = true;
       }}
-      onCompositionEnd={handleChange}
+      onCompositionEnd={(e) => {
+        composingRef.current = false;
+        handleChange(e);
+      }}
       onCopy={handleCopy}
       onCut={handleCut}
       onPaste={handlePaste}

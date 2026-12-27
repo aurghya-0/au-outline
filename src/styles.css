@@ -4,9 +4,12 @@
   --border: #e2e2de;
   --fg: #232322;
   --muted: #6b6b67;
-  --accent: #3b6ef5;
+  --accent: #2f5bd8;
+  --error: #c0392b;
   --row-hover: #f0f0ee;
   --row-focus: #e9edfa;
+  --highlight: #ffe066;
+  --highlight-fg: #232322;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   color-scheme: light dark;
 }
@@ -19,8 +22,11 @@
     --fg: #e8e8e6;
     --muted: #9a9a96;
     --accent: #6b93ff;
+    --error: #ff8f85;
     --row-hover: #25272b;
     --row-focus: #263048;
+    --highlight: #7a5c00;
+    --highlight-fg: #ffffff;
   }
 }
 
@@ -137,7 +143,7 @@ body {
 }
 
 .outline-delete.confirm {
-  color: #c0392b;
+  color: var(--error);
 }
 
 .main {
@@ -270,6 +276,7 @@ body {
 
 .row.focused {
   background: var(--row-focus);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .triangle,
@@ -442,7 +449,7 @@ body {
 .form-error {
   margin: 0;
   font-size: 12px;
-  color: #c0392b;
+  color: var(--error);
 }
 
 .modal-actions {
@@ -465,10 +472,184 @@ body {
 .modal-actions button.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--bg);
 }
 
 .modal-actions button:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 14px;
+  padding: 4px 6px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.search-input:hover,
+.search-input:focus {
+  border-color: var(--accent);
+}
+
+.search-count {
+  flex: none;
+  min-width: 72px;
+  text-align: right;
+}
+
+.search-close {
+  flex: none;
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 6px;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.search-close:hover {
+  background: var(--row-hover);
+}
+
+.search-empty {
+  margin: 0;
+  padding: 24px;
+  color: var(--muted);
+}
+
+.search-result-button {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.search-result-button:hover {
+  text-decoration: underline;
+}
+
+mark {
+  padding: 0 1px;
+  color: var(--highlight-fg);
+  background: var(--highlight);
+  border-radius: 2px;
+}
+
+.shortcut-modal {
+  width: min(620px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+}
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 42%) 1fr;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.shortcut-row dt,
+.shortcut-row dd {
+  margin: 0;
+}
+
+.shortcut-row dd {
+  color: var(--muted);
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 40px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--error);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  pointer-events: auto;
+}
+
+.toast-message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-dismiss {
+  flex: none;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.toast-dismiss:hover {
+  color: var(--fg);
+  background: var(--row-hover);
 }

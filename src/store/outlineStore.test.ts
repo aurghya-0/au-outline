@@ -104,6 +104,39 @@ describe("OutlineStore editing", () => {
     expect(s.moveNode(a, null, "missing")).toBe(false);
   });
 
+  it("reveals a node by expanding collapsed ancestors and leaving unrelated zoom", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    const b = s.insertNode({ parentId: null, text: "B" })!;
+    const a1 = s.insertNode({ parentId: a, text: "A1" })!;
+    const a2 = s.insertNode({ parentId: a1, text: "A2" })!;
+    s.toggleCollapse(a, true);
+    s.toggleCollapse(a1, true);
+    expect(outline(s)).toEqual(["A", "B"]);
+
+    expect(s.revealNode(a2)).toBe(true);
+    expect(outline(s)).toEqual(["A", "  A1", "    A2", "B"]);
+
+    s.setZoom(b);
+    s.toggleCollapse(a, true);
+    expect(s.revealNode(a2)).toBe(true);
+    expect(outline(s)).toEqual(["A", "  A1", "    A2", "B"]);
+    expect(s.zoomRootId).toBeNull();
+    expect(s.revealNode("missing")).toBe(false);
+    s.close();
+  });
+
+  it("notifies text subscribers with changed node ids", () => {
+    const s = OutlineStore.create();
+    const seen: string[][] = [];
+    s.subscribeTextChanges((ids) => seen.push([...ids]));
+    const id = s.insertNode({ parentId: null, text: "one" })!;
+    s.setText(id, "two");
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    expect(seen.at(-1)).toEqual([id]);
+    s.close();
+  });
+
   it("collapses and hides descendants; undo walks back through the steps", () => {
     const s = OutlineStore.create();
     const a = s.insertNode({ parentId: null, text: "A" })!;

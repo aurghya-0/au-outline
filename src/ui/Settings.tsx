@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 
 interface SettingsProps {
   syncUrl: string;
@@ -13,14 +14,38 @@ export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: 
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const urlRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    const previous = document.activeElement as HTMLElement | null;
+    urlRef.current?.focus();
+    return () => {
+      if (previous?.isConnected) previous.focus();
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
+
+  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key !== "Tab") return;
+    const focusables = formRef.current?.querySelectorAll<HTMLElement>(
+      "input, select, textarea, button, [href]",
+    );
+    if (!focusables || focusables.length === 0) return;
+    const first = focusables[0]!;
+    const last = focusables[focusables.length - 1]!;
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const run = async (action: "save" | "sync") => {
     setBusy(true);
@@ -47,10 +72,12 @@ export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: 
       }}
     >
       <form
+        ref={formRef}
         className="modal"
         role="dialog"
         aria-modal="true"
         aria-label="Sync settings"
+        onKeyDown={onKeyDown}
         onSubmit={(e) => {
           e.preventDefault();
           void run("save");
@@ -60,6 +87,7 @@ export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: 
         <label className="field">
           <span>Server URL</span>
           <input
+            ref={urlRef}
             type="url"
             name="syncUrl"
             aria-label="Sync server URL"

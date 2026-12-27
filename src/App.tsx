@@ -28,7 +28,10 @@ import { IpcSyncStateStore } from "./sync/stateStorage";
 import { createHttpEndpoint } from "./sync/transport";
 import { OutlineView } from "./ui/OutlineView";
 import { Settings } from "./ui/Settings";
+import { ShortcutHelp } from "./ui/ShortcutHelp";
 import { Sidebar } from "./ui/Sidebar";
+import { Toasts } from "./ui/Toasts";
+import type { Toast } from "./ui/Toasts";
 
 type ExportFormat = "markdown" | "opml" | "json";
 
@@ -56,12 +59,46 @@ export default function App() {
   const [index, setIndex] = useState<OutlineIndexFile | null>(null);
   const [session, setSession] = useState<OpenedOutline["session"] | null>(null);
   const [status, setStatus] = useState<SaveStatus>("saved");
-  const [error, setError] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [tokenPresent, setTokenPresent] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const toastSeqRef = useRef(0);
+  const toastTimersRef = useRef(new Map<number, number>());
+  const lastSyncErrorRef = useRef<string | undefined>(undefined);
+
+  const dismissToast = useCallback((id: number) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    toastTimersRef.current.delete(id);
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback((message: string) => {
+    const id = ++toastSeqRef.current;
+    setToasts((prev) => {
+      if (prev.some((t) => t.message === message)) return prev;
+      return [...prev.slice(-3), { id, message }];
+    });
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 6000);
+    toastTimersRef.current.set(id, timer);
+  }, []);
+
+  const reportStorageError = useCallback(
+    (e: unknown) => {
+      const message = e instanceof Error ? e.message : String(e);
+      setStorageError(message);
+      pushToast(`Save failed: ${message}`);
+    },
+    [pushToast],
+  );
 
   const storageRef = useRef(new IpcStorage());
   const sessionRef = useRef<OpenedOutline["session"] | null>(null);
@@ -78,10 +115,40 @@ export default function App() {
   const sessionOptions = useRef<SessionOptions>({
     onStatus: (s) => {
       setStatus(s);
-      if (s === "saved") setError(null);
+      if (s === "saved") setStorageError(null);
     },
-    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+    onError: reportStorageError,
   }).current;
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
+
+  const syncError = syncStatus?.error;
+  useEffect(() => {
+    if (syncError && syncError !== lastSyncErrorRef.current) {
+      pushToast(`Sync: ${syncError}`);
+    }
+    lastSyncErrorRef.current = syncError;
+  }, [pushToast, syncError]);
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "F1") {
+        if (settingsOpen) return;
+        e.preventDefault();
+        setHelpOpen(true);
+      } else if (e.key === "Escape" && helpOpen) {
+        setHelpOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [helpOpen, settingsOpen]);
 
   useEffect(() => {
     markStartup("react_mounted");
@@ -102,10 +169,8 @@ export default function App() {
   const writeIndexNow = useCallback((next: OutlineIndexFile) => {
     clearTimeout(indexTimerRef.current ?? undefined);
     indexTimerRef.current = null;
-    void writeIndex(storageRef.current, next).catch((e) =>
-      setError(e instanceof Error ? e.message : String(e)),
-    );
-  }, []);
+    void writeIndex(storageRef.current, next).catch(reportStorageError);
+  }, [reportStorageError]);
 
   const writeIndexSoon = useCallback(
     (next: OutlineIndexFile) => {
@@ -194,9 +259,9 @@ export default function App() {
       };
       writeIndexSoon(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      pushToast(`Sync: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [writeIndexSoon]);
+  }, [pushToast, writeIndexSoon]);
 
   const activate = useCallback(
     (opened: OpenedOutline, idx: OutlineIndexFile) => {
@@ -286,7 +351,7 @@ export default function App() {
         if (loadedSettings.syncUrl && token) void discoverOutlines();
       } catch (e) {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : String(e));
+          reportStorageError(e);
           setIndex(emptyIndex());
         }
       }
@@ -295,7 +360,7 @@ export default function App() {
       cancelled = true;
       void closeCurrent();
     };
-  }, [activate, closeCurrent, discoverOutlines, sessionOptions]);
+  }, [activate, closeCurrent, discoverOutlines, reportStorageError, sessionOptions]);
 
   useEffect(() => {
     const flush = () => flushLocal();
@@ -332,7 +397,7 @@ export default function App() {
       try {
         opened = await openOutline(id, storageRef.current, sessionOptions);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        reportStorageError(e);
         return;
       }
       if (token !== openTokenRef.current) {
@@ -344,7 +409,7 @@ export default function App() {
       writeIndexSoon(next);
       activate(opened, next);
     },
-    [activate, closeCurrent, sessionOptions, writeIndexSoon],
+    [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon],
   );
 
   const newOutline = useCallback(async () => {
@@ -370,9 +435,9 @@ export default function App() {
       writeIndexSoon(next);
       activate(created, next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      reportStorageError(e);
     }
-  }, [activate, closeCurrent, sessionOptions, writeIndexSoon]);
+  }, [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon]);
 
   const deleteOutline = useCallback(
     async (id: string) => {
@@ -383,7 +448,7 @@ export default function App() {
       try {
         await storage.remove(id);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        reportStorageError(e);
       }
       let next: OutlineIndexFile = {
         ...idx,
@@ -412,10 +477,10 @@ export default function App() {
           activate(opened, next);
         }
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        reportStorageError(e);
       }
     },
-    [activate, closeCurrent, sessionOptions, writeIndexSoon],
+    [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon],
   );
 
   const rename = useCallback((value: string) => {
@@ -499,7 +564,7 @@ export default function App() {
         if (!path) return;
         await writeTextFile(path, contents);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        pushToast(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     } else {
       const blob = new Blob([contents], { type: "text/plain;charset=utf-8" });
@@ -512,7 +577,7 @@ export default function App() {
       a.remove();
       URL.revokeObjectURL(url);
     }
-  }, []);
+  }, [pushToast]);
 
   const syncConfigured = Boolean(settings?.syncUrl && tokenPresent);
   let syncText: string;
@@ -581,6 +646,15 @@ export default function App() {
               >
                 Settings
               </button>
+              <button
+                type="button"
+                className="topbar-button"
+                aria-label="Keyboard shortcuts"
+                title="Keyboard shortcuts (F1)"
+                onClick={() => setHelpOpen(true)}
+              >
+                ?
+              </button>
             </header>
             <OutlineView store={session.store} onFlushSave={flushLocal} />
           </>
@@ -588,10 +662,10 @@ export default function App() {
           <div className="loading">Loading…</div>
         )}
       </main>
-      <footer className="status" role="status">
+      <footer className="status" role="status" aria-live="polite">
         <span className="storage-status">
-          {error
-            ? `Storage error: ${error}`
+          {storageError
+            ? `Storage error: ${storageError}`
             : status === "saving"
               ? "Saving…"
               : status === "error"
@@ -612,6 +686,8 @@ export default function App() {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }

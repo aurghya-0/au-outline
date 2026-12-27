@@ -56,6 +56,7 @@ export class OutlineStore {
   readonly #undo: UndoManager;
   readonly #listeners = new Set<() => void>();
   readonly #structureListeners = new Set<() => void>();
+  readonly #textListeners = new Set<(ids: readonly NodeId[]) => void>();
   readonly #nodeListeners = new Map<NodeId, Set<() => void>>();
   readonly #nodeVersions = new Map<NodeId, number>();
   readonly #unsubscribe: () => void;
@@ -97,6 +98,7 @@ export class OutlineStore {
     this.#unsubscribe();
     this.#listeners.clear();
     this.#structureListeners.clear();
+    this.#textListeners.clear();
     this.#nodeListeners.clear();
   }
 
@@ -147,6 +149,12 @@ export class OutlineStore {
     return this.#nodeVersions.get(id) ?? 0;
   }
 
+  /** Text of one or more nodes changed (local edit, undo, or remote import). */
+  subscribeTextChanges(fn: (ids: readonly NodeId[]) => void): () => void {
+    this.#textListeners.add(fn);
+    return () => this.#textListeners.delete(fn);
+  }
+
   rows(): Row[] {
     if (this.#rows === null) {
       const flags: FlattenFlags = {};
@@ -166,9 +174,52 @@ export class OutlineStore {
     this.#bumpRevision();
   }
 
+  /** Expand collapsed ancestors (and leave zoom if needed) so id is visible. */
+  revealNode(id: NodeId): boolean {
+    if (!this.state.isLive(id)) return false;
+    let nodeChanges = false;
+    const zoomChanged =
+      this.zoomRootId !== null &&
+      this.zoomRootId !== id &&
+      !this.#isAncestorOf(this.zoomRootId, id);
+    if (zoomChanged) this.zoomRootId = null;
+    const seen = new Set<NodeId>();
+    let cur = this.liveParentOf(this.state.nodes.get(id)!);
+    while (cur !== null && !seen.has(cur)) {
+      seen.add(cur);
+      const node = this.state.liveNode(cur);
+      if (!node) break;
+      if (node.collapsed) {
+        this.#setNode(cur, { ...node, collapsed: false });
+        nodeChanges = true;
+      }
+      cur = this.liveParentOf(node);
+    }
+    if (nodeChanges) this.#commit();
+    if ((zoomChanged || nodeChanges) && !nodeChanges) {
+      this.#invalidateRows();
+      this.#bumpStructure();
+      this.#bumpRevision();
+    }
+    return true;
+  }
+
   getText(id: NodeId): string {
     const handle = this.#textHandle(id);
     return handle ? handle.toString() : "";
+  }
+
+  /**
+   * Bulk live text handles in one Loro traversal. Search warming uses this because
+   * 100k individual `getText` lookups right after a map commit are ~20x slower
+   * than reading handles from `text.entries()`.
+   */
+  textHandles(): Map<NodeId, LoroText> {
+    const out = new Map<NodeId, LoroText>();
+    for (const [id, value] of this.#texts.entries()) {
+      if (value instanceof LoroText && this.state.isLive(id)) out.set(id, value);
+    }
+    return out;
   }
 
   save(): Uint8Array {
@@ -582,6 +633,7 @@ export class OutlineStore {
     let changed = false;
     let structural = false;
     const touched = new Set<NodeId>();
+    const textTouched = new Set<NodeId>();
     for (const e of batch.events) {
       if (e.diff.type === "map" && e.target === this.#nodes.id) {
         for (const id in e.diff.updated) {
@@ -593,9 +645,15 @@ export class OutlineStore {
       } else {
         if (e.diff.type === "text") {
           const id = e.path[1];
-          if (typeof id === "string") touched.add(id);
+          if (typeof id === "string") {
+            touched.add(id);
+            textTouched.add(id);
+          }
         } else if (e.diff.type === "map" && e.target === this.#texts.id) {
-          for (const id in e.diff.updated) touched.add(id);
+          for (const id in e.diff.updated) {
+            touched.add(id);
+            textTouched.add(id);
+          }
         }
         changed = true;
       }
@@ -606,6 +664,10 @@ export class OutlineStore {
       this.#nodeVersions.set(id, v);
       const set = this.#nodeListeners.get(id);
       if (set) for (const fn of [...set]) fn();
+    }
+    if (textTouched.size > 0) {
+      const ids = [...textTouched];
+      for (const fn of [...this.#textListeners]) fn(ids);
     }
     if (structural && !this.#patchMode) {
       this.#invalidateRows();

@@ -213,7 +213,7 @@ test("persists across reload, switches outlines and exports markdown", async ({ 
 
   // Delete the second outline (two-step confirm) → falls back to the first
   await page.getByRole("button", { name: "Delete Untitled outline" }).click();
-  await page.getByRole("button", { name: "Delete?" }).click();
+  await page.getByRole("button", { name: "Confirm delete Untitled outline" }).click();
   await expect(page.getByRole("complementary", { name: "Outlines" })).not.toContainText(
     "Untitled outline",
   );

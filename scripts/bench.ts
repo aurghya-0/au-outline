@@ -5,9 +5,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateNKeysBetween } from "fractional-indexing";
 import { LoroDoc } from "loro-crdt";
+import { OutlineSearch } from "../src/search/search";
 import { OutlineStore } from "../src/store/outlineStore";
 
-const GATE = { loadMs: 1500, flattenMs: 300, rssMB: 500, collapseMs: 5 };
+const GATE = { loadMs: 1500, flattenMs: 300, rssMB: 500, collapseMs: 5, searchMs: 100 };
 const FIXTURES = ["narrow", "wide"] as const;
 type Fixture = (typeof FIXTURES)[number];
 
@@ -24,6 +25,9 @@ interface MeasureResult extends GenResult {
   flattenMs: number;
   rows: number;
   collapseAvgMs: number;
+  searchWarmMs: number;
+  searchMs: number;
+  searchHits: number;
   editTextAvgMs: number;
   addNodeAvgMs: number;
   moveAvgMs: number;
@@ -147,6 +151,23 @@ function runMeasure(fixture: Fixture, file: string): MeasureResult {
   // First commit after load carries Loro warm-up cost; keep it out of the steady-state number.
   store.toggleCollapse(targetId);
   store.toggleCollapse(targetId);
+  // Search warms on outline open in the app, before the timed collapse/edit loops.
+  const search = new OutlineSearch(store);
+  const tWarm = performance.now();
+  search.warmSync();
+  const searchWarmMs = performance.now() - tWarm;
+  const queries = [
+    "node text number 99999",
+    "node text number 12345",
+    "lorem ipsum dolor",
+    "no-such-string-anywhere",
+  ];
+  const tSearch = performance.now();
+  let searchHits = 0;
+  for (const q of queries) searchHits += search.search(q).length;
+  const searchMs = (performance.now() - tSearch) / queries.length;
+  search.dispose();
+
   const tCollapse = performance.now();
   for (let i = 0; i < 20; i++) {
     store.toggleCollapse(targetId);
@@ -192,6 +213,9 @@ function runMeasure(fixture: Fixture, file: string): MeasureResult {
     flattenMs: round(flattenMs),
     rows: rowsCount,
     collapseAvgMs: round(collapseAvgMs),
+    searchWarmMs: round(searchWarmMs),
+    searchMs: round(searchMs),
+    searchHits,
     editTextAvgMs: round(editTextAvgMs),
     addNodeAvgMs: round(addNodeAvgMs),
     moveAvgMs: round(moveAvgMs),
@@ -248,7 +272,20 @@ function main(): void {
   }
 
   console.log("\nMeasure (fresh process per fixture, after load+flatten+edits+save):");
-  const header = ["fixture", "load", "flatten", "rows", "collapse", "edit/op", "add/op", "move/op", "save", "rss"];
+  const header = [
+    "fixture",
+    "load",
+    "flatten",
+    "rows",
+    "collapse",
+    "search",
+    "warm",
+    "edit/op",
+    "add/op",
+    "move/op",
+    "save",
+    "rss",
+  ];
   console.log("  " + header.map((h, i) => h.padEnd(i === 0 ? 8 : 10)).join(""));
   for (const r of results) {
     console.log(
@@ -259,6 +296,8 @@ function main(): void {
           `${r.flattenMs}ms`,
           `${r.rows}`,
           `${r.collapseAvgMs}ms`,
+          `${r.searchMs}ms`,
+          `${r.searchWarmMs}ms`,
           `${r.editTextAvgMs}ms`,
           `${r.addNodeAvgMs}ms`,
           `${r.moveAvgMs}ms`,
@@ -276,13 +315,14 @@ function main(): void {
     if (r.loadMs > GATE.loadMs) fails.push(`load ${r.loadMs}ms > ${GATE.loadMs}ms`);
     if (r.flattenMs > GATE.flattenMs) fails.push(`flatten ${r.flattenMs}ms > ${GATE.flattenMs}ms`);
     if (r.collapseAvgMs > GATE.collapseMs) fails.push(`collapse ${r.collapseAvgMs}ms > ${GATE.collapseMs}ms`);
+    if (r.searchMs > GATE.searchMs) fails.push(`search ${r.searchMs}ms > ${GATE.searchMs}ms`);
     if (r.rssMB > GATE.rssMB) fails.push(`rss ${r.rssMB}MB > ${GATE.rssMB}MB`);
     if (fails.length > 0) {
       failed = true;
       console.log(`\nFAIL ${r.fixture}: ${fails.join("; ")}`);
     } else {
       console.log(
-        `\nPASS ${r.fixture}: load ≤ ${GATE.loadMs}ms, flatten ≤ ${GATE.flattenMs}ms, collapse ≤ ${GATE.collapseMs}ms, rss ≤ ${GATE.rssMB}MB`,
+        `\nPASS ${r.fixture}: load ≤ ${GATE.loadMs}ms, flatten ≤ ${GATE.flattenMs}ms, collapse ≤ ${GATE.collapseMs}ms, search ≤ ${GATE.searchMs}ms, rss ≤ ${GATE.rssMB}MB`,
       );
     }
   }

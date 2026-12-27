@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { ClipboardEvent, KeyboardEvent } from "react";
 import { SUBTREE_MIME } from "../model/clipboard";
 import type { NodeId } from "../model/types";
+import { OutlineSearch } from "../search/search";
+import type { SearchHit } from "../search/search";
 import type { OutlineStore } from "../store/outlineStore";
 import { RowEditor } from "./RowEditor";
 import type { CaretRequest, EditorApi } from "./RowEditor";
@@ -10,6 +12,26 @@ import type { CaretRequest, EditorApi } from "./RowEditor";
 interface OutlineViewProps {
   store: OutlineStore;
   onFlushSave: () => void;
+}
+
+function HighlightedText({
+  text,
+  matchIndex,
+  matchLength,
+}: {
+  text: string;
+  matchIndex: number;
+  matchLength: number;
+}) {
+  if (matchIndex < 0 || matchLength <= 0) return <>{text}</>;
+  const end = matchIndex + matchLength;
+  return (
+    <>
+      {text.slice(0, matchIndex)}
+      <mark>{text.slice(matchIndex, end)}</mark>
+      {text.slice(end)}
+    </>
+  );
 }
 
 function RowText({
@@ -46,15 +68,159 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
   const apiRef = useRef<EditorApi | null>(null);
   const columnRef = useRef<number | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
+  const [searchSearched, setSearchSearched] = useState(false);
+  const [searchActive, setSearchActive] = useState(0);
+  const searchIndexRef = useRef<OutlineSearch | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const rows = store.rows();
+  const showingSearch = searchOpen && searchQuery.trim() !== "" && searchSearched;
+  const itemCount = showingSearch ? searchResults.length : rows.length;
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: itemCount,
     getScrollElement: () => viewportRef.current,
     estimateSize: () => 28,
     overscan: 8,
-    getItemKey: (index) => rows[index]?.id ?? index,
+    getItemKey: (index) =>
+      showingSearch
+        ? `search:${searchResults[index]?.id ?? index}`
+        : (rows[index]?.id ?? index),
   });
+
+  useEffect(() => {
+    const index = new OutlineSearch(store);
+    searchIndexRef.current = index;
+    index.start();
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchResults([]);
+    setSearchSearched(false);
+    setSearchActive(0);
+    return () => {
+      index.dispose();
+      if (searchIndexRef.current === index) searchIndexRef.current = null;
+    };
+  }, [store]);
+
+  const openSearch = useCallback(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+      return;
+    }
+    apiRef.current?.commit();
+    setSearchOpen(true);
+  }, [searchOpen]);
+
+  const closeSearch = useCallback(() => {
+    setSearchOpen(false);
+    setSearchQuery("");
+    setSearchResults([]);
+    setSearchSearched(false);
+    setSearchActive(0);
+    const target =
+      focusedIdRef.current && store.state.isLive(focusedIdRef.current)
+        ? focusedIdRef.current
+        : store.rows()[0]?.id;
+    if (!target) return;
+    focusedIdRef.current = target;
+    const offset = store.getText(target).length;
+    caretRef.current = { id: target, offset };
+    setFocusedId(target);
+    requestAnimationFrame(() => apiRef.current?.applyCaret({ offset }));
+  }, [store]);
+
+  const jumpToHit = useCallback(
+    (hit: SearchHit) => {
+      setSearchOpen(false);
+      setSearchQuery("");
+      setSearchResults([]);
+      setSearchSearched(false);
+      setSearchActive(0);
+      if (!store.revealNode(hit.id)) return;
+      focusedIdRef.current = hit.id;
+      caretRef.current = { id: hit.id, offset: hit.matchIndex };
+      setFocusedId(hit.id);
+    },
+    [store],
+  );
+
+  const handleSearchKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSearch();
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setSearchActive((i) => (searchResults.length > 0 ? (i + 1) % searchResults.length : 0));
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setSearchActive((i) =>
+          searchResults.length > 0 ? (i - 1 + searchResults.length) % searchResults.length : 0,
+        );
+        return;
+      }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        const q = searchQuery.trim();
+        if (!q) return;
+        const index = searchIndexRef.current;
+        if (!index) return;
+        const hits = index.search(q);
+        setSearchResults(hits);
+        setSearchSearched(true);
+        if (hits.length === 0) return;
+        jumpToHit(hits[Math.min(searchActive, hits.length - 1)] ?? hits[0]!);
+      }
+    },
+    [closeSearch, jumpToHit, searchActive, searchQuery, searchResults.length],
+  );
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    searchInputRef.current?.focus();
+    searchInputRef.current?.select();
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    const q = searchQuery.trim();
+    if (q === "") {
+      setSearchResults([]);
+      setSearchSearched(false);
+      setSearchActive(0);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const index = searchIndexRef.current;
+      if (!index) return;
+      const hits = index.search(q);
+      setSearchResults(hits);
+      setSearchSearched(true);
+      setSearchActive(0);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen, searchQuery]);
+
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(".modal")) return;
+      e.preventDefault();
+      openSearch();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [openSearch]);
 
   const focusNode = useCallback((id: NodeId, caret?: { offset?: number; column?: number }) => {
     columnRef.current = caret?.column ?? null;
@@ -303,8 +469,39 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
     if (id) focusNode(id, { offset: 0 });
   };
 
+  const searchCountText = !searchQuery.trim()
+    ? ""
+    : !searchSearched
+      ? "Searching…"
+      : `${searchResults.length} ${searchResults.length === 1 ? "match" : "matches"}`;
+
   return (
     <div className="outline-view">
+      {searchOpen && (
+        <div className="search-bar" role="search" aria-label="Search">
+          <input
+            ref={searchInputRef}
+            className="search-input"
+            type="text"
+            aria-label="Search outline"
+            placeholder="Search rows…"
+            spellCheck={false}
+            autoComplete="off"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setSearchActive(0);
+            }}
+            onKeyDown={handleSearchKeyDown}
+          />
+          <span className="search-count" role="status" aria-live="polite">
+            {searchCountText}
+          </span>
+          <button type="button" className="search-close" onClick={closeSearch}>
+            Esc
+          </button>
+        </div>
+      )}
       {store.zoomRootId !== null && (
         <div className="zoom-bar">
           <span className="zoom-label">
@@ -315,7 +512,9 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
           </button>
         </div>
       )}
-      {rows.length === 0 ? (
+      {showingSearch && searchResults.length === 0 ? (
+        <p className="search-empty">No matches for “{searchQuery.trim()}”</p>
+      ) : rows.length === 0 && !showingSearch ? (
         <div
           className="outline-empty"
           role="button"
@@ -338,6 +537,38 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
         <div ref={viewportRef} className="outline-scroll">
           <div className="outline-canvas" style={{ height: `${virtualizer.getTotalSize()}px` }}>
             {virtualizer.getVirtualItems().map((vi) => {
+              if (showingSearch) {
+                const hit = searchResults[vi.index];
+                if (!hit) return null;
+                return (
+                  <div
+                    key={`search-${hit.id}`}
+                    data-index={vi.index}
+                    ref={virtualizer.measureElement}
+                    className="row-wrap"
+                    style={{ transform: `translateY(${vi.start}px)` }}
+                  >
+                    <div
+                      className="row search-result-row"
+                      data-depth={hit.depth}
+                      data-testid="search-result-row"
+                      style={{ paddingLeft: 8 + hit.depth * 20 }}
+                    >
+                      <button
+                        type="button"
+                        className="search-result-button"
+                        onClick={() => jumpToHit(hit)}
+                      >
+                        <HighlightedText
+                          text={hit.text}
+                          matchIndex={hit.matchIndex}
+                          matchLength={searchQuery.trim().length}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
               const row = rows[vi.index];
               if (!row) return null;
               const focused = row.id === focusedId;
