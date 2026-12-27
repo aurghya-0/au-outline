@@ -230,6 +230,20 @@ mod tests {
     }
 
     #[test]
+    fn reads_text_files_with_size_limit() {
+        let dir = tmp_dir("read-text");
+        let path = dir.join("note.md");
+        fs::write(&path, "- hello").unwrap();
+        assert_eq!(
+            read_text_file(path.to_string_lossy().into_owned()).unwrap(),
+            "- hello"
+        );
+        let missing = dir.join("missing.md");
+        assert!(read_text_file(missing.to_string_lossy().into_owned()).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn frames_roundtrip_in_order() {
         let mut log = Vec::new();
         for p in [b"one".to_vec(), b"".to_vec(), vec![7u8; 5000]] {

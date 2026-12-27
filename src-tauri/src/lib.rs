@@ -31,6 +31,14 @@ fn log_line(state: &Startup, stage: &str, extra: &str) {
     }
 }
 
+fn allowed_external_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let scheme_ok = lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:");
+    scheme_ok && !url.is_empty() && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
     if !allowed_external_url(&url) {
