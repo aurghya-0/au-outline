@@ -1,7 +1,8 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ClipboardEvent, KeyboardEvent, MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { ClipboardEvent, KeyboardEvent, MutableRefObject, ReactNode } from "react";
 import { SUBTREE_MIME } from "../model/clipboard";
+import { tokenize } from "../model/highlight";
 import type { NodeId } from "../model/types";
 import { OutlineSearch } from "../search/search";
 import type { SearchHit } from "../search/search";
@@ -49,6 +50,23 @@ function RowText({
 }) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
+  const highlighted = useMemo<ReactNode>(() => {
+    const spans = tokenize(text);
+    if (spans.length === 0) return text;
+    const parts: ReactNode[] = [];
+    let pos = 0;
+    for (const span of spans) {
+      if (span.start > pos) parts.push(text.slice(pos, span.start));
+      parts.push(
+        <span key={span.start} className={span.className}>
+          {text.slice(span.start, span.end)}
+        </span>,
+      );
+      pos = span.end;
+    }
+    if (pos < text.length) parts.push(text.slice(pos));
+    return <>{parts}</>;
+  }, [text]);
   return (
     <div
       className="row-text"
@@ -57,7 +75,7 @@ function RowText({
         onFocus();
       }}
     >
-      {text}
+      {highlighted}
     </div>
   );
 }

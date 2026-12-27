@@ -10,6 +10,18 @@
   --row-focus: #e9edfa;
   --highlight: #ffe066;
   --highlight-fg: #232322;
+  --tok-date-bg: #dbeafe;
+  --tok-date-fg: #1e40af;
+  --tok-time-bg: #e0f2fe;
+  --tok-time-fg: #075985;
+  --tok-neutral-bg: #e5e7eb;
+  --tok-neutral-fg: #374151;
+  --tok-doing-bg: #fef3c7;
+  --tok-doing-fg: #92400e;
+  --tok-done-bg: #dcfce7;
+  --tok-done-fg: #166534;
+  --tok-reminder-bg: #fee2e2;
+  --tok-reminder-fg: #991b1b;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   color-scheme: light dark;
 }
@@ -27,6 +39,18 @@
     --row-focus: #263048;
     --highlight: #7a5c00;
     --highlight-fg: #ffffff;
+    --tok-date-bg: #1e3a5f;
+    --tok-date-fg: #bfdbfe;
+    --tok-time-bg: #0c4a6e;
+    --tok-time-fg: #bae6fd;
+    --tok-neutral-bg: #374151;
+    --tok-neutral-fg: #e5e7eb;
+    --tok-doing-bg: #4a3410;
+    --tok-doing-fg: #fde68a;
+    --tok-done-bg: #14532d;
+    --tok-done-fg: #bbf7d0;
+    --tok-reminder-bg: #4c1d1d;
+    --tok-reminder-fg: #fecaca;
   }
 }
 
@@ -325,6 +349,54 @@ body {
 
 .row-text:empty::before {
   content: "\00a0";
+}
+
+.row-text .tok-date,
+.row-text .tok-time,
+.row-text .tok-status,
+.row-text .tok-reminder {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  line-height: 1.35;
+  vertical-align: baseline;
+}
+
+.tok-date {
+  color: var(--tok-date-fg);
+  background: var(--tok-date-bg);
+}
+
+.tok-time {
+  color: var(--tok-time-fg);
+  background: var(--tok-time-bg);
+}
+
+.tok-status {
+  border-radius: 999px;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.tok-todo {
+  color: var(--tok-neutral-fg);
+  background: var(--tok-neutral-bg);
+}
+
+.tok-doing {
+  color: var(--tok-doing-fg);
+  background: var(--tok-doing-bg);
+}
+
+.tok-done {
+  color: var(--tok-done-fg);
+  background: var(--tok-done-bg);
+}
+
+.tok-reminder {
+  color: var(--tok-reminder-fg);
+  background: var(--tok-reminder-bg);
+  font-weight: 600;
 }
 
 .row-textarea {

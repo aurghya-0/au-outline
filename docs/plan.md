@@ -458,40 +458,44 @@ Keymap:
 
 Arrow keys, Home/End, word/line selection inside the textarea remain native.
 
-### Planned for v1.1: inline semantic highlighting
+### Inline semantic highlighting (M5, v1.1)
 
 Highlight recognised tokens inside row text: dates, times, `todo` / `doing` / `done`
 status, and reminders. Purely presentational — the text stays plain, nothing new is
 stored in the Loro doc or on disk, and spans are derived from the row text on render
 so concurrent edits and undo need no special handling. No new dependency.
 
-Proposed syntax (English only in v1.1, case-insensitive, word boundaries required):
+Syntax (English only, case-insensitive, word boundaries required, deterministic
+left-to-right longest match; matches inside URLs/email addresses are skipped):
 
 | Kind | Recognised | Look |
 |---|---|---|
 | Status | `#todo`, `#doing`, `#done`; also a standalone `todo` / `doing` / `done` at the start of a row | colour-coded pill: neutral / amber / green |
 | Date | `today`, `tomorrow`, `yesterday`, weekday names, `YYYY-MM-DD`, `Dec 27` / `27 Dec` | date pill |
-| Time | `HH:MM` (24 h), `h(:mm)am` / `h(:mm)pm`, optional range `14:00-15:30` | time pill |
-| Reminder | `!` directly before a date and/or time token: `!tomorrow 9am`, `!2026-12-28 14:00` | reminder pill wrapping the date/time |
+| Time | `H:MM`/`HH:MM` (24 h, hour 0–23, minute 00–59), `h(:mm)am` / `h(:mm)pm` (hour 1–12), optional range `14:00-15:30` / `9am-5pm` | time pill |
+| Reminder | `!` directly before a date and/or time token: `!tomorrow 9am`, `!2026-12-28 14:00`, `!today`, `!9am`, `!14:00-15:30` | reminder pill wrapping the date/time |
 
 Design constraints:
 
-- Tokenizer is one pure function (`src/model/highlight.ts`: `tokenize(text) -> Span[]`),
+- Tokenizer is one pure function (`src/model/highlight.ts`: `tokenize(text) -> TokenSpan[]`),
   overlapping matches resolved deterministically (longest match wins, left to right),
-  invalid calendar dates (`2026-02-30`) rejected, no NLP / fuzzy parsing.
-- Rendered for non-focused rows as `<span class="tok-date">…` children of `.row-text`;
-  memoised per row text, visible rows only — 100k hidden rows are never tokenized,
-  so bench gates and store notifications are unaffected (budget ≤ 0.5 ms per visible
-  row).
+  invalid calendar dates rejected including leap-year rules (`2026-02-30`, `2025-02-29`,
+  `2100-02-29`), no NLP / fuzzy parsing; URLs and emails are excluded.
+- Rendered for non-focused rows as `<span class="tok-date">…` / `tok-time` /
+  `tok-reminder` / `tok-status tok-todo|doing|done` children of `.row-text`; memoised
+  per row text (`useMemo`), visible rows only — 100k hidden rows are never tokenized,
+  so bench gates and store notifications are unaffected (measured **0.008 ms** per
+  typical row, budget ≤ 0.5 ms per visible row).
 - The focused row keeps its plain `<textarea>` while editing (no per-keystroke DOM
   work, no IME/caret risk); its highlights appear on blur. A synchronized highlight
   backdrop under the textarea is a stretch item only if it passes the IME matrix check.
-- `today` / `tomorrow` / weekday names are resolved against the local date at render
-  time; if the app stays open past midnight, highlight relative dates lazily on next
-  render (no timer required for v1.1).
-- Tests: table-driven tokenizer tests (boundaries, invalid dates, times, reminder
-  prefix, no match inside words/URLs) and one Playwright test asserting span classes
-  on a non-focused row while another row is being edited.
+- `today` / `tomorrow` / weekday names are highlighted by keyword only; no date value
+  is computed or stored, so no timer or midnight invalidation is needed for v1.1.
+- Tests: table-driven tokenizer tests (`src/model/highlight.test.ts`: boundaries,
+  invalid calendar/leap dates, 24h/12h/range times, reminder prefix, invalid dates
+  inside reminders, URLs/emails, overlap ordering) and Playwright polish test asserting
+  span classes/text on non-focused rows while another row is being edited, focused
+  row stays a plain textarea, and focusing swaps which row is highlighted.
 
 Out of scope for v1.1: notification delivery / scheduling, date pickers, recurring
 rules, timezone conversion, locale-aware month names and non-English keywords,
@@ -519,7 +523,7 @@ src/
   persistence.test.ts      base64, autosave debounce, compaction, failure/retry, corrupt tail, index
   settings.ts              settings.json load/save (syncUrl, deviceId) + keychain token helpers
   startup.ts               deduplicated startup stage marks
-  model/                   types, id, ranks, diff, state, flatten(+flags), clipboard(+OPML), tests
+  model/                   types, id, ranks, diff, state, flatten(+flags), clipboard(+OPML), highlight(+test), tests
   store/
     outlineStore.ts        LoroDoc + OutlineState mirror + versioned subscriptions + row cache + mutations + revealNode/textHandles
     outlineStore.test.ts   editing semantics, ranks, undo, persistence round-trip, reveal, text notifications
@@ -534,7 +538,7 @@ src/
     stateStorage.ts        IpcSyncStateStore (outline_sync_read/write commands)
   ui/
     Sidebar.tsx            outline list, new/select/delete
-    OutlineView.tsx        virtualized rows, focus/keymap, clipboard, zoom, search bar/results, empty state
+    OutlineView.tsx        virtualized rows, focus/keymap, clipboard, zoom, search bar/results, semantic highlighting, empty state
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
     Settings.tsx           sync settings modal (URL, token, Save, Sync now), focus trap/restore
     ShortcutHelp.tsx       F1 keyboard shortcut modal, focus trap/restore
@@ -563,11 +567,11 @@ sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.
 | M3 Sync | **Done.** Cloudflare Worker (`sync-worker/`: bearer auth with constant-time digest compare, user-prefix scoping, list/get/put with ETag/304, validation, 20 MB cap; wrangler config, not deployed); `src/sync/` blob envelope + HTTP transport (Rust `sync_http` reqwest, browser fetch fallback) + `OutlineSyncEngine` (2 s auto-push, pull on start/open/20 s/focus/manual, shards + content-addressed snapshot compaction 512/2 MB, ETag/index seq caching, per-chunk frontier persistence, backoff retry, corrupt-state error, pending count, status callback) + outline discovery; Rust keychain (`keyring`), `settings.json`, `sync.json`; Settings modal + topbar Sync now + footer status; `scripts/sync-test-server.ts` local Worker HTTP harness | **Evidence:** 110 vitest pass (12 files; 21 sync/blob/transport + 6 Worker tests, 100k bench gates still pass). Fake-store tests cover two replicas offline → converge, concurrent text merge, new device from snapshot (no covered shard fetch), snapshot-over-local-pending merge, compaction threshold/sha256 tamper fail then recover, older snapshot pointer replay, missing middle shard resume + no refetch, 304 quiet sync, network failure mid-push (index write) retries same seq without data loss, auto-push debounce, offline auto-retry backoff, in-flight edit pending, corrupt state rejection, discovery, status callback. Playwright 7 passed incl. two browser profiles against HTTP Worker handler + shared fake R2 converging both ways, discovery, title propagation, reload/settings/token checks. Real Tauri release smoke (CDP-driven, Windows): Rust `sync_http` + keychain worked end to end against the local Worker server; settings.json has no token, sync.json + framed shard uploaded under u/default/o/{id}/dev/{device}/1.bin, row persisted across force-quit/relaunch, token read back from keychain, warm `outline_ready` +416 ms. **Not done:** real Cloudflare deploy/R2 bucket (needs account + deploy), multi-instance Tauri convergence (covered by two browser profiles), remote outline deletion |
 | M4 Polish | **Done.** `OutlineSearch` (background-warmed text cache in chunks from bulk Loro text handles, substring scan, reveals/jumps to collapsed/zoomed-out targets) + Ctrl/Cmd+F search bar/filtered virtualized results with highlights, count, ArrowUp/ArrowDown/Enter/Esc; F1/? shortcut help modal; error toasts for storage/sync/load/export errors; single-instance and window-state Tauri plugins; a11y pass (modal focus trap + restore, focus rings, labels/live regions, contrast palette fixes); `RowEditor` composition-end commit fix | **Evidence:** 116 vitest pass (13 files; new search suite, store reveal/text-event tests, bench search gate). Playwright 12 passed: existing flows + search (collapsed descendant match, depth/highlight, Enter jump expands ancestors and sets caret; Arrow selection; no-match/Esc focus restore), F1/? modal Tab trap/Esc/focus restore, sync-failure toast without blocking editing, CDP IME composition for 日本/你好/한글 committed + persisted across reload, accessible names/dialog focus trap. Bench PASS both fixtures: search 20.9/15.6 ms ≤ 100 ms, warm 823/733 ms, RSS 402.7/416.5 MB (≤ 500); load/flatten/collapse/edit gates still pass. Release exe: second launch exits 0 with one process left (single-instance), moved/resized window 760×520 @120,140 closed cleanly → `.window-state.json` → relaunch restored exact rect; warm `interactive` +377 ms / `outline_ready` +406 ms. **Not done:** real Cloudflare deploy remains manual; real OS IME UI matrix and Linux/macOS plugin runtime for single-instance/window-state not exercised here (composition events tested in Chromium/WebView2; plugins are Rust/cross-platform crates but only run on Windows locally) |
 | Hardening (post-M4 E2E) | **Done.** Real-usage E2E pass across multiple outlines, sync and native Tauri found/fixed: in-flight append VV capture, immediate close/reload flush (row commit + index + session + Tauri close interception), transition view hiding/stale-open cleanup, hidden remote ids on local delete, empty-state/title/empty-row Enter behavior, paste into empty row, view state keyed by outline, URL validation, narrow topbar wrap, serialized index writes | **Evidence:** 118 Vitest + 34 Playwright (`workers: 1` shared fake-R2 server) + bench PASS (load ~918–948 ms, flatten 95–108 ms, search 15–17 ms, RSS ≤471 MB) + 7 cargo tests; native Tauri probes: immediate close persisted uncommitted text/titles/rows, two-outline sync + keychain token across relaunch, rapid title/rows intact; test keychain token removed, app data restored |
+| M5 Inline highlighting (v1.1) | **Done.** Pure `tokenize(text)` for status (`#todo`/`#doing`/`#done`, leading todo/doing/done), dates (relative, weekdays, ISO with leap validation, month-day), times (24h/12h/ranges), reminders (`!` + date/time), URL/email exclusion, deterministic longest-match spans; non-focused `.row-text` renders memoised spans, focused textarea stays plain; light/dark token palettes (contrast 6.37–9.67:1) | **Evidence:** `pnpm typecheck`; `pnpm test` 125 pass (14 files, incl. 7 highlight tests); `pnpm e2e` 35 pass (polish spec verifies span classes/text, computed pill style, non-overlapping rows, focused textarea remains plain, focusing swaps highlighted row); `pnpm bench` PASS (load 915/934 ms, search 16.1/15.7 ms, RSS 454/413 MB); tokenizer cost 0.008 ms/row measured locally |
 
 v1.1 candidates (not built): cross-outline search index, multi-row selection, drag-and-drop,
 inline markdown rendering, markdown/OPML import, multi-user OAuth, E2E encryption,
-checkbox/todo status, inline semantic highlighting (dates, times, todo/doing/done,
-reminders — section above), mirrors/tags/backlinks, shard GC.
+checkbox/todo status, mirrors/tags/backlinks, shard GC.
 
 ## Testing
 
@@ -614,7 +618,8 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
   edits/new nodes/deletes/undo after warming, searches before warm completes,
   substring matches; store `revealNode` expands ancestors/leaves unrelated zoom and
   text-change subscriber notifications.
-- **E2E (Playwright vs Vite, 34 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **Highlighting (Vitest, `src/model/highlight.test.ts`)** — table-driven statuses, relative/weekday/ISO/month dates (+ invalid/leap), 24h/12h/time ranges, reminders (date/time combinations, invalid, spacing), overlap order, URL/email exclusions; tokenizer cost ~0.008 ms/row measured locally.
+- **E2E (Playwright vs Vite, 35 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -630,7 +635,8 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
   switches and pending edits, paste/trailing newlines/empty-row subtree fill + undo,
   zoom-root deletion, multiline rows, delete-last-row recovery, multi-outline sync
   propagation/title/new-outline discovery, synced-outline local deletion, invalid sync
-  URL validation, narrow 480 px layout, and title-then-switch persistence. Tauri shell
+  URL validation, narrow 480 px layout, title-then-switch persistence, and semantic
+  highlight spans on non-focused rows while editing. Tauri shell
   checks are manual/CDP: release exe launched with
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port` and driven via
   Playwright CDP (M2 serde/recovery, M3 native sync/keychain/relaunch; post-M4 native

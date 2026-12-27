@@ -177,3 +177,57 @@ test("controls have accessible names and dialogs trap keyboard focus", async ({ 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Settings" })).toBeFocused();
 });
+
+test("semantic highlighting renders on non-focused rows while editing", async ({ page }) => {
+  await openApp(page);
+  await startEmptyOutline(page);
+  const firstText = "todo Buy milk 14:00 2026-12-28 Dec 27 !tomorrow 9am #doing";
+  await page.keyboard.type(firstText);
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("#done ship it");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("#todo focused row");
+  await expect(page.locator("textarea.row-textarea")).toHaveValue("#todo focused row");
+
+  const rows = page.locator('[data-testid="outline-row"]');
+  const first = rows.nth(0);
+  const second = rows.nth(1);
+  const third = rows.nth(2);
+
+  // Focused row stays a plain textarea (no spans) until blur.
+  await expect(third.locator("textarea.row-textarea")).toHaveValue("#todo focused row");
+  await expect(third.locator(".tok-todo")).toHaveCount(0);
+
+  await expect(first.locator(".row-text")).toBeVisible();
+  await expect(first.locator(".tok-todo")).toHaveText("todo");
+  await expect(first.locator(".tok-time")).toHaveText(["14:00"]);
+  await expect(first.locator(".tok-date")).toHaveText(["2026-12-28", "Dec 27"]);
+  await expect(first.locator(".tok-reminder")).toHaveText(["!tomorrow 9am"]);
+  await expect(first.locator(".tok-doing")).toHaveText(["#doing"]);
+  expect(await first.locator(".row-text").textContent()).toBe(firstText);
+  await expect(second.locator(".tok-done")).toHaveText(["#done"]);
+  await expect(second.locator(".tok-status")).toHaveCount(1);
+  const tokenStyle = await first.locator(".tok-date").first().evaluate((el) => {
+    const style = getComputedStyle(el);
+    return { background: style.backgroundColor, radius: style.borderRadius, display: style.display };
+  });
+  expect(tokenStyle.background).not.toBe("rgba(0, 0, 0, 0)");
+  expect(tokenStyle.radius).not.toBe("0px");
+  expect(tokenStyle.display).toBe("inline-block");
+  const boxes = await rows.evaluateAll((els) =>
+    els.map((el) => {
+      const rect = el.getBoundingClientRect();
+      return { top: rect.top, bottom: rect.bottom };
+    }),
+  );
+  for (let i = 1; i < boxes.length; i++) {
+    expect(boxes[i]!.top).toBeGreaterThanOrEqual(boxes[i - 1]!.bottom - 1);
+  }
+
+  // Focusing another row blurs the third into highlighted text, while the first
+  // row becomes a plain textarea with no token spans.
+  await first.locator(".row-text").click();
+  await expect(first.locator("textarea.row-textarea")).toHaveValue(firstText);
+  await expect(first.locator(".tok-todo")).toHaveCount(0);
+  await expect(third.locator(".tok-todo")).toHaveText(["#todo"]);
+});
