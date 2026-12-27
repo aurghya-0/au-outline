@@ -1,0 +1,72 @@
+use std::{
+    fs::{self, OpenOptions},
+    io::Write,
+    path::PathBuf,
+    sync::Mutex,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+use tauri::{Manager, State};
+
+struct Startup {
+    t0: Instant,
+    log_path: Mutex<Option<PathBuf>>,
+}
+
+fn log_line(state: &Startup, stage: &str, extra: &str) {
+    let elapsed = state.t0.elapsed().as_millis();
+    let line = if extra.is_empty() {
+        format!("[startup] {stage:<16} t=+{elapsed}ms")
+    } else {
+        format!("[startup] {stage:<16} t=+{elapsed}ms {extra}")
+    };
+    println!("{line}");
+    if let Some(path) = state.log_path.lock().unwrap().as_ref() {
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+#[tauri::command]
+fn startup_mark(stage: String, frontend_ms: Option<f64>, state: State<'_, Startup>) -> u64 {
+    let extra = match frontend_ms {
+        Some(ms) => format!("frontend=+{ms:.1}ms"),
+        None => String::new(),
+    };
+    log_line(&state, &stage, &extra);
+    state.t0.elapsed().as_millis() as u64
+}
+
+pub fn run() {
+    let startup = Startup {
+        t0: Instant::now(),
+        log_path: Mutex::new(None),
+    };
+    log_line(&startup, "main", "");
+
+    tauri::Builder::default()
+        .manage(startup)
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            fs::create_dir_all(&dir)?;
+            let log_path = dir.join("startup.log");
+            {
+                let mut f = OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&log_path)?;
+                let secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or_default();
+                writeln!(f, "--- launch {secs} ---")?;
+            }
+            let state = app.state::<Startup>();
+            *state.log_path.lock().unwrap() = Some(log_path);
+            log_line(&state, "window_created", "");
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![startup_mark])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

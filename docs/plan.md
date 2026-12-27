@@ -39,7 +39,8 @@ the blob format reserves room for it; no app name beyond the repo name.
 | Search | In-memory scan in Web Worker over the open outline | 100k strings scan in tens of ms; no index to maintain | SQLite FTS (cross-outline search is v1.1) |
 | State in React | Tiny external store + `useSyncExternalStore` with per-node subscriptions | Per-keystroke notification touches one row, not a component tree copy | Redux/Zustand doc copies (payload size, re-render fan-out) |
 | Styling | Plain CSS with custom properties, light/dark | No runtime cost | CSS-in-JS |
-| Tooling | Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt, wrangler | Standard | — |
+| Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt, wrangler | Standard | — |
+| CSP | Strict `csp` for production; separate `devCsp` allows Vite HMR / React refresh inline code in dev only | Prod stays locked down; dev works without `csp: null` | `csp: null` everywhere |
 
 ## Architecture
 
@@ -115,7 +116,7 @@ Rules:
 
 | Path | Budget | Mechanism |
 |---|---|---|
-| Cold start → interactive | ≤ 500 ms warm, ≤ 1 s with cold WebView2 | Bundle < 200 KB gzip initial; window paints a styled skeleton from inline CSS; startup timer logs each stage |
+| Cold start → interactive | ≤ 500 ms warm, ≤ 1 s cold. **M0 measured (release, Windows 11):** 295 ms warm, 768 ms first launch of a fresh build; initial JS 68.8 KB gzip | Bundle < 200 KB gzip initial; window paints a styled skeleton from inline CSS; startup timer logs each stage |
 | Open 100k-node outline → first rows | ≤ 300 ms | Rust reads `snap.am` + `log.bin` in one command; Worker loads + flattens; UI renders viewport only |
 | Full load + flatten of 100k nodes | ≤ 1.5 s (M1 gate) | Worker thread, plain arrays/flat maps, single structured-clone message to UI |
 | Keystroke → paint | ≤ 8 ms handler | No IPC on the edit path: local splice in Automerge, bump one node version, notify that row, schedule persistence |
@@ -156,6 +157,7 @@ settings.json              sync server URL, device id, ui prefs   (token NOT her
 outlines/{id}/snap.am      compacted Automerge save (written atomically: tmp + fsync + rename)
 outlines/{id}/log.bin      append-only records: u32 len | u32 crc32 | incremental Automerge bytes
 outlines/{id}/sync.json    per-device frontier (last applied seq), rebuildable
+startup.log                append-only startup stage log, one block per launch (t=0 is process `main`; `main` line itself only reaches stdout)
 ```
 
 - Open: load `snap.am`, apply valid records from `log.bin` until first bad CRC/short read.
@@ -164,7 +166,8 @@ outlines/{id}/sync.json    per-device frontier (last applied seq), rebuildable
 - Compact: when `log.bin` > 4 MB or > 1000 records, write full `save(doc)` to a temp
   `snap.am`, fsync, rename, truncate log. Failure leaves the old snapshot + log intact.
 - Rust commands: `outline_open`, `outline_append`, `outline_compact`, `index_rw`,
-  `sync_list`, `sync_get`, `sync_put`, `secret_get`, `secret_set`, `open_external`.
+  `sync_list`, `sync_get`, `sync_put`, `secret_get`, `secret_set`, `open_external`,
+  `startup_mark` (M0).
 - Auth token lives in the OS keychain (`keyring` crate). Nothing secret in `settings.json`.
 - Export: Markdown (nested bullets), OPML, JSON; writes to a user-chosen path.
 
@@ -257,30 +260,30 @@ Arrow keys, Home/End, word/line selection inside the textarea remain native.
 ## Repo layout
 
 ```
-docs/plan.md
+AGENTS.md, docs/plan.md
+.github/workflows/ci.yml   web: typecheck, vitest, build, Playwright; rust: fmt, clippy
+index.html, package.json, tsconfig.json, vite.config.ts, playwright.config.ts
 src-tauri/
-  src/main.rs              window setup, single-instance, command registration
-  src/files.rs             outline dir, framed log, atomic snapshot, index/settings
-  src/net.rs               sync_list / sync_get / sync_put via reqwest
-  src/keychain.rs          secret_get / secret_set
-  tauri.conf.json, Cargo.toml, capabilities/
+  src/main.rs              entry point
+  src/lib.rs               window setup, startup timer, command registration (M0)
+  build.rs, tauri.conf.json, Cargo.toml, capabilities/default.json, icons/
+  (later: src/files.rs, src/net.rs, src/keychain.rs)
 src/
-  ui/                      App, Sidebar, OutlineView, Row, StatusBar, Settings, Shortcuts
-  model/                   schema, ranks, mutations, flatten (+cycle guard), undo, diff
-  store/                   doc store, subscriptions, visibleIds, clipboard
-  sync/                    engine, frontier, blob codec
-  worker/model.worker.ts   load, merge, search, bench entry
-  persistence.ts           invoke() wrappers
-scripts/bench.ts           synthetic outline generator + measurements
-tests/e2e/                 Playwright (dev server + in-memory IPC shim)
-sync-worker/               Cloudflare Worker: src/index.ts, wrangler.toml, test/
+  main.tsx, App.tsx, styles.css
+  ipc.ts                   invoke() wrapper + browser fallback (used by Playwright)
+  ipc.test.ts
+  startup.ts               deduplicated startup stage marks
+  (later: ui/, model/, store/, sync/, worker/model.worker.ts, persistence.ts)
+tests/e2e/smoke.spec.ts    Playwright smoke
+scripts/bench.ts           (M1) synthetic outline generator + measurements
+sync-worker/               (M3) Cloudflare Worker: src/index.ts, wrangler.toml, test/
 ```
 
 ## Milestones
 
 | Milestone | Scope | Acceptance |
 |---|---|---|
-| M0 Scaffold | Tauri v2 + React + TS + Vite + Vitest + Playwright skeleton; CI: `tsc --noEmit`, `cargo clippy -D warnings`, `cargo fmt --check`, `vitest run`; startup timer (Rust main → frontend "interactive") | Window opens; startup stage log printed; cold-start number recorded |
+| M0 Scaffold | **Done.** Tauri v2 + React + TS + pnpm + Vite + Vitest + Playwright skeleton; CI workflow; startup timer (Rust `main` → `window_created` → `webview_boot` → `react_mounted` → `interactive`), logged to stdout and `<app-data>/startup.log` (from `window_created` on); `invoke` wrapper with browser fallback for Playwright; icon set generated | Window opened in `tauri dev` and as a standalone release exe (`tauri build --no-bundle`); all stage marks logged (release warm: `interactive` t=+295 ms; first launch of fresh build: +768 ms); `tsc`, vitest (2), Playwright smoke, `cargo fmt --check`, `cargo clippy -D warnings` green |
 | M1 Model + gate | `src/model`, `src/store`: schema, ranks, mutations, flatten with cycle guard, undo, diff, clipboard logic; `scripts/bench.ts` with seeded 100k-node outlines (narrow and 10k-wide) | Unit + property tests pass (incl. two-replica random-op convergence, cycle case). **Gate**: 100k load ≤ 1.5 s, flatten ≤ 300 ms, RSS ≤ 500 MB. Fail → evaluate Loro or per-zoom subdocuments before writing UI |
 | M2 Editor | Virtualized rows, focused textarea editor + IME, keymap, zoom, collapse, clipboard/export, sidebar, Rust persistence (snap + framed log + compaction), undo/redo | Manual: 1k-node real outline, scroll/collapse/edit smooth; bench: keystroke handler ≤ 8 ms, collapse ≤ 5 ms on 100k synthetic; kill process mid-typing → reopen loses ≤ 1 s, never corrupts; reopen restores last outline |
 | M3 Sync | Worker + R2 (wrangler), token in keychain, sync engine, status indicator, compaction/snapshot | Fake-store tests: two replicas offline edit → converge, frontier/snapshot edge cases (new device from snapshot, skipped seqs, 304s, network error mid-push); real smoke: two app profiles on one bucket converge in both directions |
