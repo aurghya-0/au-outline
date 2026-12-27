@@ -70,13 +70,38 @@ async function browserHttp(request: SyncHttpRequest): Promise<SyncHttpResponse> 
   return { status: res.status, etag, body };
 }
 
+/** Validate and normalise a sync server base URL (blank = sync off). */
+export function normalizeSyncUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("sync server URL is invalid");
+  }
+  const localHttp =
+    parsed.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "::1", "[::1]"].includes(parsed.hostname);
+  if (parsed.protocol !== "https:" && !localHttp) {
+    throw new Error("sync URL must use https (http is allowed only for localhost)");
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("sync URL must not contain credentials");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error("sync URL must not contain a query or fragment");
+  }
+  return trimmed;
+}
+
 /** HTTP transport against the sync Worker. Tauri goes through Rust (reqwest). */
 export function createHttpEndpoint(
   baseUrl: string,
   token: string,
   http: SyncHttpFn = isTauri ? tauriHttp : browserHttp,
 ): SyncEndpoint {
-  const base = baseUrl.trim().replace(/\/+$/, "");
+  const base = normalizeSyncUrl(baseUrl);
   if (!base) throw new Error("sync server URL is empty");
   if (!token) throw new Error("sync token is empty");
 

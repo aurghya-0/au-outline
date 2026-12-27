@@ -156,6 +156,7 @@ body {
 
 .topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
@@ -163,8 +164,8 @@ body {
 }
 
 .title-input {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 120px;
   padding: 2px 4px;
   font: inherit;
   font-weight: 600;

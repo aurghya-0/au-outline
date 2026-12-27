@@ -192,7 +192,7 @@ Startup sequence (M4, main thread — the load/search Worker split remains defer
 App data dir (`%APPDATA%/com.auoutline.app/` on Windows):
 
 ```
-index.json                 { version: 1, outlines: [{ id, title, updatedAt }], lastOpenedId }
+index.json                 { version: 1, outlines: [{ id, title, updatedAt }], lastOpenedId, hiddenRemoteIds? }
 outlines/{id}/snap.loro    Loro snapshot `export({mode:"snapshot"})` (created with the outline; atomic tmp + fsync + rename)
 outlines/{id}/log.bin      append-only records: u32 LE len | u32 LE crc32 | Loro update bytes `export({mode:"update", from})`
 outlines/{id}/sync.json    M3 sync state: deviceId, own seq, lastPushedVV, per-device frontier, snapshot pointer/etag, index etags/seqs, shard counters
@@ -216,10 +216,16 @@ Implemented in M2 (`src/persistence.ts`, `src-tauri/src/files.rs`):
   record, and stops at the first record `import` rejects.
 - Save: each outline has an `OutlineSession`. Store change → 500 ms debounce → if
   `hasChangesSince(lastVersionVector)` append one update blob (fsync per append); the
-  version vector only advances after the append succeeds, so a failed write is retried
-  with the same bytes. Immediate flush on row/title blur, `beforeunload`, hidden tab.
-  (Note: an "empty" Loro update export is ~22 bytes, so change detection compares
-  version vectors instead of relying on `bytes.length`.)
+  version vector captured for the exported bytes only advances after the append
+  succeeds, so a failed write is retried and edits made while an append is in flight
+  stay pending instead of being skipped. Immediate flush on row/title blur,
+  `beforeunload`/`pagehide`, hidden tab and Tauri close request (close is prevented
+  until the active row buffer, outline append and pending index write finish, then the
+  window is destroyed). Flush starts immediately when no save is running so the
+  browser localStorage fallback writes synchronously before reload; index writes are
+  serialised and flushed on the same hooks. (Note: an "empty" Loro update export is
+  ~22 bytes, so change detection compares version vectors instead of relying on
+  `bytes.length`.)
 - Compact: every 1000 records or 4 MB → `export({mode:"snapshot"})` written atomically
   as `snap.loro`, then `log.bin` truncated. Replaying a leftover log over the new
   snapshot is idempotent, so a crash between the two steps loses nothing. 100k-node
@@ -322,8 +328,10 @@ Client engine (`src/sync/engine.ts`, `src/sync/transport.ts`,
   startup with sync configured, settings save, and manual Sync now. Discovery
   is local-index + lazy pull: only the open outline auto-syncs; another outline pulls
   on open.
-- Limits: deleting a local outline does not delete the remote copy (discovery may
-  re-add it); remote deletion/outline list sync is not in v1. Worker has no CORS
+- Limits: deleting a local outline does not delete the remote copy; its id is added
+  to `index.json.hiddenRemoteIds` so local discovery never re-adds it, while other
+  devices and the remote copy are untouched (no un-hide UI in v1). Remote deletion /
+  outline-list versioning is not in v1. Worker has no CORS
   headers (Tauri uses Rust; Playwright's local test server adds CORS for the browser
   fallback). Periodic pull runs while the engine is alive; UI adds focus/online/manual.
 - Test seam: `scripts/sync-test-server.ts` wraps the real Worker handler over HTTP
@@ -348,9 +356,14 @@ Client engine (`src/sync/engine.ts`, `src/sync/transport.ts`,
 - **Sync**: Settings (server URL, token, "sync now"), status indicator in footer.
 - **Export**: Markdown, OPML, JSON.
 - **Papercuts handled**: IME composition, caret column memory across rows, Home/End,
-  focus restored to last node on reopen, dark/light theme, empty-outline hint,
-  keyboard shortcut help (`F1`), single-instance (second launch focuses window),
-  storage/sync errors reported without blocking editing.
+  focus restored to last node on reopen, dark/light theme, empty-outline hint (auto-
+  focused; Enter creates the first row), Enter in the title moves into the outline,
+  Enter on an empty indented row outdents it, multi-line paste fills an empty focused
+  row instead of leaving a blank above it, keyboard shortcut help (`F1`),
+  single-instance (second launch focuses window), storage/sync errors reported without
+  blocking editing. During outline transitions the old view is hidden so clicks during
+  async create/switch cannot edit the closing outline. Topbar wraps on narrow windows
+  (480 px min width) without horizontal page overflow.
 
 Implemented in M2:
 
@@ -389,6 +402,26 @@ Implemented in M4:
   text now schedules the normal 300 ms commit); Playwright CDP composition check
   covers Japanese, Chinese pinyin and Korean text, committed and persisted.
 
+Post-M4 real-usage E2E hardening (multi-outline, sync, native Tauri):
+
+- Immediate reload/close now keeps uncommitted row text, title and last-opened index
+  (`commitRef` + synchronous-start flush + index flush; Rust/Tauri close interception
+  with `core:window:allow-destroy`; native probe verified immediate close after
+  typing restores pending rows/titles; startup after close stays at `outline_ready`
+  ~0.49–0.50 s, bundle 122 KB JS gzip + 2.5 MB wasm).
+- Fixed lost edits when an outline append is already in flight (capture exported VV
+  before awaiting append; found in native Tauri probe after renaming during a save).
+- Multi-outline switching hides the old view while async open/create settles, discards
+  stale opens, cleans orphan creates, and uses `hiddenRemoteIds` for local deletions of
+  synced outlines. Rapid switch clicks settle on the last chosen outline.
+- Empty state auto-focus, Enter-on-empty-row outdent, title Enter focus, paste into
+  empty row (including subtree JSON + single undo), multiline persistence, zoom-root
+  deletion recovery, search click jump/clearing zoom, and narrow layout fixes.
+- Sync settings validate URL shape (`https://`, localhost `http://`, no credentials/
+  query/fragment) before saving token or URL; error clears on input. Sync status resets
+  on outline switch; `OutlineView` is keyed by outline id so search/focus state cannot
+  leak between outlines. Index writes are serialised.
+
 Implemented in M3:
 
 - Sync settings modal (topbar "Settings"): server URL + access token (password
@@ -408,7 +441,7 @@ Keymap:
 
 | Key | Action |
 |---|---|
-| Enter | New sibling below; split at caret if mid-text |
+| Enter | New sibling below; split at caret if mid-text; on an empty indented row, outdent it; in the outline title, confirm and focus the outline |
 | Shift+Enter | Newline inside node (native) |
 | Tab / Shift+Tab | Indent (as last child of previous sibling, expanding it) / outdent |
 | Alt+Shift+↑/↓ (Cmd+Shift on mac) | Move node up/down among siblings |
@@ -476,7 +509,7 @@ src-tauri/
   src/files.rs             outline snapshot/log/index/settings/sync-state commands, framing + CRC, atomic writes (+ tests)
   src/net.rs               sync_http (reqwest native-tls), URL/method validation (+ tests)
   src/keychain.rs          sync_token_read/write/delete via keyring (+ Windows roundtrip test)
-  build.rs, tauri.conf.json, Cargo.toml, capabilities/default.json, icons/
+  build.rs, tauri.conf.json, Cargo.toml, capabilities/default.json (core:window:allow-destroy), icons/
 src/
   main.tsx, App.tsx, styles.css   app shell, sessions, sync engine lifecycle, sidebar list, title, export, status
   crdt.ts                  explicit Loro wasm init (browser) / no-op (node)
@@ -512,6 +545,9 @@ tests/e2e/smoke.spec.ts    startup + first outline
 tests/e2e/editor.spec.ts   editing/keymap/undo, merge/delete, clipboard, zoom, reload/sidebar/export
 tests/e2e/sync.spec.ts     two browser profiles: settings/keychain-equivalent token, discovery, both-way convergence, reload
 tests/e2e/polish.spec.ts   search/jump/highlight, F1 help and focus trap, error toast, IME composition, a11y labels/focus
+tests/e2e/workflows.spec.ts    multi-outline reload/delete/switch/search/paste/move, multi-device sync
+tests/e2e/interactions.spec.ts editing edge cases, rapid switches, multiline, zoom deletion, subtree paste
+tests/e2e/guardrails.spec.ts   invalid sync URL, synced-outline deletion, narrow layout, title+switch
 scripts/bench.ts           100k synthetic outlines (narrow + 10k-wide) and gate (incl. search warm/scan)
 scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + in-memory R2 fake (Playwright + Tauri smoke)
 sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, wrangler.toml
@@ -526,6 +562,7 @@ sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.
 | M2 Editor | **Done** (search/shortcut-help/F1 added in M4). Virtualized rows with incremental row cache; one focused textarea editor (local buffer, 300 ms commit, IME composition guard, auto-grow); full keymap incl. cross-row arrows with column memory; zoom + zoom bar; collapse via triangle/bullet; clipboard subtree copy/cut/paste + multi-line paste; sidebar outline list (new/select/delete), title editing, Markdown/OPML/JSON export; Rust persistence (`files.rs`: snapshot + framed CRC log + compaction + delete + index, dialog export); `OutlineSession` autosave/retry; undo/redo | Bench gates pass: 100k collapse 0.1–2.8 ms ≤ 5 ms; edit/op 0.7–1.1 ms; move 0.1–1.1 ms; insert 2.1–2.7 ms; load/flatten/memory gates still pass. 83 vitest (incl. random-op row-cache equality, session failure/compaction, convergence), 4 cargo tests, 6 Playwright e2e. Real release app driven via WebView2 CDP: typed a nested outline, saved (`log.bin` 450 B), typed ` CRASH` then force-killed → relaunch restored saved rows intact; `outline_ready` +375 ms warm / +453 ms first launch. Not manually verified by hand: 1k-node human scroll feel, IME matrix (M4) |
 | M3 Sync | **Done.** Cloudflare Worker (`sync-worker/`: bearer auth with constant-time digest compare, user-prefix scoping, list/get/put with ETag/304, validation, 20 MB cap; wrangler config, not deployed); `src/sync/` blob envelope + HTTP transport (Rust `sync_http` reqwest, browser fetch fallback) + `OutlineSyncEngine` (2 s auto-push, pull on start/open/20 s/focus/manual, shards + content-addressed snapshot compaction 512/2 MB, ETag/index seq caching, per-chunk frontier persistence, backoff retry, corrupt-state error, pending count, status callback) + outline discovery; Rust keychain (`keyring`), `settings.json`, `sync.json`; Settings modal + topbar Sync now + footer status; `scripts/sync-test-server.ts` local Worker HTTP harness | **Evidence:** 110 vitest pass (12 files; 21 sync/blob/transport + 6 Worker tests, 100k bench gates still pass). Fake-store tests cover two replicas offline → converge, concurrent text merge, new device from snapshot (no covered shard fetch), snapshot-over-local-pending merge, compaction threshold/sha256 tamper fail then recover, older snapshot pointer replay, missing middle shard resume + no refetch, 304 quiet sync, network failure mid-push (index write) retries same seq without data loss, auto-push debounce, offline auto-retry backoff, in-flight edit pending, corrupt state rejection, discovery, status callback. Playwright 7 passed incl. two browser profiles against HTTP Worker handler + shared fake R2 converging both ways, discovery, title propagation, reload/settings/token checks. Real Tauri release smoke (CDP-driven, Windows): Rust `sync_http` + keychain worked end to end against the local Worker server; settings.json has no token, sync.json + framed shard uploaded under u/default/o/{id}/dev/{device}/1.bin, row persisted across force-quit/relaunch, token read back from keychain, warm `outline_ready` +416 ms. **Not done:** real Cloudflare deploy/R2 bucket (needs account + deploy), multi-instance Tauri convergence (covered by two browser profiles), remote outline deletion |
 | M4 Polish | **Done.** `OutlineSearch` (background-warmed text cache in chunks from bulk Loro text handles, substring scan, reveals/jumps to collapsed/zoomed-out targets) + Ctrl/Cmd+F search bar/filtered virtualized results with highlights, count, ArrowUp/ArrowDown/Enter/Esc; F1/? shortcut help modal; error toasts for storage/sync/load/export errors; single-instance and window-state Tauri plugins; a11y pass (modal focus trap + restore, focus rings, labels/live regions, contrast palette fixes); `RowEditor` composition-end commit fix | **Evidence:** 116 vitest pass (13 files; new search suite, store reveal/text-event tests, bench search gate). Playwright 12 passed: existing flows + search (collapsed descendant match, depth/highlight, Enter jump expands ancestors and sets caret; Arrow selection; no-match/Esc focus restore), F1/? modal Tab trap/Esc/focus restore, sync-failure toast without blocking editing, CDP IME composition for 日本/你好/한글 committed + persisted across reload, accessible names/dialog focus trap. Bench PASS both fixtures: search 20.9/15.6 ms ≤ 100 ms, warm 823/733 ms, RSS 402.7/416.5 MB (≤ 500); load/flatten/collapse/edit gates still pass. Release exe: second launch exits 0 with one process left (single-instance), moved/resized window 760×520 @120,140 closed cleanly → `.window-state.json` → relaunch restored exact rect; warm `interactive` +377 ms / `outline_ready` +406 ms. **Not done:** real Cloudflare deploy remains manual; real OS IME UI matrix and Linux/macOS plugin runtime for single-instance/window-state not exercised here (composition events tested in Chromium/WebView2; plugins are Rust/cross-platform crates but only run on Windows locally) |
+| Hardening (post-M4 E2E) | **Done.** Real-usage E2E pass across multiple outlines, sync and native Tauri found/fixed: in-flight append VV capture, immediate close/reload flush (row commit + index + session + Tauri close interception), transition view hiding/stale-open cleanup, hidden remote ids on local delete, empty-state/title/empty-row Enter behavior, paste into empty row, view state keyed by outline, URL validation, narrow topbar wrap, serialized index writes | **Evidence:** 118 Vitest + 34 Playwright (`workers: 1` shared fake-R2 server) + bench PASS (load ~918–948 ms, flatten 95–108 ms, search 15–17 ms, RSS ≤471 MB) + 7 cargo tests; native Tauri probes: immediate close persisted uncommitted text/titles/rows, two-outline sync + keychain token across relaunch, rapid title/rows intact; test keychain token removed, app data restored |
 
 v1.1 candidates (not built): cross-outline search index, multi-row selection, drag-and-drop,
 inline markdown rendering, markdown/OPML import, multi-user OAuth, E2E encryption,
@@ -542,8 +579,9 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
   expand, removal of collapsed parents), rank rebalance.
 - **Persistence (Vitest)** — `OutlineSession` against an in-memory `OutlineStorage`:
   debounce (fake timers), incremental records, no-op flush detection, compaction,
-  append failure → error status + retry with same change, corrupt tail ignored, index
-  parse tolerance, base64 round-trip. Rust `files.rs` tests: framing round-trip, torn
+  append failure → error status + retry with same change, edits made while an append is
+  in flight kept pending, corrupt tail ignored, index parse tolerance incl. hidden
+  remote ids, base64 round-trip. Rust `files.rs` tests: framing round-trip, torn
   tail / bad CRC / garbage tail stop parsing, path-id validation, compaction flow.
 - **CRDT convergence** — seeded random-operation generator applied to two Loro
   replicas (snapshot fork + `export({mode:"update"})`/`import`), assert rows, texts,
@@ -552,7 +590,7 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
   undo leaving remote edits untouched.
 - **Sync (Vitest, `src/sync/`)** — blob framing/encryption-flag rejection/sha256;
   HTTP transport URL encoding, auth/conditional headers, 404/failure parsing, payload
-  filtering; engine against an in-memory ETag-capable endpoint with fault injection:
+  filtering, URL normalization/validation; engine against an in-memory ETag-capable endpoint with fault injection:
   two replicas offline converge both ways, concurrent same-node text merge, snapshot
   boot without covered shards, remote snapshot over local pending edits, compaction
   threshold + hash tamper/recovery, older snapshot pointer replay, missing middle
@@ -576,7 +614,7 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
   edits/new nodes/deletes/undo after warming, searches before warm completes,
   substring matches; store `revealNode` expands ancestors/leaves unrelated zoom and
   text-change subscriber notifications.
-- **E2E (Playwright vs Vite, 12 tests)** — browser fallback (`localStorage` storage):
+- **E2E (Playwright vs Vite, 34 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -586,10 +624,18 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
   spec: Ctrl+F search/filter/highlight/Enter jump/Arrow selection/no-match/Esc focus
   restore, F1/`?` shortcut help with Tab trap and focus restore, sync-failure toast
   while editing continues, IME composition commit/persist for Japanese/Chinese/Korean
-  via CDP, accessible button names + Settings focus trap/restore. Tauri shell checks
-  are manual/CDP: release exe launched with
+  via CDP, accessible button names + Settings focus trap/restore. Workflows/interactions/
+  guardrails specs add: immediate reload persistence, empty-state Enter, title Enter,
+  empty-indent Enter, multi-outline switch/delete/rename/rapid switch, search across
+  switches and pending edits, paste/trailing newlines/empty-row subtree fill + undo,
+  zoom-root deletion, multiline rows, delete-last-row recovery, multi-outline sync
+  propagation/title/new-outline discovery, synced-outline local deletion, invalid sync
+  URL validation, narrow 480 px layout, and title-then-switch persistence. Tauri shell
+  checks are manual/CDP: release exe launched with
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port` and driven via
-  Playwright CDP (M2 serde/recovery, M3 native sync/keychain/relaunch). Not in CI;
+  Playwright CDP (M2 serde/recovery, M3 native sync/keychain/relaunch; post-M4 native
+  probes verified immediate close persistence, two-outline sync with keychain token
+  across relaunch, and title/rows preserved after quick switch). Not in CI;
   `tauri-driver` on Windows remains too flaky to gate releases.
 - **Bench** — `pnpm bench` (`scripts/bench.ts`): 100k-node narrow and 10k-wide
   fixtures, generator and measurement in separate fresh processes (honest RSS), gates
@@ -612,7 +658,7 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
 | One lost/leaked sync token = full bucket access | Token only in OS keychain, never in files/logs; rotate Worker secret to revoke; single user prefix limits blast radius |
 | Sync snapshot pointer races | Content-addressed snapshots; any pointer is a valid starting base; reader verifies sha256. Snapshot import merges into the live doc (unpushed local edits survive); covered by a test replaying an older snapshot pointer |
 | Worker CORS / browser clients | Worker has no CORS headers by design: Tauri talks through Rust `sync_http`, so the WebView never needs it. Browser `fetch` fallback is for Playwright's local test server (which adds CORS) only; a future web client needs explicit CORS/origin handling |
-| Outline sync scope limits | Only the open outline auto-syncs; other outlines pull on open, and discovery runs on startup/settings save/manual Sync now. Deleting locally does not delete the remote outline, so discovery can re-add it; remote deletion/outline-list versioning is v1.1 |
+| Outline sync scope limits | Only the open outline auto-syncs; other outlines pull on open, and discovery runs on startup/settings save/manual Sync now. Deleting locally does not delete the remote outline; `hiddenRemoteIds` keeps it hidden on this device (no un-hide UI in v1), while remote deletion/outline-list versioning is v1.1 |
 | Keychain/transport platform coverage | Windows keychain roundtrip and real Tauri reqwest smoke verified locally; Linux CI compiles with `linux-native` keyring + system OpenSSL (`libssl-dev`) but keychain/HTTP are not exercised there. `native-tls` chosen over `rustls` because rustls/ring failed to build on this Windows ARM machine (no clang) |
 | Duplicate device ids if app data is copied | `deviceId` lives in `settings.json`; cloning app-data between machines would have two writers on `dev/{sameId}`. Normal installs generate a fresh UUIDv7; copying profiles is unsupported |
 | Cold WebView2 init on first-ever launch slower than budget | Measured in M0/M2; budgets have separate cold numbers; skeleton paints before JS/wasm loads; wasm asset is ~1.05 MB gzip, so first `outline_ready` is the number to watch |
@@ -620,6 +666,8 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
 | Loro wasm in the browser (Vite dev vs prod conditions, CSP) | Vite alias forces `loro-crdt/web` outside Vitest; `crdt.ts` awaits `init(wasmUrl)` before any store exists; prod CSP has `'wasm-unsafe-eval'`; verified in release Tauri build |
 | Focus/caret races when the focused row is replaced (split, undo, StrictMode) | Caret requests are stored on a ref keyed by node id and re-applied on every mount effect run; clicking collapse triangles refocuses the editor; covered by e2e and a CDP-driven real-app run |
 | Rows cache divergence from a fresh flatten | Every structural mutation updates the cache; undo/import/zoom invalidate; tree anomalies disable patching; seeded random-op tests assert `rows() === flattenRows(state)` after every op |
+| Edits/renames dropped during an in-flight save or close | `OutlineSession` captures the exported version vector before awaiting append; flushes start immediately when idle; Tauri close is prevented until row commit + append + index write finish. Covered by persistence in-flight test, browser immediate-reload E2E and native Tauri close probe |
+| Sync tests sharing one fake-R2 server | Playwright `workers: 1` and `/__reset` at each sync test start; two-profile sync tests use isolated browser contexts. Keep new sync tests resetting the server and avoid parallel workers unless each gets its own port/bucket |
 | Search warm/cache cost on 100k outlines | Background warm costs ~0.73–0.82 s and one main-thread bulk `text.entries()` pass (~300 ms at 100k) in the first scheduled chunk; RSS grows to ~403–417 MB (under 500 MB gate). First Ctrl+F before warm completes calls `warmSync()` synchronously (one-time slower first search) rather than showing partial results. Move warm/scan to Worker if docs grow much past 100k |
 | Single-instance/window-state platform coverage | Both are Tauri v2 plugins; verified on Windows release exe only (second launch exit code, window rect restore). Linux/macOS behavior is compile-only via crates/CI config; manual IME/OS integration remains per-platform |
 | A11y verification depth | Automated Playwright checks cover accessible button names, modal Tab trap/focus restore and keyboard flows; contrast audited by computed palette ratios (light accent/error, dark error/highlight), not a full axe sweep; screen-reader/virtual cursor row semantics still basic (textareas + buttons, virtualized rows are divs) |

@@ -19,6 +19,7 @@ const SHORTCUTS: Array<{ keys: string; action: string }> = [
   { keys: "Ctrl/Cmd+Z / Shift+Z, Ctrl+Y", action: "Undo / redo" },
   { keys: "Ctrl/Cmd+C / X / V", action: "Copy, cut or paste a subtree when no text is selected" },
   { keys: "Ctrl/Cmd+F", action: "Search in the open outline" },
+  { keys: "Enter (outline title)", action: "Confirm the title and move focus into the outline" },
   { keys: "F1", action: "Show this shortcut help" },
   { keys: "Esc", action: "Close search or a dialog" },
 ];

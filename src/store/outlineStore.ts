@@ -552,13 +552,62 @@ export class OutlineStore {
 
   /** Insert clipboard/pasted subtrees under parentId, after afterId (or at the end). */
   pasteNodes(parentId: NodeId | null, afterId: NodeId | null, roots: readonly ClipboardNode[]): NodeId[] {
+    const rootIds = this.#insertSiblingRoots(parentId, afterId, roots);
+    if (rootIds === null) return [];
+    this.#commitPatched(() => this.#rowsInsertRoots(rootIds, parentId));
+    return rootIds;
+  }
+
+  /**
+   * Paste clipboard payload at the focused row. A focused empty leaf row is filled
+   * with the first pasted root instead of staying above the pasted content; other
+   * rows get the pasted roots inserted as following siblings.
+   */
+  pasteAtNode(id: NodeId, subtreeJson: string, plainText: string): NodeId[] {
+    const roots =
+      subtreeJson !== ""
+        ? (parseSubtree(subtreeJson) ?? parsePlainText(plainText))
+        : parsePlainText(plainText);
     if (roots.length === 0) return [];
-    if (parentId !== null && !this.state.isLive(parentId)) return [];
+    const node = this.state.liveNode(id);
+    if (!node) return [];
+    const parentId = this.liveParentOf(node);
+    const isEmptyLeaf =
+      this.getText(id) === "" && this.state.liveChildren(id).length === 0;
+    if (!isEmptyLeaf) {
+      const ids = this.#insertSiblingRoots(parentId, id, roots);
+      if (ids === null) return [];
+      this.#commitPatched(() => this.#rowsInsertRoots(ids, parentId));
+      return ids;
+    }
+    const first = roots[0]!;
+    if (first.text !== "") this.#writeText(id, first.text);
+    if (first.collapsed === true && first.children.length > 0) {
+      this.#setNode(id, { ...node, collapsed: true });
+    }
+    if (first.children.length > 0) {
+      this.#insertTrees(id, first.children, ranksBetween(null, null, first.children.length));
+    }
+    const rest = roots.slice(1);
+    const restIds = rest.length > 0 ? this.#insertSiblingRoots(parentId, id, rest) : [];
+    // Structural events from this commit rebuild the row cache; text-only fills
+    // leave rows untouched.
+    this.#commit();
+    return [id, ...(restIds ?? [])];
+  }
+
+  #insertSiblingRoots(
+    parentId: NodeId | null,
+    afterId: NodeId | null,
+    roots: readonly ClipboardNode[],
+  ): NodeId[] | null {
+    if (roots.length === 0) return [];
+    if (parentId !== null && !this.state.isLive(parentId)) return null;
     const siblings = this.#siblings(parentId);
     let index = siblings.length;
     if (afterId !== null) {
       const anchor = this.state.liveNode(afterId);
-      if (!anchor || anchor.parentId !== parentId) return [];
+      if (!anchor || anchor.parentId !== parentId) return null;
       index = siblings.indexOf(afterId) + 1;
     }
     const prevRank = index > 0 ? this.state.nodes.get(siblings[index - 1])!.rank : null;
@@ -572,9 +621,7 @@ export class OutlineStore {
       });
       rootRanks = keys.slice(index, index + roots.length);
     }
-    const rootIds = this.#insertTrees(parentId, roots, rootRanks);
-    this.#commitPatched(() => this.#rowsInsertRoots(rootIds, parentId));
-    return rootIds;
+    return this.#insertTrees(parentId, roots, rootRanks);
   }
 
   undo(): boolean {

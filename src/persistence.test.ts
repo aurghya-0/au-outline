@@ -103,6 +103,49 @@ describe("OutlineSession persistence", () => {
     reopened.store.close();
   });
 
+  it("keeps edits made while an append is in flight", async () => {
+    const storage = new MemoryStorage();
+    const { session, store } = await createOutline("o-inflight", "Original", storage);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const originalAppend = storage.append.bind(storage);
+    let first = true;
+    storage.append = async (id, record) => {
+      await originalAppend(id, record);
+      if (first) {
+        first = false;
+        entered();
+        await gate;
+      }
+    };
+
+    store.insertNode({ parentId: null, text: "first" });
+    const pending = session.flush();
+    await started;
+    // Edit and rename while the first append has not resolved yet.
+    store.setTitle("Renamed");
+    store.insertNode({ parentId: null, text: "second" });
+    release();
+    await pending;
+    await session.flush();
+    session.dispose();
+
+    const reopened = await openOutline("o-inflight", storage);
+    expect(reopened.store.title()).toBe("Renamed");
+    expect(reopened.store.rows().map((r) => reopened.store.getText(r.id))).toEqual([
+      "first",
+      "second",
+    ]);
+    reopened.session.dispose();
+    reopened.store.close();
+  });
+
   it("autosaves on the debounce timer", async () => {
     vi.useFakeTimers();
     try {
@@ -170,6 +213,23 @@ describe("OutlineSession persistence", () => {
     expect(reopened.store.getText(reopened.store.rows()[0].id)).toBe("!keep me");
     reopened.session.dispose();
     reopened.store.close();
+  });
+
+  it("round-trips hidden remote ids in the index file", async () => {
+    const storage = new MemoryStorage();
+    await writeIndex(storage, {
+      version: 1,
+      outlines: [{ id: "o1", title: "One", updatedAt: 5 }],
+      lastOpenedId: "o1",
+      hiddenRemoteIds: ["remote-gone", "other"],
+    });
+    const index = await readIndex(storage);
+    expect(index).toEqual({
+      version: 1,
+      outlines: [{ id: "o1", title: "One", updatedAt: 5 }],
+      lastOpenedId: "o1",
+      hiddenRemoteIds: ["remote-gone", "other"],
+    });
   });
 
   it("ignores a corrupt record tail when opening", async () => {

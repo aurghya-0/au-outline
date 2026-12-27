@@ -61,6 +61,8 @@ export interface OutlineIndexFile {
   version: 1;
   outlines: OutlineIndexEntry[];
   lastOpenedId: string | null;
+  /** Remote outline ids deleted locally; discovery must not re-add them. */
+  hiddenRemoteIds?: string[];
 }
 
 export function emptyIndex(): OutlineIndexFile {
@@ -90,7 +92,12 @@ export async function readIndex(storage: OutlineStorage): Promise<OutlineIndexFi
       }
     }
     const last = typeof data.lastOpenedId === "string" ? data.lastOpenedId : null;
-    return { version: 1, outlines, lastOpenedId: last };
+    const hidden = Array.isArray(data.hiddenRemoteIds)
+      ? data.hiddenRemoteIds.filter((id): id is string => typeof id === "string")
+      : undefined;
+    const index: OutlineIndexFile = { version: 1, outlines, lastOpenedId: last };
+    if (hidden && hidden.length > 0) index.hiddenRemoteIds = hidden;
+    return index;
   } catch {
     return emptyIndex();
   }
@@ -129,7 +136,7 @@ export class OutlineSession {
   readonly #unsubscribe: () => void;
   #lastVV: VersionVector;
   #timer: ReturnType<typeof setTimeout> | null = null;
-  #chain: Promise<void> = Promise.resolve();
+  #running: Promise<void> | null = null;
   #recordsSinceCompact = 0;
   #bytesSinceCompact = 0;
   #disposed = false;
@@ -163,24 +170,37 @@ export class OutlineSession {
       clearTimeout(this.#timer);
       this.#timer = null;
     }
-    const run = this.#chain.then(() => this.#persist());
-    this.#chain = run.catch((error) => {
-      this.#onStatus?.("error");
-      this.#onError?.(error);
-      if (!this.#disposed) this.#schedule(this.#retryDelayMs);
+    const task = (): Promise<void> => {
+      const run = this.#persist().catch((error) => {
+        this.#onStatus?.("error");
+        this.#onError?.(error);
+        if (!this.#disposed) this.#schedule(this.#retryDelayMs);
+      });
+      return run;
+    };
+    // Start immediately when idle so the sync storage fallback writes before a
+    // page reload/unload returns; later flushes queue behind the in-flight save.
+    const result = this.#running === null ? task() : this.#running.then(task);
+    let tracked: Promise<void>;
+    tracked = result.finally(() => {
+      if (this.#running === tracked) this.#running = null;
     });
-    return this.#chain;
+    this.#running = tracked;
+    return tracked;
   }
 
   async #persist(): Promise<void> {
     if (this.#disposed) return;
     if (!this.store.hasChangesSince(this.#lastVV)) return;
     const bytes = this.store.exportUpdate(this.#lastVV);
+    // Capture the version vector that was actually exported. Edits committed while
+    // the append is in flight must stay unsaved for the next flush.
+    const exportedVV = this.store.versionVector();
     if (bytes.length > 0) {
       this.#onStatus?.("saving");
       await this.#storage.append(this.id, bytes);
       // Advance only after a successful append so a failed write is retried.
-      this.#lastVV = this.store.versionVector();
+      this.#lastVV = exportedVV;
       this.#recordsSinceCompact++;
       this.#bytesSinceCompact += bytes.length;
       if (this.#recordsSinceCompact >= this.#compactRecords || this.#bytesSinceCompact >= this.#compactBytes) {

@@ -96,7 +96,10 @@ export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: 
             autoComplete="off"
             spellCheck={false}
             disabled={busy}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => {
+              setUrl(e.target.value);
+              setError(null);
+            }}
           />
         </label>
         <label className="field">
@@ -110,12 +113,16 @@ export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: 
             autoComplete="off"
             spellCheck={false}
             disabled={busy}
-            onChange={(e) => setToken(e.target.value)}
+            onChange={(e) => {
+              setToken(e.target.value);
+              setError(null);
+            }}
           />
         </label>
         <p className="hint">
-          The token goes into the operating system keychain, never into settings files.
-          {" "}Leave the URL empty to turn sync off. {tokenPresent ? "A token is saved." : "No token saved yet."}
+          Use an https:// URL (http:// is allowed only for localhost). The token goes into the
+          operating system keychain, never into settings files. Leave the URL empty to turn sync
+          off. {tokenPresent ? "A token is saved." : "No token saved yet."}
         </p>
         {error && (
           <p className="form-error" role="alert">

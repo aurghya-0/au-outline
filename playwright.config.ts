@@ -2,6 +2,8 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "tests/e2e",
+  // All sync tests share one local fake-R2 server, so run files serially.
+  workers: 1,
   use: { baseURL: "http://localhost:4173", acceptDownloads: true },
   webServer: [
     {

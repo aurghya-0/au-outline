@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { frameBlob, sha256Hex, unframeBlob, utf8Decode, utf8Encode } from "./blob";
-import { createHttpEndpoint } from "./transport";
+import { createHttpEndpoint, normalizeSyncUrl } from "./transport";
 import type { SyncHttpRequest, SyncHttpResponse } from "./transport";
 
 describe("sync blob envelope", () => {
@@ -89,6 +89,17 @@ describe("HTTP sync endpoint", () => {
   it("validates base URL and token and rejects malformed list payloads", async () => {
     expect(() => createHttpEndpoint("  ", "t")).toThrow(/URL/);
     expect(() => createHttpEndpoint("https://x", "")).toThrow(/token/);
+    expect(normalizeSyncUrl("  ")).toBe("");
+    expect(normalizeSyncUrl("https://sync.example.com/base///")).toBe(
+      "https://sync.example.com/base",
+    );
+    expect(normalizeSyncUrl("http://localhost:8787/")).toBe("http://localhost:8787");
+    expect(normalizeSyncUrl("http://127.0.0.1:8787")).toBe("http://127.0.0.1:8787");
+    expect(() => normalizeSyncUrl("not a url")).toThrow(/invalid/);
+    expect(() => normalizeSyncUrl("http://example.com")).toThrow(/https/);
+    expect(() => normalizeSyncUrl("ftp://example.com")).toThrow(/https/);
+    expect(() => normalizeSyncUrl("https://user:pass@example.com")).toThrow(/credentials/);
+    expect(() => normalizeSyncUrl("https://example.com/?x=1")).toThrow(/query/);
     const bad = createHttpEndpoint("https://x", "t", async () => ({
       status: 200,
       body: utf8Encode(JSON.stringify({ not: "an array" })),

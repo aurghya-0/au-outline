@@ -1,6 +1,6 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ClipboardEvent, KeyboardEvent } from "react";
+import type { ClipboardEvent, KeyboardEvent, MutableRefObject } from "react";
 import { SUBTREE_MIME } from "../model/clipboard";
 import type { NodeId } from "../model/types";
 import { OutlineSearch } from "../search/search";
@@ -11,6 +11,10 @@ import type { CaretRequest, EditorApi } from "./RowEditor";
 
 interface OutlineViewProps {
   store: OutlineStore;
+  /** Set on mount so App can commit the active row buffer synchronously on close. */
+  commitRef?: MutableRefObject<(() => void) | null>;
+  /** Set on mount so App can move focus from the title into the outline. */
+  focusRef?: MutableRefObject<(() => void) | null>;
   onFlushSave: () => void;
 }
 
@@ -58,7 +62,7 @@ function RowText({
   );
 }
 
-export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
+export function OutlineView({ store, commitRef, focusRef, onFlushSave }: OutlineViewProps) {
   const subscribeStructure = useCallback((cb: () => void) => store.subscribeStructure(cb), [store]);
   const structVersion = useSyncExternalStore(subscribeStructure, () => store.structureVersion());
 
@@ -68,6 +72,7 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
   const apiRef = useRef<EditorApi | null>(null);
   const columnRef = useRef<number | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const emptyRef = useRef<HTMLDivElement | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
@@ -77,6 +82,7 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const rows = store.rows();
+  const rowCount = rows.length;
   const showingSearch = searchOpen && searchQuery.trim() !== "" && searchSearched;
   const itemCount = showingSearch ? searchResults.length : rows.length;
   const virtualizer = useVirtualizer({
@@ -89,6 +95,19 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
         ? `search:${searchResults[index]?.id ?? index}`
         : (rows[index]?.id ?? index),
   });
+
+  useEffect(() => {
+    if (!commitRef) return;
+    const commit = () => apiRef.current?.commit();
+    commitRef.current = commit;
+    return () => {
+      if (commitRef.current === commit) commitRef.current = null;
+    };
+  }, [commitRef, store]);
+
+  useEffect(() => {
+    if (rowCount === 0 && !searchOpen) emptyRef.current?.focus();
+  }, [rowCount, searchOpen, structVersion, store]);
 
   useEffect(() => {
     const index = new OutlineSearch(store);
@@ -253,6 +272,28 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
     focusNode(parentId ?? z, { offset: store.getText(parentId ?? z).length });
   }, [store, focusNode]);
 
+  useEffect(() => {
+    if (!focusRef) return;
+    const focusOutline = () => {
+      const currentRows = store.rows();
+      if (currentRows.length === 0) {
+        emptyRef.current?.focus();
+        return;
+      }
+      const active = focusedIdRef.current;
+      if (active !== null && currentRows.some((r) => r.id === active) && apiRef.current) {
+        apiRef.current.applyCaret({});
+        return;
+      }
+      const first = currentRows[0]!;
+      focusNode(first.id, { offset: store.getText(first.id).length });
+    };
+    focusRef.current = focusOutline;
+    return () => {
+      if (focusRef.current === focusOutline) focusRef.current = null;
+    };
+  }, [focusRef, store, focusNode]);
+
   const deleteNodeFocused = useCallback(
     (id: NodeId) => {
       const before = store.rows();
@@ -312,18 +353,7 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
     (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => {
       const dt = e.clipboardData;
       if (!dt) return;
-      const node = store.state.liveNode(id);
-      if (!node) return;
-      const parentId = store.liveParentOf(node);
-      const json = dt.getData(SUBTREE_MIME);
-      const plain = dt.getData("text/plain");
-      let ids: NodeId[];
-      if (json !== "") {
-        const parsed = store.pasteSubtreeJson(parentId, id, json);
-        ids = parsed ?? store.pastePlainText(parentId, id, plain);
-      } else {
-        ids = store.pastePlainText(parentId, id, plain);
-      }
+      const ids = store.pasteAtNode(id, dt.getData(SUBTREE_MIME), dt.getData("text/plain"));
       if (ids.length > 0) focusNode(ids[0], { offset: 0 });
     },
     [store, focusNode],
@@ -372,6 +402,14 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
       if (key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         flush();
+        if (el.value === "") {
+          const node = store.state.liveNode(id);
+          if (node && store.liveParentOf(node) !== null) {
+            store.outdent(id);
+            focusNode(id, { offset: 0 });
+            return;
+          }
+        }
         const offset = el.selectionStart;
         const newId = store.splitNode(id, offset);
         if (newId) focusNode(newId, { offset: 0 });
@@ -385,7 +423,7 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
         else store.indent(id);
         return;
       }
-      if (e.altKey && e.shiftKey && (key === "ArrowUp" || key === "ArrowDown")) {
+      if ((e.altKey || e.metaKey) && e.shiftKey && (key === "ArrowUp" || key === "ArrowDown")) {
         e.preventDefault();
         flush();
         if (key === "ArrowUp") store.moveUp(id);
@@ -516,6 +554,7 @@ export function OutlineView({ store, onFlushSave }: OutlineViewProps) {
         <p className="search-empty">No matches for “{searchQuery.trim()}”</p>
       ) : rows.length === 0 && !showingSearch ? (
         <div
+          ref={emptyRef}
           className="outline-empty"
           role="button"
           tabIndex={0}

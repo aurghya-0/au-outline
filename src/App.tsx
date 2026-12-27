@@ -1,4 +1,5 @@
 import { save } from "@tauri-apps/plugin-dialog";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { initCrdt } from "./crdt";
 import { isTauri } from "./ipc";
@@ -25,7 +26,7 @@ import { markInteractive, markStartup } from "./startup";
 import { OutlineSyncEngine, listRemoteOutlineIds } from "./sync/engine";
 import type { SyncStatus } from "./sync/engine";
 import { IpcSyncStateStore } from "./sync/stateStorage";
-import { createHttpEndpoint } from "./sync/transport";
+import { createHttpEndpoint, normalizeSyncUrl } from "./sync/transport";
 import { OutlineView } from "./ui/OutlineView";
 import { Settings } from "./ui/Settings";
 import { ShortcutHelp } from "./ui/ShortcutHelp";
@@ -103,8 +104,11 @@ export default function App() {
   const storageRef = useRef(new IpcStorage());
   const sessionRef = useRef<OpenedOutline["session"] | null>(null);
   const indexRef = useRef<OutlineIndexFile | null>(null);
+  const commitRef = useRef<(() => void) | null>(null);
+  const focusRef = useRef<(() => void) | null>(null);
   const openTokenRef = useRef(0);
   const indexTimerRef = useRef<number | null>(null);
+  const indexWriteRef = useRef<Promise<void> | null>(null);
   const titleUnsubRef = useRef<(() => void) | null>(null);
   const readyMarkedRef = useRef(false);
   const settingsRef = useRef<AppSettings | null>(null);
@@ -155,22 +159,27 @@ export default function App() {
     markInteractive();
   }, []);
 
-  const flushLocal = useCallback(() => {
-    void sessionRef.current?.flush();
-    void engineRef.current?.pushNow();
-  }, []);
-
   const stopSync = useCallback(() => {
     syncGenerationRef.current += 1;
     engineRef.current?.dispose();
     engineRef.current = null;
   }, []);
 
-  const writeIndexNow = useCallback((next: OutlineIndexFile) => {
-    clearTimeout(indexTimerRef.current ?? undefined);
-    indexTimerRef.current = null;
-    void writeIndex(storageRef.current, next).catch(reportStorageError);
-  }, [reportStorageError]);
+  const writeIndexNow = useCallback(
+    (next: OutlineIndexFile) => {
+      clearTimeout(indexTimerRef.current ?? undefined);
+      indexTimerRef.current = null;
+      const write = () => writeIndex(storageRef.current, next).catch(reportStorageError);
+      const result = indexWriteRef.current === null ? write() : indexWriteRef.current.then(write);
+      let tracked: Promise<void>;
+      tracked = result.finally(() => {
+        if (indexWriteRef.current === tracked) indexWriteRef.current = null;
+      });
+      indexWriteRef.current = tracked;
+      return tracked;
+    },
+    [reportStorageError],
+  );
 
   const writeIndexSoon = useCallback(
     (next: OutlineIndexFile) => {
@@ -179,14 +188,27 @@ export default function App() {
       clearTimeout(indexTimerRef.current ?? undefined);
       indexTimerRef.current = window.setTimeout(() => {
         indexTimerRef.current = null;
-        writeIndexNow(next);
+        void writeIndexNow(next);
       }, 250);
     },
     [writeIndexNow],
   );
 
+  const flushIndexNow = useCallback(() => {
+    if (indexTimerRef.current === null || !indexRef.current) return Promise.resolve();
+    return writeIndexNow(indexRef.current);
+  }, [writeIndexNow]);
+
+  const flushLocal = useCallback(() => {
+    commitRef.current?.();
+    void flushIndexNow();
+    void sessionRef.current?.flush();
+    void engineRef.current?.pushNow();
+  }, [flushIndexNow]);
+
   const refreshSync = useCallback(async () => {
     stopSync();
+    setSyncStatus(null);
     const generation = syncGenerationRef.current;
     const current = sessionRef.current;
     const currentSettings = settingsRef.current;
@@ -248,7 +270,8 @@ export default function App() {
       const idx = indexRef.current;
       if (!idx) return;
       const known = new Set(idx.outlines.map((o) => o.id));
-      const added = remoteIds.filter((id) => !known.has(id));
+      const hidden = new Set(idx.hiddenRemoteIds ?? []);
+      const added = remoteIds.filter((id) => !known.has(id) && !hidden.has(id));
       if (added.length === 0) return;
       const next: OutlineIndexFile = {
         ...idx,
@@ -375,11 +398,13 @@ export default function App() {
       void engineRef.current?.syncNow();
     };
     window.addEventListener("beforeunload", flush);
+    window.addEventListener("pagehide", flush);
     window.addEventListener("focus", onFocus);
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onHide);
     return () => {
       window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("pagehide", flush);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onHide);
@@ -387,17 +412,62 @@ export default function App() {
     };
   }, [flushLocal]);
 
+  useEffect(() => {
+    if (!isTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    let closing = false;
+    const win = getCurrentWindow();
+    void win
+      .onCloseRequested(async (event) => {
+        // Flush the active row buffer, outline bytes and index before destroying.
+        event.preventDefault();
+        if (closing) return;
+        closing = true;
+        commitRef.current?.();
+        try {
+          await Promise.all([flushIndexNow(), sessionRef.current?.flush()]);
+        } finally {
+          if (!disposed) await win.destroy().catch(() => {});
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [flushIndexNow]);
+
   const switchTo = useCallback(
     async (id: string) => {
       const idx = indexRef.current;
       if (!idx || sessionRef.current?.id === id) return;
+      const previousId = sessionRef.current?.id ?? null;
       const token = ++openTokenRef.current;
+      commitRef.current?.();
+      setSession(null);
       await closeCurrent();
       let opened: OpenedOutline;
       try {
         opened = await openOutline(id, storageRef.current, sessionOptions);
       } catch (e) {
         reportStorageError(e);
+        if (token === openTokenRef.current && previousId) {
+          try {
+            const fallback = await openOutline(previousId, storageRef.current, sessionOptions);
+            if (token === openTokenRef.current) {
+              activate(fallback, { ...(indexRef.current ?? idx), lastOpenedId: previousId });
+            } else {
+              fallback.session.dispose();
+              fallback.store.close();
+            }
+          } catch {
+            // Leave the loading state; the storage error toast already explains it.
+          }
+        }
         return;
       }
       if (token !== openTokenRef.current) {
@@ -405,7 +475,7 @@ export default function App() {
         opened.store.close();
         return;
       }
-      const next = { ...idx, lastOpenedId: id };
+      const next = { ...(indexRef.current ?? idx), lastOpenedId: id };
       writeIndexSoon(next);
       activate(opened, next);
     },
@@ -419,17 +489,21 @@ export default function App() {
     const id = newId();
     const outlineTitle = "Untitled outline";
     const token = ++openTokenRef.current;
+    commitRef.current?.();
+    setSession(null);
     await closeCurrent();
     try {
       const created = await createOutline(id, outlineTitle, storage, sessionOptions);
       if (token !== openTokenRef.current) {
         created.session.dispose();
         created.store.close();
+        void storage.remove(id).catch(() => {});
         return;
       }
+      const latest = indexRef.current ?? idx;
       const next: OutlineIndexFile = {
-        ...idx,
-        outlines: [...idx.outlines, { id, title: outlineTitle, updatedAt: Date.now() }],
+        ...latest,
+        outlines: [...latest.outlines, { id, title: outlineTitle, updatedAt: Date.now() }],
         lastOpenedId: id,
       };
       writeIndexSoon(next);
@@ -444,16 +518,23 @@ export default function App() {
       const idx = indexRef.current;
       if (!idx) return;
       const storage = storageRef.current;
-      if (sessionRef.current?.id === id) await closeCurrent();
+      if (sessionRef.current?.id === id) {
+        commitRef.current?.();
+        setSession(null);
+        await closeCurrent();
+      }
       try {
         await storage.remove(id);
       } catch (e) {
         reportStorageError(e);
       }
+      const latest = indexRef.current ?? idx;
+      const hidden = latest.hiddenRemoteIds ?? [];
       let next: OutlineIndexFile = {
-        ...idx,
-        outlines: idx.outlines.filter((o) => o.id !== id),
-        lastOpenedId: idx.lastOpenedId === id ? null : idx.lastOpenedId,
+        ...latest,
+        outlines: latest.outlines.filter((o) => o.id !== id),
+        lastOpenedId: latest.lastOpenedId === id ? null : latest.lastOpenedId,
+        hiddenRemoteIds: hidden.includes(id) ? hidden : [...hidden, id],
       };
       try {
         if (next.outlines.length === 0) {
@@ -462,6 +543,7 @@ export default function App() {
           const created = await createOutline(nid, ntitle, storage, sessionOptions);
           next = {
             version: 1,
+            hiddenRemoteIds: next.hiddenRemoteIds,
             outlines: [{ id: nid, title: ntitle, updatedAt: Date.now() }],
             lastOpenedId: nid,
           };
@@ -494,7 +576,7 @@ export default function App() {
     async (url: string, tokenInput: string) => {
       const current = settingsRef.current;
       if (!current) throw new Error("settings are not ready yet");
-      const trimmedUrl = url.trim().replace(/\/+$/, "");
+      const trimmedUrl = normalizeSyncUrl(url);
       const trimmedToken = tokenInput.trim();
       if (trimmedToken.length > 0) {
         await writeSyncToken(trimmedToken);
@@ -609,9 +691,16 @@ export default function App() {
                 value={title}
                 spellCheck={false}
                 onChange={(e) => rename(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    e.currentTarget.blur();
+                    focusRef.current?.();
+                  }
+                }}
                 onBlur={() => {
                   const idx = indexRef.current;
-                  if (idx) writeIndexNow(idx);
+                  if (idx) void writeIndexNow(idx);
                   flushLocal();
                 }}
               />
@@ -656,7 +745,13 @@ export default function App() {
                 ?
               </button>
             </header>
-            <OutlineView store={session.store} onFlushSave={flushLocal} />
+            <OutlineView
+              key={session.id}
+              store={session.store}
+              commitRef={commitRef}
+              focusRef={focusRef}
+              onFlushSave={flushLocal}
+            />
           </>
         ) : (
           <div className="loading">Loading…</div>
