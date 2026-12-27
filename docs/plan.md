@@ -36,6 +36,7 @@ the blob format reserves room for it; no app name beyond the repo name.
 | CRDT | **Loro** (`loro-crdt` 1.21.3, wasm) — switched from Automerge in M1 | Automerge 3.6 failed the M1 gate hard: 100k-node `load` 5.7 s, RSS 1.45 GB. Loro: 0.9 s, 355 MB, UTF-16 text offsets, `UndoManager`, snapshot + incremental update blobs for sync/log. Original reason to pick a CRDT stands: mergeable offline edits, one binary format for persistence and sync. Browser build: Vite aliases `loro-crdt` → `loro-crdt/web` (dev alias skipped under Vitest), `src/crdt.ts` initialises the emitted `.wasm` asset before first use; prod CSP allows `'wasm-unsafe-eval'` | Automerge (failed gate), hand-rolled op log + LWW (move/edit conflicts), Yjs (no persistent binary save, needs provider model) |
 | Where the CRDT runs | In the frontend: Loro doc on the main thread for edits; plain JS mirror `OutlineState` updated from Loro map diffs (one path for local and remote changes); Worker for load/merge/search later | Loro's per-node container reads cost ~10–30 µs each (100k-node traversal 2–6 s), so structure lives in root maps read in one bulk call and is mirrored in JS; text stays in LoroText and is read per visible row | CRDT in Rust (every keystroke over IPC), walking LoroTree/containers per render |
 | Rust's job | OS integration only: outline files (atomic + append log), HTTP to sync Worker, keychain, single-instance, menus | Thin, replaceable shell; all app logic in TS where it is testable in Node | Business logic in Rust |
+| Sync transport + secrets | Rust `sync_http` (`reqwest` with `native-tls`) performs GET/PUT; token lives in the OS keychain via `keyring` (Windows Credential Manager / macOS Keychain / Linux keyutils), read only into memory | Token never touches page storage or settings files; no CORS requirement for the WebView; Rust validates https (http only for localhost). `native-tls` chosen because `rustls`/`ring` needs clang on this Windows ARM machine | Browser `fetch` directly to Worker (CORS, token in page world), token in a local file |
 | Local store | Files under app-data dir: compacted `snap.loro` (Loro snapshot) + append-only framed `log.bin` (Loro update blobs) | Same update format as sync chunks; crash-safe by design; no DB dependency | SQLite (extra layer; doc is the source of truth), single file rewriting every save (slow, unsafe on crash) |
 | Sync | Cloudflare Worker + R2, blob API | R2 is strongly consistent, cheap, no server state; Worker hides S3 credentials and scopes access | R2 directly from client (long-lived keys in the app), S3 signature in Rust (more code), realtime sync server (not needed) |
 | Search | In-memory scan in Web Worker over the open outline | 100k strings scan in tens of ms; no index to maintain | SQLite FTS (cross-outline search is v1.1) |
@@ -136,7 +137,7 @@ Rules:
 
 | Path | Budget | Mechanism |
 |---|---|---|
-| Cold start → editable outline | ≤ 500 ms warm, ≤ 1 s cold. **M0 measured (release, Windows 11):** shell interactive 295 ms warm / 768 ms first launch of a fresh build; JS 68.8 KB gzip. **M2 measured (release, Tauri + WebView2):** first launch of fresh build `interactive` +392 ms, `outline_ready` +453 ms; warm launch `interactive` +307 ms, `outline_ready` +375 ms. Bundle now 109 KB JS gzip + separate 2.5 MB wasm asset (1.05 MB gzip) fetched during init | Skeleton paints from inline CSS; `initCrdt()` loads the wasm asset, then `index.json` + outline open happen before `outline_ready` |
+| Cold start → editable outline | ≤ 500 ms warm, ≤ 1 s cold. **M0 measured (release, Windows 11):** shell interactive 295 ms warm / 768 ms first launch of a fresh build; JS 68.8 KB gzip. **M2 measured (release, Tauri + WebView2):** first launch of fresh build `interactive` +392 ms, `outline_ready` +453 ms; warm launch `interactive` +307 ms, `outline_ready` +375 ms. **M3 measured (release, Tauri + WebView2, sync configured):** warm launch `interactive` +357 ms, `outline_ready` +416 ms; fresh-build first launch `outline_ready` +1254 ms. Bundle 115 KB JS gzip + 2.5 MB wasm (1.05 MB gzip) | Skeleton paints from inline CSS; `initCrdt()` loads the wasm asset, then keychain read + `index.json` + outline open happen before `outline_ready`; sync starts after `outline_ready` |
 | Open 100k-node outline | ≤ 1.5 s (M1 gate). **Measured:** 881–1054 ms narrow / 908–917 ms wide across runs (fresh process, `OutlineStore.load`: `fromSnapshot` + bulk `nodes.getShallowValue()` + mirror) | Snapshot `fromSnapshot` ~70 ms; one bulk map read (~680 ms); mirror build |
 | Flatten 100k rows | ≤ 300 ms (M1 gate). **Measured:** 103–180 ms narrow / 80–118 ms wide across runs; after load the store patches rows incrementally and rarely re-flattens | Cycle/orphan pass + DFS from the JS mirror (no CRDT handle walks) |
 | Keystroke → paint | ≤ 8 ms handler. **Measured:** text edit incl. commit+events 0.7–1.1 ms at 100k (bench `edit/op`); the DOM handler only updates the local textarea buffer, committing one splice after 300 ms idle | No IPC on the edit path; per-node subscription re-renders only the focused row; persistence debounced on top |
@@ -168,13 +169,18 @@ Rendering:
   mount; not cleared so React StrictMode's double-effect re-applies the same caret).
   Arrow keys remember the caret column across rows.
 
-Startup sequence (M2, main thread — the Worker split is still planned for large-doc/search work):
+Startup sequence (M3, main thread — the Worker split is still planned for large-doc/search work):
 
 1. Rust creates the window visible immediately; HTML paints the background skeleton.
 2. JS bundle boots (`webview_boot`), React mounts the shell (`react_mounted`), first paint (`interactive`).
-3. `initCrdt()` loads/instantiates the wasm asset; `index_read` → sidebar list; `outline_open(lastId)`
-   → snapshot + log records → `OutlineStore.load` + imports → rows; `outline_ready` is logged.
-4. First row is focused. Sync pull (M3) starts after this; merges arrive as diffs.
+3. `initCrdt()` loads/instantiates the wasm asset; `settings_read` + `sync_token_read` →
+   sidebar list from `index_read`; `outline_open(lastId)` → snapshot + log records →
+   `OutlineStore.load` + imports → rows; `outline_ready` is logged.
+4. First row is focused. Sync engine starts after this: initial `syncNow` pushes
+   pending local ops and pulls remote changes; merges arrive as diffs.
+   **M3 measured (release, Windows 11, real Tauri + local sync server):** second
+   (warm) launch `interactive` +357 ms, `outline_ready` +416 ms; cold build first
+   launch `outline_ready` +1254 ms.
 
 ## Local persistence
 
@@ -184,9 +190,19 @@ App data dir (`%APPDATA%/com.auoutline.app/` on Windows):
 index.json                 { version: 1, outlines: [{ id, title, updatedAt }], lastOpenedId }
 outlines/{id}/snap.loro    Loro snapshot `export({mode:"snapshot"})` (created with the outline; atomic tmp + fsync + rename)
 outlines/{id}/log.bin      append-only records: u32 LE len | u32 LE crc32 | Loro update bytes `export({mode:"update", from})`
+outlines/{id}/sync.json    M3 sync state: deviceId, own seq, lastPushedVV, per-device frontier, snapshot pointer/etag, index etags/seqs, shard counters
+settings.json              { version: 1, syncUrl, deviceId } — never contains the token
 startup.log                append-only startup stage log, one block per launch (t=0 is process `main`; `main` line itself only reaches stdout)
-(later, M3: settings with sync URL; token in the OS keychain; outlines/{id}/sync.json frontier)
+token                      OS keychain entry (service "au-outline", account "sync-token"); never in files/logs
 ```
+
+Implemented in M3 (`src-tauri/src/net.rs`, `keychain.rs`, `src/settings.ts`, `src/sync/`):
+- `sync_token_read/write/delete` use `keyring`; `settings_read/write` and
+  `outline_sync_read/write` are atomic JSON files; `sync_http` is the only network
+  path (GET/PUT, 20 s timeout, 64 MB response cap, https enforced except localhost,
+  ETag/If-None-Match passthrough, error bodies returned for messages).
+- Browser fallback in `src/ipc.ts` mirrors all commands on `localStorage` and uses
+  `fetch`; the Playwright test server adds CORS headers for this path only.
 
 Implemented in M2 (`src/persistence.ts`, `src-tauri/src/files.rs`):
 
@@ -224,46 +240,96 @@ Worker HTTP API (Bearer token, JSON errors, bodies are opaque bytes):
 
 ```
 GET    /v1/list?prefix=<p>          -> [{key, size, etag}]
-GET    /v1/obj/<key>  (If-None-Match) -> bytes | 304
-PUT    /v1/obj/<key>                -> 200
+GET    /v1/obj/<key>  (If-None-Match) -> bytes | 304 | 404
+PUT    /v1/obj/<key>                -> 200 { etag, size }
 ```
+
+Worker (`sync-worker/src/index.ts`, `wrangler.toml`): `AUTH_TOKEN` is a Worker
+secret; `USER_ID` is the single-user prefix (default `"default"`). It prepends
+`u/{USER_ID}/` to every stored key and strips it from list results, so client-visible
+keys are relative (e.g. `o/{outlineId}/...`). Token check compares SHA-256 digests
+constant-time; keys/prefixes are validated (`[A-Za-z0-9._-]` segments, no `..`,
+≤ 512 chars); PUT rejects empty/>20 MB bodies; list paginates and sorts; ETags are
+normalized (quotes/weak stripped) and If-None-Match returns 304. **Not deployed from
+here** — deploy with `wrangler --config sync-worker/wrangler.toml deploy` and
+`wrangler secret put AUTH_TOKEN` (bucket binding `BUCKET`, `bucket_name =
+"au-outline-blobs"`).
 
 R2 layout:
 
 ```
-u/{user}/o/{outlineId}/dev/{deviceId}/{seq}.bin     Loro update blob `export({mode:"update", from})` (immutable)
+u/{user}/o/{outlineId}/dev/{deviceId}/{seq}.bin     framed Loro update blob `AUO1` + `export({mode:"update", from})` (immutable, seq starts at 1)
 u/{user}/o/{outlineId}/dev/{deviceId}/index.json    { seq } — only owner device writes it
-u/{user}/o/{outlineId}/snap/{sha256}.bin            Loro snapshot `export({mode:"snapshot"})` (content-addressed, idempotent)
+u/{user}/o/{outlineId}/snap/{sha256}.bin            framed Loro snapshot (content-addressed, idempotent; sha256 is over the framed file bytes)
 u/{user}/o/{outlineId}/snapshot.json                { file, covers: { deviceId: seq } }
 ```
 
-Push (after a local change batch, 2 s debounce while typing, immediate on blur/quit):
+Blob envelope (implemented in `src/sync/blob.ts`): `magic "AUO1" | flags u8 | payload`.
+`flags bit 0` is reserved for encryption (XChaCha20-Poly1305, key from
+Argon2id(passphrase, salt in settings)); unknown flags or the encryption bit currently
+fail loudly. Worker and object names see only sizes/timing.
 
-1. Take incremental bytes since last push; write `dev/{device}/{seq+1}.bin`.
+Push (client, auto-scheduled 2 s after local edits; immediate push on blur/hide;
+`syncNow` pushes before pulling):
+
+1. If `hasChangesSince(lastPushedVV)`, export incremental bytes from that version
+   vector and write `dev/{device}/{seq+1}.bin` (framed). Capture the exported version
+   vector *before* awaiting so concurrent local edits stay pending.
 2. Then update `index.json` so readers never see a seq whose chunk is missing.
+   Update own `seq`, frontier, `lastPushedVV`, shard counters and persist `sync.json`.
 3. Compaction: if own shards since last snapshot exceed 512 files or 2 MB, `PUT`
-   `snap/{sha256}.bin` with `export({mode:"snapshot"})`, then `snapshot.json` with `covers` =
-   device frontiers observed so far. Overwriting `snapshot.json` is race-safe: pointing
-   at an older snapshot is still correct, just fetches more chunks. Old shards are
-   never deleted in v1 (R2 storage cost is negligible; GC later).
+   framed `export({mode:"snapshot"})` to `snap/{sha256}.bin`, then `snapshot.json` with
+   `covers` = frontier map including own seq. Overwriting `snapshot.json` is race-safe:
+   pointing at an older snapshot is still correct, just fetches more chunks. Old shards
+   are never deleted in v1 (R2 storage cost is negligible; GC later).
 
-Pull (on start after first paint, every 20 s while foreground, on window focus, on manual):
+Pull (initial start, every 20 s while alive, window focus/online, manual, and after
+outline open):
 
-1. `GET snapshot.json` (conditional). If newer than local base, download snapshot,
-   verify sha256, load as base.
-2. `LIST dev/` → device ids. `GET` each `index.json` conditionally; for devices with
-   `seq` above local frontier (or `covers[dev]`), fetch missing chunks in order.
-3. Apply chunks with `doc.import` (auto-commits, fires diff events, ignored by the
-   local `UndoManager`), append the applied updates to `log.bin`, update frontier,
-   push changed row versions to UI.
+1. `GET snapshot.json` conditionally (stored ETag). If the file name changes, download
+   `snap/{hash}.bin`, verify sha256 over the downloaded framed bytes, then
+   `store.importUpdate(payload)` — CRDT merge into the live doc, so unpushed local
+   edits survive; set frontier = max(frontier, covers) and advance `lastPushedVV`
+   over remote peers (own pending ops stay unpushed). If 404, no snapshot yet.
+2. `LIST dev/` → derive device ids from `dev/{device}/index.json` keys. `GET` each
+   index conditionally (cached `indexSeqs`/etags; after a partial pull the ETag is not
+   trusted so missing chunks are retried). Fetch shards `have+1..seq` in order; a
+   missing chunk is an error (offline, retried) rather than a skip.
+3. Apply each chunk inside the remote-import guard (so it is not counted as a local
+   pending change): `importUpdate` fires store events → UI updates and the local
+   `OutlineSession` persists the imported update to `log.bin`; update frontier and
+   persist `sync.json` after every chunk so a later failure does not re-apply work.
+   Imported updates auto-commit, fire diff events and are ignored by the local
+   `UndoManager`.
+
+Client engine (`src/sync/engine.ts`, `src/sync/transport.ts`,
+`src/sync/stateStorage.ts`):
+- `OutlineSyncEngine` per open outline: serialised queue for push/pull/compact;
+  status callback (`syncing`, `synced`, `pending N`, `offline`); exponential retry
+  backoff (1 s → 60 s); pending count from local-change counter minus pushed target.
+- `HttpSyncEndpoint` calls Worker via injected HTTP: Rust `sync_http` in Tauri, `fetch`
+  fallback in browser/Playwright; encoded key segments, conditional GET ETag.
+- Sync state is per outline (`outlines/{id}/sync.json`), validated strictly: corrupt
+  state raises an error instead of silently resetting seq. `indexSeqs` caches the
+  advertised index seq so a 304 is only trusted once that device is caught up.
+- Outline discovery: `listRemoteOutlineIds` lists `o/` and adds unknown outline ids to
+  the sidebar as "Synced outline" (title updates after the first pull); called on
+  startup with sync configured, settings save, and manual Sync now. Discovery
+  is local-index + lazy pull: only the open outline auto-syncs; another outline pulls
+  on open.
+- Limits: deleting a local outline does not delete the remote copy (discovery may
+  re-add it); remote deletion/outline list sync is not in v1. Worker has no CORS
+  headers (Tauri uses Rust; Playwright's local test server adds CORS for the browser
+  fallback). Periodic pull runs while the engine is alive; UI adds focus/online/manual.
+- Test seam: `scripts/sync-test-server.ts` wraps the real Worker handler over HTTP
+  with an in-memory R2 fake and `/__reset`, `/__health`, `/__dump` for tests.
 
 - R2 is strongly consistent; no read-after-write hacks needed.
 - Offline: queue is just the local log; next successful pull/push catches up.
 - Errors: retry with exponential backoff (max 60 s); status shown in the status bar
-  (`offline`, `pending N`, `synced`). Failed push never drops local data.
-- Blob format: `magic "AUO1" | flags u8 | payload`. `flags bit 0` reserved for
-  encryption: XChaCha20-Poly1305, key from Argon2id(passphrase, salt in settings);
-  Worker and object names see only sizes/timing. Not implemented in v1.
+  (`Sync offline`, `Sync pending N`, `Synced`, `Local only`, `Sync token missing`).
+  Failed push never drops local data; shard content is never rewritten at a published
+  seq (state advances only after the index write).
 
 ## UX scope (v1)
 
@@ -290,6 +356,21 @@ Implemented in M2:
   bullet click zooms in, zoom bar with `Zoom out`, click-to-focus rows, empty-outline
   starter, clipboard copy/cut/paste, keyboard map below.
 - Typing burst commits after 300 ms idle or blur; a single focused textarea.
+
+Implemented in M3:
+
+- Sync settings modal (topbar "Settings"): server URL + access token (password
+  input, never prefilled; shows "A token is saved" from the keychain), Save and
+  Sync now; blank URL turns sync off; blank token keeps the stored one. Topbar
+  "Sync now" button (enabled when URL + token are configured).
+- Footer status: local save state + sync state (`Local only`, `Sync token missing`,
+  `Sync starting…`, `Syncing…`, `Sync pending N`, `Sync offline[ · N pending]`,
+  `Synced`); sync error detail in the status tooltip. Sync errors never block editing.
+- Outline discovery adds remote outline ids to the sidebar as "Synced outline";
+  picking one opens an empty local doc and the engine pulls its snapshot/shards
+  (title updates from the doc after pull). Sync auto-pushes 2 s after local edits,
+  pushes immediately on blur/hide, pulls on startup/open/20 s interval/focus/online,
+  and on manual Sync now.
 
 Keymap:
 
@@ -359,16 +440,18 @@ index.html, package.json, tsconfig.json, vite.config.ts, playwright.config.ts
 src-tauri/
   src/main.rs              entry point
   src/lib.rs               window setup, startup timer, plugin + command registration
-  src/files.rs             outline snapshot/log/index commands, framing + CRC, atomic writes (+ tests)
+  src/files.rs             outline snapshot/log/index/settings/sync-state commands, framing + CRC, atomic writes (+ tests)
+  src/net.rs               sync_http (reqwest native-tls), URL/method validation (+ tests)
+  src/keychain.rs          sync_token_read/write/delete via keyring (+ Windows roundtrip test)
   build.rs, tauri.conf.json, Cargo.toml, capabilities/default.json, icons/
-  (later: src/net.rs, src/keychain.rs)
 src/
-  main.tsx, App.tsx, styles.css   app shell, sessions, sidebar list, title, export, status
+  main.tsx, App.tsx, styles.css   app shell, sessions, sync engine lifecycle, sidebar list, title, export, status
   crdt.ts                  explicit Loro wasm init (browser) / no-op (node)
-  ipc.ts                   invoke() wrapper + localStorage browser fallback (used by Playwright)
+  ipc.ts                   invoke() wrapper + localStorage/fetch browser fallback (used by Playwright)
   ipc.test.ts
   persistence.ts           IpcStorage, index file, OutlineSession autosave/compaction, open/create
   persistence.test.ts      base64, autosave debounce, compaction, failure/retry, corrupt tail, index
+  settings.ts              settings.json load/save (syncUrl, deviceId) + keychain token helpers
   startup.ts               deduplicated startup stage marks
   model/                   types, id, ranks, diff, state, flatten(+flags), clipboard(+OPML), tests
   store/
@@ -376,16 +459,24 @@ src/
     outlineStore.test.ts   editing semantics, ranks, undo, persistence round-trip
     rowCache.test.ts       incremental rows vs fresh flatten (random ops), notification split
     convergence.test.ts    two-replica random-op convergence, concurrent text/moves
+  sync/
+    blob.ts(+test)         AUO1 framing/unframing, sha256 hex, utf8 helpers
+    transport.ts(+test)    SyncEndpoint, HTTP Worker client (Rust/tauri invoke or fetch), ETag/304 handling
+    engine.ts(+test)       OutlineSyncEngine (push/pull/compaction/retry/status), SyncState validation, discovery
+    stateStorage.ts        IpcSyncStateStore (outline_sync_read/write commands)
   ui/
     Sidebar.tsx            outline list, new/select/delete
     OutlineView.tsx        virtualized rows, focus/keymap, clipboard, zoom, empty state
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
-  (later: sync/, worker/model.worker.ts)
+    Settings.tsx           sync settings modal (URL, token, Save, Sync now)
+  (later: worker/model.worker.ts)
 tests/e2e/helpers.ts       e2e helpers (lines, paste/copy dispatch, focus)
 tests/e2e/smoke.spec.ts    startup + first outline
 tests/e2e/editor.spec.ts   editing/keymap/undo, merge/delete, clipboard, zoom, reload/sidebar/export
+tests/e2e/sync.spec.ts     two browser profiles: settings/keychain-equivalent token, discovery, both-way convergence, reload
 scripts/bench.ts           100k synthetic outlines (narrow + 10k-wide) and gate
-sync-worker/               (M3) Cloudflare Worker: src/index.ts, wrangler.toml, test/
+scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + in-memory R2 fake (Playwright + Tauri smoke)
+sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, wrangler.toml
 ```
 
 ## Milestones
@@ -395,8 +486,8 @@ sync-worker/               (M3) Cloudflare Worker: src/index.ts, wrangler.toml, 
 | M0 Scaffold | **Done.** Tauri v2 + React + TS + pnpm + Vite + Vitest + Playwright skeleton; CI workflow; startup timer (Rust `main` → `window_created` → `webview_boot` → `react_mounted` → `interactive`), logged to stdout and `<app-data>/startup.log` (from `window_created` on); `invoke` wrapper with browser fallback for Playwright; icon set generated | Window opened in `tauri dev` and as a standalone release exe (`tauri build --no-bundle`); all stage marks logged (release warm: `interactive` t=+295 ms; first launch of fresh build: +768 ms); `tsc`, vitest (2), Playwright smoke, `cargo fmt --check`, `cargo clippy -D warnings` green |
 | M1 Model + gate | **Done.** `src/model` (mirror, ranks, diff, flatten, clipboard) + `src/store/outlineStore.ts` (Loro-backed mutations, text, undo/redo, persistence snapshots/updates, clipboard export) + `scripts/bench.ts` (`pnpm bench`, fresh process per fixture). Automerge 3.6 failed the gate (100k load 5.7 s, RSS 1.45 GB) so the CRDT switched to Loro 1.21.3 with root maps + JS mirror; `@automerge/automerge` removed | 67 tests pass (unit + seeded two-replica convergence incl. concurrent text merge, same-gap inserts, concurrent move cycle, delete/move race, undo vs remote). **Gate passed (across two runs):** 100k load 881–917 ms; flatten 80–117 ms; RSS 340–361 MB. Collapse is undoable because Loro 1.21.3's exclude-origin/pause undo paths corrupt the stack |
 | M2 Editor | **Done** (search/shortcut-help/F1 left for M4). Virtualized rows with incremental row cache; one focused textarea editor (local buffer, 300 ms commit, IME composition guard, auto-grow); full keymap incl. cross-row arrows with column memory; zoom + zoom bar; collapse via triangle/bullet; clipboard subtree copy/cut/paste + multi-line paste; sidebar outline list (new/select/delete), title editing, Markdown/OPML/JSON export; Rust persistence (`files.rs`: snapshot + framed CRC log + compaction + delete + index, dialog export); `OutlineSession` autosave/retry; undo/redo | Bench gates pass: 100k collapse 0.1–2.8 ms ≤ 5 ms; edit/op 0.7–1.1 ms; move 0.1–1.1 ms; insert 2.1–2.7 ms; load/flatten/memory gates still pass. 83 vitest (incl. random-op row-cache equality, session failure/compaction, convergence), 4 cargo tests, 6 Playwright e2e. Real release app driven via WebView2 CDP: typed a nested outline, saved (`log.bin` 450 B), typed ` CRASH` then force-killed → relaunch restored saved rows intact; `outline_ready` +375 ms warm / +453 ms first launch. Not manually verified by hand: 1k-node human scroll feel, IME matrix (M4) |
-| M3 Sync | Worker + R2 (wrangler), token in keychain, sync engine, status indicator, compaction/snapshot | Fake-store tests: two replicas offline edit → converge, frontier/snapshot edge cases (new device from snapshot, skipped seqs, 304s, network error mid-push); real smoke: two app profiles on one bucket converge in both directions |
-| M4 Polish | Search, Settings, shortcuts help, single-instance, window state, error toasts, a11y pass (focus ring, labels, contrast), IME matrix check (Windows: Japanese, Chinese pinyin, Korean; at minimum composition in a textarea) | Checklist above ticked; Playwright e2e keyboard flows green; a11y: all controls keyboard reachable |
+| M3 Sync | **Done.** Cloudflare Worker (`sync-worker/`: bearer auth with constant-time digest compare, user-prefix scoping, list/get/put with ETag/304, validation, 20 MB cap; wrangler config, not deployed); `src/sync/` blob envelope + HTTP transport (Rust `sync_http` reqwest, browser fetch fallback) + `OutlineSyncEngine` (2 s auto-push, pull on start/open/20 s/focus/manual, shards + content-addressed snapshot compaction 512/2 MB, ETag/index seq caching, per-chunk frontier persistence, backoff retry, corrupt-state error, pending count, status callback) + outline discovery; Rust keychain (`keyring`), `settings.json`, `sync.json`; Settings modal + topbar Sync now + footer status; `scripts/sync-test-server.ts` local Worker HTTP harness | **Evidence:** 110 vitest pass (12 files; 21 sync/blob/transport + 6 Worker tests, 100k bench gates still pass). Fake-store tests cover two replicas offline → converge, concurrent text merge, new device from snapshot (no covered shard fetch), snapshot-over-local-pending merge, compaction threshold/sha256 tamper fail then recover, older snapshot pointer replay, missing middle shard resume + no refetch, 304 quiet sync, network failure mid-push (index write) retries same seq without data loss, auto-push debounce, offline auto-retry backoff, in-flight edit pending, corrupt state rejection, discovery, status callback. Playwright 7 passed incl. two browser profiles against HTTP Worker handler + shared fake R2 converging both ways, discovery, title propagation, reload/settings/token checks. Real Tauri release smoke (CDP-driven, Windows): Rust `sync_http` + keychain worked end to end against the local Worker server; settings.json has no token, sync.json + framed shard uploaded under u/default/o/{id}/dev/{device}/1.bin, row persisted across force-quit/relaunch, token read back from keychain, warm `outline_ready` +416 ms. **Not done:** real Cloudflare deploy/R2 bucket (needs account + deploy), multi-instance Tauri convergence (covered by two browser profiles), remote outline deletion |
+| M4 Polish | Search, shortcuts help, single-instance, window state, error toasts, a11y pass (focus ring, labels, contrast), IME matrix check (Windows: Japanese, Chinese pinyin, Korean; at minimum composition in a textarea) — sync Settings shipped in M3 | Checklist above ticked; Playwright e2e keyboard flows green; a11y: all controls keyboard reachable |
 
 v1.1 candidates (not built): cross-outline search index, multi-row selection, drag-and-drop,
 inline markdown rendering, markdown/OPML import, multi-user OAuth, E2E encryption,
@@ -421,17 +512,36 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
   node records and snapshot reload equal; includes concurrent text edits in one node,
   same-gap inserts (rank tie-break), concurrent move cycle, delete/move race, and local
   undo leaving remote edits untouched.
-- **Sync (Vitest)** — in-memory fake blob store implementing list/get/put + 304s;
-  scripted multi-device scenarios from M3.
-- **Worker** — `vitest` + miniflare/wrangler for auth, prefix scoping, 304, list shape.
-- **E2E (Playwright vs Vite, 6 tests)** — browser fallback (`localStorage` storage):
+- **Sync (Vitest, `src/sync/`)** — blob framing/encryption-flag rejection/sha256;
+  HTTP transport URL encoding, auth/conditional headers, 404/failure parsing, payload
+  filtering; engine against an in-memory ETag-capable endpoint with fault injection:
+  two replicas offline converge both ways, concurrent same-node text merge, snapshot
+  boot without covered shards, remote snapshot over local pending edits, compaction
+  threshold + hash tamper/recovery, older snapshot pointer replay, missing middle
+  shard resume without refetch, quiet-sync 304s, network error mid-push retries same
+  seq, debounce auto-push, backoff auto-retry, in-flight edits stay pending, corrupt
+  state rejected, discovery ids, status callbacks.
+- **Worker (Vitest, `sync-worker/src/index.test.ts`)** — real `handleFetch` against
+  `FakeR2Bucket` (with pagination page size 2): auth failures/missing secret/prefix
+  validation, prefix scoping + relative list keys + sorting + pagination, PUT/GET
+  round-trip, ETag/If-None-Match/weak/* 304s, traversal/invalid keys, empty/huge
+  bodies, 405/404. No wrangler/miniflare installed locally; `wrangler.toml` is config
+  only and deploy/secret creation were not run. `scripts/sync-test-server.ts` serves
+  the same handler over HTTP with CORS + `/__reset`/`/__health`/`/__dump` for e2e/Tauri.
+- **Rust** — 7 tests: files framing/CRC/torn tail, path-id validation, compaction flow,
+  settings+sync-state roundtrip; net URL/method validation; keychain roundtrip
+  (Windows, isolated self-test service).
+- **E2E (Playwright vs Vite, 7 tests)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
-  Markdown export download. Tauri shell checks are manual/CDP: release exe launched
-  with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port` and driven via
-  Playwright CDP (used in M2 to catch the serde field-name bug and verify crash
-  recovery). Not in CI; `tauri-driver` on Windows remains too flaky to gate releases.
+  Markdown export download; sync spec: two isolated browser profiles configure the
+  same URL/token, profile B discovers A's outline and pulls it, edits flow B→A and
+  A→B, reload keeps synced content and settings shows the saved-token state. Tauri
+  shell checks are manual/CDP: release exe launched with
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port` and driven via
+  Playwright CDP (M2 serde/recovery, M3 native sync/keychain/relaunch). Not in CI;
+  `tauri-driver` on Windows remains too flaky to gate releases.
 - **Bench** — `pnpm bench` (`scripts/bench.ts`): 100k-node narrow and 10k-wide
   fixtures, generator and measurement in separate fresh processes (honest RSS), gates
   load ≤ 1500 ms, flatten ≤ 300 ms, collapse (largest subtree collapse+expand average)
@@ -450,7 +560,11 @@ reminders — section above), mirrors/tags/backlinks, shard GC.
 | Concurrent moves create cycles / surprising order | Derived tree with deterministic cycle break and `(rank, id)` tie-break; property tests |
 | Fractional rank keys grow unbounded under repeated same-gap inserts | Rebalance above 64 chars; tie-break keeps concurrent rebalances deterministic |
 | One lost/leaked sync token = full bucket access | Token only in OS keychain, never in files/logs; rotate Worker secret to revoke; single user prefix limits blast radius |
-| Sync snapshot pointer races | Content-addressed snapshots; any pointer is a valid starting base; reader verifies sha256 |
+| Sync snapshot pointer races | Content-addressed snapshots; any pointer is a valid starting base; reader verifies sha256. Snapshot import merges into the live doc (unpushed local edits survive); covered by a test replaying an older snapshot pointer |
+| Worker CORS / browser clients | Worker has no CORS headers by design: Tauri talks through Rust `sync_http`, so the WebView never needs it. Browser `fetch` fallback is for Playwright's local test server (which adds CORS) only; a future web client needs explicit CORS/origin handling |
+| Outline sync scope limits | Only the open outline auto-syncs; other outlines pull on open, and discovery runs on startup/settings save/manual Sync now. Deleting locally does not delete the remote outline, so discovery can re-add it; remote deletion/outline-list versioning is v1.1 |
+| Keychain/transport platform coverage | Windows keychain roundtrip and real Tauri reqwest smoke verified locally; Linux CI compiles with `linux-native` keyring + system OpenSSL (`libssl-dev`) but keychain/HTTP are not exercised there. `native-tls` chosen over `rustls` because rustls/ring failed to build on this Windows ARM machine (no clang) |
+| Duplicate device ids if app data is copied | `deviceId` lives in `settings.json`; cloning app-data between machines would have two writers on `dev/{sameId}`. Normal installs generate a fresh UUIDv7; copying profiles is unsupported |
 | Cold WebView2 init on first-ever launch slower than budget | Measured in M0/M2; budgets have separate cold numbers; skeleton paints before JS/wasm loads; wasm asset is ~1.05 MB gzip, so first `outline_ready` is the number to watch |
 | Determinism of clipboard/paste across platforms | Plain-text MIME only in v1; custom MIME used when both sides are this app |
 | Loro wasm in the browser (Vite dev vs prod conditions, CSP) | Vite alias forces `loro-crdt/web` outside Vitest; `crdt.ts` awaits `init(wasmUrl)` before any store exists; prod CSP has `'wasm-unsafe-eval'`; verified in release Tauri build |

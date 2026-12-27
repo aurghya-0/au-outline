@@ -14,5 +14,5 @@ export default defineConfig({
         },
       }),
   server: { port: 1420, strictPort: true },
-  test: { include: ["src/**/*.test.ts"], environment: "node" },
+  test: { include: ["src/**/*.test.ts", "sync-worker/**/*.test.ts"], environment: "node" },
 });

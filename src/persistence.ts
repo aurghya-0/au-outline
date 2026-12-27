@@ -210,7 +210,7 @@ export interface OpenedOutline {
 
 export async function openOutline(id: string, storage: OutlineStorage, opts?: SessionOptions): Promise<OpenedOutline> {
   const data = await storage.open(id);
-  const store = data.snapshot ? OutlineStore.load(data.snapshot) : OutlineStore.create("");
+  const store = data.snapshot ? OutlineStore.load(data.snapshot) : OutlineStore.empty();
   for (const record of data.records) {
     try {
       store.importUpdate(record);

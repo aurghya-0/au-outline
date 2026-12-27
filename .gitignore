@@ -5,3 +5,5 @@ src-tauri/gen/
 test-results/
 playwright-report/
 *.local
+sync-worker/.dev.vars
+sync-worker/.wrangler/

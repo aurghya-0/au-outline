@@ -1,4 +1,6 @@
 mod files;
+mod keychain;
+mod net;
 
 use std::{
     fs::{self, OpenOptions},
@@ -53,6 +55,7 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             fs::create_dir_all(&dir)?;
             app.manage(files::DataDir(dir.clone()));
+            app.manage(net::HttpClient::new()?);
             let log_path = dir.join("startup.log");
             {
                 let mut f = OpenOptions::new()
@@ -78,7 +81,15 @@ pub fn run() {
             files::outline_delete,
             files::index_read,
             files::index_write,
-            files::write_text_file
+            files::write_text_file,
+            files::settings_read,
+            files::settings_write,
+            files::outline_sync_read,
+            files::outline_sync_write,
+            keychain::sync_token_read,
+            keychain::sync_token_write,
+            keychain::sync_token_delete,
+            net::sync_http
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

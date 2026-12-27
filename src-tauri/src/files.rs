@@ -174,6 +174,38 @@ pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|e| format!("write {path}: {e}"))
 }
 
+#[tauri::command]
+pub fn settings_read(dir: State<'_, DataDir>) -> Result<Option<String>, String> {
+    match fs::read_to_string(dir.0.join("settings.json")) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("read settings: {e}")),
+    }
+}
+
+#[tauri::command]
+pub fn settings_write(json: String, dir: State<'_, DataDir>) -> Result<(), String> {
+    fs::create_dir_all(&dir.0).map_err(|e| format!("create data dir: {e}"))?;
+    write_atomic(&dir.0.join("settings.json"), json.as_bytes())
+}
+
+#[tauri::command]
+pub fn outline_sync_read(id: String, dir: State<'_, DataDir>) -> Result<Option<String>, String> {
+    let d = outline_dir(&dir.0, &id)?;
+    match fs::read_to_string(d.join("sync.json")) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("read sync state: {e}")),
+    }
+}
+
+#[tauri::command]
+pub fn outline_sync_write(id: String, json: String, dir: State<'_, DataDir>) -> Result<(), String> {
+    let d = outline_dir(&dir.0, &id)?;
+    fs::create_dir_all(&d).map_err(|e| format!("create outline dir: {e}"))?;
+    write_atomic(&d.join("sync.json"), json.as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +258,22 @@ mod tests {
         assert!(outline_dir(Path::new("."), "").is_err());
         assert!(outline_dir(Path::new("."), "a/b").is_err());
         assert!(outline_dir(Path::new("."), "019a-bc_12").is_ok());
+    }
+
+    #[test]
+    fn sync_state_and_settings_roundtrip() {
+        let dir = tmp_dir("settings");
+        let d = outline_dir(&dir, "o-1").unwrap();
+        fs::create_dir_all(&d).unwrap();
+        assert!(!d.join("sync.json").exists());
+        write_atomic(&d.join("sync.json"), b"{\"deviceId\":\"d\"}").unwrap();
+        assert_eq!(
+            fs::read_to_string(d.join("sync.json")).unwrap(),
+            "{\"deviceId\":\"d\"}"
+        );
+        write_atomic(&dir.join("settings.json"), b"{}").unwrap();
+        assert_eq!(fs::read_to_string(dir.join("settings.json")).unwrap(), "{}");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

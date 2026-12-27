@@ -84,6 +84,11 @@ export class OutlineStore {
     return store;
   }
 
+  /** No local ops at all (used when opening an outline that only exists remotely). */
+  static empty(): OutlineStore {
+    return new OutlineStore(new LoroDoc());
+  }
+
   static load(snapshot: Uint8Array): OutlineStore {
     return new OutlineStore(LoroDoc.fromSnapshot(snapshot));
   }

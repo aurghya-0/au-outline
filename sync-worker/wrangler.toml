@@ -1,0 +1,13 @@
+name = "au-outline-sync"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "au-outline-blobs"
+
+[vars]
+USER_ID = "default"
+
+# AUTH_TOKEN is a worker secret, never committed:
+#   wrangler secret put AUTH_TOKEN

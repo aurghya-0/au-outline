@@ -14,8 +14,20 @@ import {
   writeTextFile,
 } from "./persistence";
 import type { OpenedOutline, OutlineIndexFile, SessionOptions, SaveStatus } from "./persistence";
+import {
+  loadSettings,
+  readSyncToken,
+  saveSettings,
+  writeSyncToken,
+} from "./settings";
+import type { AppSettings } from "./settings";
 import { markInteractive, markStartup } from "./startup";
+import { OutlineSyncEngine, listRemoteOutlineIds } from "./sync/engine";
+import type { SyncStatus } from "./sync/engine";
+import { IpcSyncStateStore } from "./sync/stateStorage";
+import { createHttpEndpoint } from "./sync/transport";
 import { OutlineView } from "./ui/OutlineView";
+import { Settings } from "./ui/Settings";
 import { Sidebar } from "./ui/Sidebar";
 
 type ExportFormat = "markdown" | "opml" | "json";
@@ -46,6 +58,10 @@ export default function App() {
   const [status, setStatus] = useState<SaveStatus>("saved");
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [tokenPresent, setTokenPresent] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
 
   const storageRef = useRef(new IpcStorage());
   const sessionRef = useRef<OpenedOutline["session"] | null>(null);
@@ -54,6 +70,10 @@ export default function App() {
   const indexTimerRef = useRef<number | null>(null);
   const titleUnsubRef = useRef<(() => void) | null>(null);
   const readyMarkedRef = useRef(false);
+  const settingsRef = useRef<AppSettings | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const engineRef = useRef<OutlineSyncEngine | null>(null);
+  const syncGenerationRef = useRef(0);
 
   const sessionOptions = useRef<SessionOptions>({
     onStatus: (s) => {
@@ -68,6 +88,17 @@ export default function App() {
     markInteractive();
   }, []);
 
+  const flushLocal = useCallback(() => {
+    void sessionRef.current?.flush();
+    void engineRef.current?.pushNow();
+  }, []);
+
+  const stopSync = useCallback(() => {
+    syncGenerationRef.current += 1;
+    engineRef.current?.dispose();
+    engineRef.current = null;
+  }, []);
+
   const writeIndexNow = useCallback((next: OutlineIndexFile) => {
     clearTimeout(indexTimerRef.current ?? undefined);
     indexTimerRef.current = null;
@@ -76,33 +107,128 @@ export default function App() {
     );
   }, []);
 
-  const writeIndexSoon = useCallback((next: OutlineIndexFile) => {
-    indexRef.current = next;
-    setIndex(next);
-    clearTimeout(indexTimerRef.current ?? undefined);
-    indexTimerRef.current = window.setTimeout(() => {
-      indexTimerRef.current = null;
-      writeIndexNow(next);
-    }, 250);
-  }, [writeIndexNow]);
+  const writeIndexSoon = useCallback(
+    (next: OutlineIndexFile) => {
+      indexRef.current = next;
+      setIndex(next);
+      clearTimeout(indexTimerRef.current ?? undefined);
+      indexTimerRef.current = window.setTimeout(() => {
+        indexTimerRef.current = null;
+        writeIndexNow(next);
+      }, 250);
+    },
+    [writeIndexNow],
+  );
+
+  const refreshSync = useCallback(async () => {
+    stopSync();
+    const generation = syncGenerationRef.current;
+    const current = sessionRef.current;
+    const currentSettings = settingsRef.current;
+    const token = tokenRef.current;
+    if (!current || !currentSettings?.syncUrl || !token) {
+      setSyncStatus(null);
+      return;
+    }
+    let endpoint;
+    try {
+      endpoint = createHttpEndpoint(currentSettings.syncUrl, token);
+    } catch (e) {
+      setSyncStatus({
+        phase: "offline",
+        pending: 0,
+        error: e instanceof Error ? e.message : String(e),
+      });
+      return;
+    }
+    const engine = new OutlineSyncEngine({
+      outlineId: current.id,
+      deviceId: currentSettings.deviceId,
+      store: current.store,
+      endpoint,
+      stateStore: new IpcSyncStateStore(current.id),
+      onStatus: (next) => {
+        if (generation === syncGenerationRef.current) setSyncStatus(next);
+      },
+    });
+    engineRef.current = engine;
+    try {
+      await engine.start();
+    } catch (e) {
+      if (generation === syncGenerationRef.current) {
+        engineRef.current = null;
+        engine.dispose();
+        setSyncStatus({
+          phase: "offline",
+          pending: 0,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+      return;
+    }
+    if (generation !== syncGenerationRef.current) {
+      engine.dispose();
+      return;
+    }
+    void engine.syncNow();
+  }, [stopSync]);
+
+  const discoverOutlines = useCallback(async () => {
+    const currentSettings = settingsRef.current;
+    const token = tokenRef.current;
+    if (!currentSettings?.syncUrl || !token) return;
+    try {
+      const endpoint = createHttpEndpoint(currentSettings.syncUrl, token);
+      const remoteIds = await listRemoteOutlineIds(endpoint);
+      const idx = indexRef.current;
+      if (!idx) return;
+      const known = new Set(idx.outlines.map((o) => o.id));
+      const added = remoteIds.filter((id) => !known.has(id));
+      if (added.length === 0) return;
+      const next: OutlineIndexFile = {
+        ...idx,
+        outlines: [
+          ...idx.outlines,
+          ...added.map((id) => ({ id, title: "Synced outline", updatedAt: Date.now() })),
+        ],
+      };
+      writeIndexSoon(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }, [writeIndexSoon]);
 
   const activate = useCallback(
     (opened: OpenedOutline, idx: OutlineIndexFile) => {
       titleUnsubRef.current?.();
       activateSessionState(opened, idx, { sessionRef, indexRef }, { setIndex, setSession, setTitle });
+      const currentId = opened.session.id;
       titleUnsubRef.current = opened.store.subscribe(() => {
         const t = opened.store.title();
         setTitle((prev) => (prev === t ? prev : t));
+        const cur = indexRef.current;
+        if (!cur) return;
+        const entry = cur.outlines.find((o) => o.id === currentId);
+        if (entry && entry.title !== t) {
+          writeIndexSoon({
+            ...cur,
+            outlines: cur.outlines.map((o) =>
+              o.id === currentId ? { ...o, title: t, updatedAt: Date.now() } : o,
+            ),
+          });
+        }
       });
       if (!readyMarkedRef.current) {
         readyMarkedRef.current = true;
         markStartup("outline_ready");
       }
+      void refreshSync();
     },
-    [],
+    [refreshSync, writeIndexSoon],
   );
 
   const closeCurrent = useCallback(async () => {
+    stopSync();
     const prev = sessionRef.current;
     sessionRef.current = null;
     titleUnsubRef.current?.();
@@ -112,7 +238,7 @@ export default function App() {
       prev.dispose();
       prev.store.close();
     }
-  }, []);
+  }, [stopSync]);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,6 +246,13 @@ export default function App() {
       const storage = storageRef.current;
       try {
         await initCrdt();
+        const loadedSettings = await loadSettings();
+        const token = await readSyncToken();
+        settingsRef.current = loadedSettings;
+        tokenRef.current = token;
+        setSettings(loadedSettings);
+        setTokenPresent(token !== null && token.length > 0);
+
         let idx = await readIndex(storage);
         if (idx.outlines.length === 0) {
           const id = newId();
@@ -131,15 +264,26 @@ export default function App() {
             lastOpenedId: id,
           };
           await writeIndex(storage, idx);
-          if (!cancelled) activate(created, idx);
+          if (cancelled) {
+            created.session.dispose();
+            created.store.close();
+            return;
+          }
+          activate(created, idx);
         } else {
           const targetId =
             idx.lastOpenedId && idx.outlines.some((o) => o.id === idx.lastOpenedId)
               ? idx.lastOpenedId
-              : idx.outlines[0].id;
+              : idx.outlines[0]!.id;
           const opened = await openOutline(targetId, storage, sessionOptions);
-          if (!cancelled) activate(opened, { ...idx, lastOpenedId: targetId });
+          if (cancelled) {
+            opened.session.dispose();
+            opened.store.close();
+            return;
+          }
+          activate(opened, { ...idx, lastOpenedId: targetId });
         }
+        if (loadedSettings.syncUrl && token) void discoverOutlines();
       } catch (e) {
         if (!cancelled) {
           setError(e instanceof Error ? e.message : String(e));
@@ -151,23 +295,32 @@ export default function App() {
       cancelled = true;
       void closeCurrent();
     };
-  }, [activate, closeCurrent, sessionOptions]);
+  }, [activate, closeCurrent, discoverOutlines, sessionOptions]);
 
   useEffect(() => {
-    const flush = () => {
-      void sessionRef.current?.flush();
-    };
+    const flush = () => flushLocal();
     const onHide = () => {
-      if (document.visibilityState === "hidden") flush();
+      if (document.visibilityState === "hidden") flushLocal();
+      else void engineRef.current?.syncNow();
+    };
+    const onFocus = () => {
+      void engineRef.current?.syncNow();
+    };
+    const onOnline = () => {
+      void engineRef.current?.syncNow();
     };
     window.addEventListener("beforeunload", flush);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onHide);
     return () => {
       window.removeEventListener("beforeunload", flush);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onHide);
       clearTimeout(indexTimerRef.current ?? undefined);
     };
-  }, []);
+  }, [flushLocal]);
 
   const switchTo = useCallback(
     async (id: string) => {
@@ -251,7 +404,7 @@ export default function App() {
           activate(created, next);
           return;
         }
-        const target = next.lastOpenedId ?? next.outlines[0].id;
+        const target = next.lastOpenedId ?? next.outlines[0]!.id;
         next = { ...next, lastOpenedId: target };
         writeIndexSoon(next);
         if (!sessionRef.current) {
@@ -265,23 +418,48 @@ export default function App() {
     [activate, closeCurrent, sessionOptions, writeIndexSoon],
   );
 
-  const rename = useCallback(
-    (value: string) => {
-      const current = sessionRef.current;
-      if (!current) return;
-      current.store.setTitle(value);
-      setTitle(value);
-      const idx = indexRef.current;
-      if (!idx) return;
-      writeIndexSoon({
-        ...idx,
-        outlines: idx.outlines.map((o) =>
-          o.id === current.id ? { ...o, title: value, updatedAt: Date.now() } : o,
-        ),
-      });
+  const rename = useCallback((value: string) => {
+    const current = sessionRef.current;
+    if (!current) return;
+    current.store.setTitle(value);
+    setTitle(value);
+  }, []);
+
+  const applySyncSettings = useCallback(
+    async (url: string, tokenInput: string) => {
+      const current = settingsRef.current;
+      if (!current) throw new Error("settings are not ready yet");
+      const trimmedUrl = url.trim().replace(/\/+$/, "");
+      const trimmedToken = tokenInput.trim();
+      if (trimmedToken.length > 0) {
+        await writeSyncToken(trimmedToken);
+        tokenRef.current = trimmedToken;
+        setTokenPresent(true);
+      }
+      const next: AppSettings = { ...current, syncUrl: trimmedUrl };
+      await saveSettings(next);
+      settingsRef.current = next;
+      setSettings(next);
+      await refreshSync();
+      if (trimmedUrl && tokenRef.current) await discoverOutlines();
     },
-    [writeIndexSoon],
+    [discoverOutlines, refreshSync],
   );
+
+  const syncSettingsNow = useCallback(
+    async (url: string, tokenInput: string) => {
+      await applySyncSettings(url, tokenInput);
+      const engine = engineRef.current;
+      if (engine) await engine.syncNow();
+    },
+    [applySyncSettings],
+  );
+
+  const manualSyncNow = useCallback(async () => {
+    const engine = engineRef.current;
+    if (engine) await engine.syncNow();
+    await discoverOutlines();
+  }, [discoverOutlines]);
 
   const doExport = useCallback(async (format: ExportFormat) => {
     const current = sessionRef.current;
@@ -336,6 +514,17 @@ export default function App() {
     }
   }, []);
 
+  const syncConfigured = Boolean(settings?.syncUrl && tokenPresent);
+  let syncText: string;
+  if (!settings?.syncUrl) syncText = "Local only";
+  else if (!tokenPresent) syncText = "Sync token missing";
+  else if (!syncStatus) syncText = "Sync starting…";
+  else if (syncStatus.phase === "syncing") syncText = "Syncing…";
+  else if (syncStatus.phase === "offline") {
+    syncText = syncStatus.pending > 0 ? `Sync offline · ${syncStatus.pending} pending` : "Sync offline";
+  } else if (syncStatus.phase === "pending") syncText = `Sync pending ${syncStatus.pending}`;
+  else syncText = "Synced";
+
   return (
     <div className="app">
       <Sidebar
@@ -358,7 +547,7 @@ export default function App() {
                 onBlur={() => {
                   const idx = indexRef.current;
                   if (idx) writeIndexNow(idx);
-                  void sessionRef.current?.flush();
+                  flushLocal();
                 }}
               />
               <select
@@ -376,22 +565,53 @@ export default function App() {
                 <option value="opml">OPML</option>
                 <option value="json">JSON</option>
               </select>
+              <button
+                type="button"
+                className="topbar-button"
+                disabled={!syncConfigured || syncStatus?.phase === "syncing"}
+                onClick={() => void manualSyncNow()}
+              >
+                Sync now
+              </button>
+              <button
+                type="button"
+                className="topbar-button"
+                disabled={!settings}
+                onClick={() => setSettingsOpen(true)}
+              >
+                Settings
+              </button>
             </header>
-            <OutlineView store={session.store} onFlushSave={() => void sessionRef.current?.flush()} />
+            <OutlineView store={session.store} onFlushSave={flushLocal} />
           </>
         ) : (
           <div className="loading">Loading…</div>
         )}
       </main>
       <footer className="status" role="status">
-        {error
-          ? `Storage error: ${error}`
-          : status === "saving"
-            ? "Saving…"
-            : status === "error"
-              ? "Save failed — retrying"
-              : "Saved locally"}
+        <span className="storage-status">
+          {error
+            ? `Storage error: ${error}`
+            : status === "saving"
+              ? "Saving…"
+              : status === "error"
+                ? "Save failed — retrying"
+                : "Saved locally"}
+        </span>
+        {" · "}
+        <span className="sync-status" data-testid="sync-status" title={syncStatus?.error ?? undefined}>
+          {syncText}
+        </span>
       </footer>
+      {settingsOpen && settings && (
+        <Settings
+          syncUrl={settings.syncUrl}
+          tokenPresent={tokenPresent}
+          onSave={applySyncSettings}
+          onSyncNow={syncSettingsNow}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
     </div>
   );
 }

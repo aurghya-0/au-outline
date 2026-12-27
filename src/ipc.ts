@@ -48,6 +48,38 @@ interface BrowserOutline {
 
 const OUTLINE_KEY = "au-outline:outline:";
 const INDEX_KEY = "au-outline:index";
+const SETTINGS_KEY = "au-outline:settings";
+const TOKEN_KEY = "au-outline:token";
+const SYNC_KEY = "au-outline:sync:";
+
+async function browserSyncHttp(args: Record<string, unknown>): Promise<{
+  status: number;
+  etag: string | null;
+  bodyB64: string | null;
+}> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${String(args.token)}` };
+  if (typeof args.etag === "string" && args.etag.length > 0) {
+    headers["If-None-Match"] = args.etag;
+  }
+  let body: BodyInit | undefined;
+  if (typeof args.bodyB64 === "string") {
+    body = base64ToBytes(args.bodyB64) as unknown as BodyInit;
+    headers["Content-Type"] = "application/octet-stream";
+  }
+  const res = await fetch(String(args.url), {
+    method: String(args.method),
+    headers,
+    body,
+  });
+  const etag = res.headers.get("etag");
+  if (res.status === 304) return { status: res.status, etag, bodyB64: null };
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return {
+    status: res.status,
+    etag,
+    bodyB64: bytes.length > 0 ? bytesToBase64(bytes) : null,
+  };
+}
 
 function readBrowserOutline(id: string): BrowserOutline {
   const raw = localStorage.getItem(OUTLINE_KEY + id);
@@ -103,6 +135,29 @@ function browserFallback(cmd: string, args: Record<string, unknown>): unknown {
       return null;
     case "write_text_file":
       return null;
+    case "settings_read":
+      return localStorage.getItem(SETTINGS_KEY);
+    case "settings_write":
+      localStorage.setItem(SETTINGS_KEY, String(args.json));
+      return null;
+    case "sync_token_read":
+      return localStorage.getItem(TOKEN_KEY);
+    case "sync_token_write": {
+      const token = String(args.token);
+      if (token.length === 0) throw new Error("sync token is empty");
+      localStorage.setItem(TOKEN_KEY, token);
+      return null;
+    }
+    case "sync_token_delete":
+      localStorage.removeItem(TOKEN_KEY);
+      return null;
+    case "outline_sync_read":
+      return localStorage.getItem(SYNC_KEY + String(args.id));
+    case "outline_sync_write":
+      localStorage.setItem(SYNC_KEY + String(args.id), String(args.json));
+      return null;
+    case "sync_http":
+      return browserSyncHttp(args);
     default:
       throw new Error(`browser fallback: unknown command "${cmd}"`);
   }
