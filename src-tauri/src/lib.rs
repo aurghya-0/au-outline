@@ -1,3 +1,5 @@
+mod files;
+
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -46,9 +48,11 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(startup)
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             fs::create_dir_all(&dir)?;
+            app.manage(files::DataDir(dir.clone()));
             let log_path = dir.join("startup.log");
             {
                 let mut f = OpenOptions::new()
@@ -66,7 +70,16 @@ pub fn run() {
             log_line(&state, "window_created", "");
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![startup_mark])
+        .invoke_handler(tauri::generate_handler![
+            startup_mark,
+            files::outline_open,
+            files::outline_append,
+            files::outline_compact,
+            files::outline_delete,
+            files::index_read,
+            files::index_write,
+            files::write_text_file
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

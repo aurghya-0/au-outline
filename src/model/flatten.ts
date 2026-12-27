@@ -2,10 +2,16 @@ import { compareSiblings } from "./ranks";
 import type { OutlineState } from "./state";
 import type { NodeId, Row } from "./types";
 
+export interface FlattenFlags {
+  anomaly?: boolean;
+}
+
 export interface FlattenOptions {
   zoomRoot?: NodeId | null;
   /** Walk collapsed subtrees too (expanded order, used for keyboard/merge logic). */
   ignoreCollapsed?: boolean;
+  /** Filled with whether the tree needed orphan/cycle resolution. */
+  flags?: FlattenFlags;
 }
 
 const EMPTY: readonly NodeId[] = [];
@@ -63,6 +69,8 @@ export function flattenRows(state: OutlineState, options: FlattenOptions = {}): 
       mark.set(p, 2);
     }
   }
+
+  if (options.flags) options.flags.anomaly = anomaly;
 
   // 2. Children lookup: raw index in the common case, rebuilt from effective parents on anomalies.
   let childrenOf: (parentId: NodeId | null) => readonly NodeId[];

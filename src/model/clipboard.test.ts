@@ -5,6 +5,7 @@ import {
   parseSubtree,
   serializeSubtree,
   toMarkdown,
+  toOpml,
   toPlainText,
 } from "./clipboard";
 import { OutlineState } from "./state";
@@ -82,6 +83,30 @@ describe("clipboard serialization", () => {
     const s = sampleState();
     const nodes = buildClipboardNodes(s, ["a"], getText);
     expect(toPlainText(nodes)).toBe(["Alpha", "\tAlpha one", "\tAlpha two", "\t\thidden child"].join("\n"));
+  });
+
+  it("renders OPML with escaped text attributes and nested outlines", () => {
+    const nodes = [
+      { text: 'A & "B" <c>', children: [{ text: "kid", children: [] }] },
+      { text: "plain", children: [] },
+    ];
+    expect(toOpml(nodes, "My <title> & co")).toBe(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<opml version="2.0">',
+        "  <head>",
+        "    <title>My &lt;title&gt; &amp; co</title>",
+        "  </head>",
+        "  <body>",
+        '    <outline text="A &amp; &quot;B&quot; &lt;c&gt;">',
+        '      <outline text="kid"/>',
+        "    </outline>",
+        '    <outline text="plain"/>',
+        "  </body>",
+        "</opml>",
+        "",
+      ].join("\n"),
+    );
   });
 });
 

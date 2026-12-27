@@ -1,0 +1,234 @@
+import type { VersionVector } from "loro-crdt";
+import { base64ToBytes, bytesToBase64, invoke } from "./ipc";
+import { OutlineStore } from "./store/outlineStore";
+
+export interface OpenOutlineData {
+  snapshot: Uint8Array | null;
+  records: Uint8Array[];
+}
+
+export interface OutlineStorage {
+  open(id: string): Promise<OpenOutlineData>;
+  append(id: string, record: Uint8Array): Promise<void>;
+  compact(id: string, snapshot: Uint8Array): Promise<void>;
+  remove(id: string): Promise<void>;
+  readIndex(): Promise<string | null>;
+  writeIndex(json: string): Promise<void>;
+}
+
+/** Storage backed by Tauri commands (browser fallback lives in ipc.ts). */
+export class IpcStorage implements OutlineStorage {
+  async open(id: string): Promise<OpenOutlineData> {
+    const res = await invoke<{ snapshotB64: string | null; recordsB64: string[] }>("outline_open", { id });
+    return {
+      snapshot: res.snapshotB64 ? base64ToBytes(res.snapshotB64) : null,
+      records: res.recordsB64.map(base64ToBytes),
+    };
+  }
+
+  async append(id: string, record: Uint8Array): Promise<void> {
+    await invoke("outline_append", { id, recordB64: bytesToBase64(record) });
+  }
+
+  async compact(id: string, snapshot: Uint8Array): Promise<void> {
+    await invoke("outline_compact", { id, snapshotB64: bytesToBase64(snapshot) });
+  }
+
+  async remove(id: string): Promise<void> {
+    await invoke("outline_delete", { id });
+  }
+
+  async readIndex(): Promise<string | null> {
+    return invoke<string | null>("index_read");
+  }
+
+  async writeIndex(json: string): Promise<void> {
+    await invoke("index_write", { json });
+  }
+}
+
+export async function writeTextFile(path: string, contents: string): Promise<void> {
+  await invoke("write_text_file", { path, contents });
+}
+
+export interface OutlineIndexEntry {
+  id: string;
+  title: string;
+  updatedAt: number;
+}
+
+export interface OutlineIndexFile {
+  version: 1;
+  outlines: OutlineIndexEntry[];
+  lastOpenedId: string | null;
+}
+
+export function emptyIndex(): OutlineIndexFile {
+  return { version: 1, outlines: [], lastOpenedId: null };
+}
+
+export async function readIndex(storage: OutlineStorage): Promise<OutlineIndexFile> {
+  const raw = await storage.readIndex();
+  if (!raw) return emptyIndex();
+  try {
+    const data = JSON.parse(raw) as Partial<OutlineIndexFile>;
+    const outlines: OutlineIndexEntry[] = [];
+    if (Array.isArray(data.outlines)) {
+      for (const item of data.outlines) {
+        if (
+          typeof item === "object" &&
+          item !== null &&
+          typeof (item as OutlineIndexEntry).id === "string" &&
+          typeof (item as OutlineIndexEntry).title === "string"
+        ) {
+          outlines.push({
+            id: (item as OutlineIndexEntry).id,
+            title: (item as OutlineIndexEntry).title,
+            updatedAt: typeof (item as OutlineIndexEntry).updatedAt === "number" ? (item as OutlineIndexEntry).updatedAt : 0,
+          });
+        }
+      }
+    }
+    const last = typeof data.lastOpenedId === "string" ? data.lastOpenedId : null;
+    return { version: 1, outlines, lastOpenedId: last };
+  } catch {
+    return emptyIndex();
+  }
+}
+
+export async function writeIndex(storage: OutlineStorage, index: OutlineIndexFile): Promise<void> {
+  await storage.writeIndex(JSON.stringify(index));
+}
+
+export type SaveStatus = "saved" | "saving" | "error";
+
+export interface SessionOptions {
+  debounceMs?: number;
+  compactRecords?: number;
+  compactBytes?: number;
+  onStatus?: (status: SaveStatus) => void;
+  onError?: (error: unknown) => void;
+  /** Test seam: disable the automatic retry timer after a failed save. */
+  retryDelayMs?: number;
+}
+
+/**
+ * Autosave for one outline: Loro update blobs appended to log.bin, compacted to a
+ * snapshot after N records / bytes. One commit = one record; debounced 500 ms.
+ */
+export class OutlineSession {
+  readonly id: string;
+  readonly store: OutlineStore;
+  readonly #storage: OutlineStorage;
+  readonly #debounceMs: number;
+  readonly #compactRecords: number;
+  readonly #compactBytes: number;
+  readonly #retryDelayMs: number;
+  readonly #onStatus?: (status: SaveStatus) => void;
+  readonly #onError?: (error: unknown) => void;
+  readonly #unsubscribe: () => void;
+  #lastVV: VersionVector;
+  #timer: ReturnType<typeof setTimeout> | null = null;
+  #chain: Promise<void> = Promise.resolve();
+  #recordsSinceCompact = 0;
+  #bytesSinceCompact = 0;
+  #disposed = false;
+
+  constructor(store: OutlineStore, id: string, storage: OutlineStorage, opts: SessionOptions = {}) {
+    this.store = store;
+    this.id = id;
+    this.#storage = storage;
+    this.#debounceMs = opts.debounceMs ?? 500;
+    this.#compactRecords = opts.compactRecords ?? 1000;
+    this.#compactBytes = opts.compactBytes ?? 4 * 1024 * 1024;
+    this.#retryDelayMs = opts.retryDelayMs ?? 2000;
+    this.#onStatus = opts.onStatus;
+    this.#onError = opts.onError;
+    this.#lastVV = store.versionVector();
+    this.#unsubscribe = store.subscribe(() => this.#schedule(this.#debounceMs));
+  }
+
+  #schedule(delay: number): void {
+    if (this.#disposed) return;
+    if (this.#timer !== null) clearTimeout(this.#timer);
+    this.#timer = setTimeout(() => {
+      this.#timer = null;
+      void this.flush();
+    }, delay);
+  }
+
+  /** Persist pending changes now. Resolves even on failure (reported via onError). */
+  flush(): Promise<void> {
+    if (this.#timer !== null) {
+      clearTimeout(this.#timer);
+      this.#timer = null;
+    }
+    const run = this.#chain.then(() => this.#persist());
+    this.#chain = run.catch((error) => {
+      this.#onStatus?.("error");
+      this.#onError?.(error);
+      if (!this.#disposed) this.#schedule(this.#retryDelayMs);
+    });
+    return this.#chain;
+  }
+
+  async #persist(): Promise<void> {
+    if (this.#disposed) return;
+    if (!this.store.hasChangesSince(this.#lastVV)) return;
+    const bytes = this.store.exportUpdate(this.#lastVV);
+    if (bytes.length > 0) {
+      this.#onStatus?.("saving");
+      await this.#storage.append(this.id, bytes);
+      // Advance only after a successful append so a failed write is retried.
+      this.#lastVV = this.store.versionVector();
+      this.#recordsSinceCompact++;
+      this.#bytesSinceCompact += bytes.length;
+      if (this.#recordsSinceCompact >= this.#compactRecords || this.#bytesSinceCompact >= this.#compactBytes) {
+        const snapshot = this.store.save();
+        await this.#storage.compact(this.id, snapshot);
+        this.#recordsSinceCompact = 0;
+        this.#bytesSinceCompact = 0;
+      }
+      this.#onStatus?.("saved");
+    }
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    if (this.#timer !== null) {
+      clearTimeout(this.#timer);
+      this.#timer = null;
+    }
+    this.#unsubscribe();
+  }
+}
+
+export interface OpenedOutline {
+  session: OutlineSession;
+  store: OutlineStore;
+}
+
+export async function openOutline(id: string, storage: OutlineStorage, opts?: SessionOptions): Promise<OpenedOutline> {
+  const data = await storage.open(id);
+  const store = data.snapshot ? OutlineStore.load(data.snapshot) : OutlineStore.create("");
+  for (const record of data.records) {
+    try {
+      store.importUpdate(record);
+    } catch {
+      // Torn/corrupt log tail: keep everything applied so far.
+      break;
+    }
+  }
+  return { session: new OutlineSession(store, id, storage, opts), store };
+}
+
+export async function createOutline(
+  id: string,
+  title: string,
+  storage: OutlineStorage,
+  opts?: SessionOptions,
+): Promise<OpenedOutline> {
+  const store = OutlineStore.create(title);
+  await storage.compact(id, store.save());
+  return { session: new OutlineSession(store, id, storage, opts), store };
+}

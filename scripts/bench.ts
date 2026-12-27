@@ -7,7 +7,7 @@ import { generateNKeysBetween } from "fractional-indexing";
 import { LoroDoc } from "loro-crdt";
 import { OutlineStore } from "../src/store/outlineStore";
 
-const GATE = { loadMs: 1500, flattenMs: 300, rssMB: 500 };
+const GATE = { loadMs: 1500, flattenMs: 300, rssMB: 500, collapseMs: 5 };
 const FIXTURES = ["narrow", "wide"] as const;
 type Fixture = (typeof FIXTURES)[number];
 
@@ -23,6 +23,7 @@ interface MeasureResult extends GenResult {
   loadMs: number;
   flattenMs: number;
   rows: number;
+  collapseAvgMs: number;
   editTextAvgMs: number;
   addNodeAvgMs: number;
   moveAvgMs: number;
@@ -129,6 +130,33 @@ function runMeasure(fixture: Fixture, file: string): MeasureResult {
   const rows = store.rows();
   const flattenMs = performance.now() - tFlatten;
 
+  // Collapse/expand the top-level node with the largest visible subtree.
+  let targetIdx = 0;
+  let bestSize = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (rows[i].depth !== 0) continue;
+    let j = i + 1;
+    while (j < rows.length && rows[j].depth > 0) j++;
+    if (j - i > bestSize) {
+      bestSize = j - i;
+      targetIdx = i;
+    }
+  }
+  const targetId = rows[targetIdx]!.id;
+  const rowsCount = rows.length;
+  // First commit after load carries Loro warm-up cost; keep it out of the steady-state number.
+  store.toggleCollapse(targetId);
+  store.toggleCollapse(targetId);
+  const tCollapse = performance.now();
+  for (let i = 0; i < 20; i++) {
+    store.toggleCollapse(targetId);
+    if (store.rows().length === 0) throw new Error("rows vanished");
+  }
+  const collapseAvgMs = (performance.now() - tCollapse) / 20;
+  if (store.rows().length !== rowsCount) {
+    throw new Error(`row cache mismatch after collapse: ${store.rows().length} vs ${rowsCount}`);
+  }
+
   const midId = rows[Math.floor(rows.length / 2)]!.id;
   const tEdit = performance.now();
   for (let i = 0; i < 100; i++) store.editText(midId, 5, 0, "x");
@@ -162,7 +190,8 @@ function runMeasure(fixture: Fixture, file: string): MeasureResult {
     nodes: 100_000,
     loadMs: round(loadMs),
     flattenMs: round(flattenMs),
-    rows: rows.length,
+    rows: rowsCount,
+    collapseAvgMs: round(collapseAvgMs),
     editTextAvgMs: round(editTextAvgMs),
     addNodeAvgMs: round(addNodeAvgMs),
     moveAvgMs: round(moveAvgMs),
@@ -219,7 +248,7 @@ function main(): void {
   }
 
   console.log("\nMeasure (fresh process per fixture, after load+flatten+edits+save):");
-  const header = ["fixture", "load", "flatten", "rows", "edit/op", "add/op", "move/op", "save", "rss"];
+  const header = ["fixture", "load", "flatten", "rows", "collapse", "edit/op", "add/op", "move/op", "save", "rss"];
   console.log("  " + header.map((h, i) => h.padEnd(i === 0 ? 8 : 10)).join(""));
   for (const r of results) {
     console.log(
@@ -229,6 +258,7 @@ function main(): void {
           `${r.loadMs}ms`,
           `${r.flattenMs}ms`,
           `${r.rows}`,
+          `${r.collapseAvgMs}ms`,
           `${r.editTextAvgMs}ms`,
           `${r.addNodeAvgMs}ms`,
           `${r.moveAvgMs}ms`,
@@ -245,12 +275,15 @@ function main(): void {
     const fails: string[] = [];
     if (r.loadMs > GATE.loadMs) fails.push(`load ${r.loadMs}ms > ${GATE.loadMs}ms`);
     if (r.flattenMs > GATE.flattenMs) fails.push(`flatten ${r.flattenMs}ms > ${GATE.flattenMs}ms`);
+    if (r.collapseAvgMs > GATE.collapseMs) fails.push(`collapse ${r.collapseAvgMs}ms > ${GATE.collapseMs}ms`);
     if (r.rssMB > GATE.rssMB) fails.push(`rss ${r.rssMB}MB > ${GATE.rssMB}MB`);
     if (fails.length > 0) {
       failed = true;
       console.log(`\nFAIL ${r.fixture}: ${fails.join("; ")}`);
     } else {
-      console.log(`\nPASS ${r.fixture}: load ≤ ${GATE.loadMs}ms, flatten ≤ ${GATE.flattenMs}ms, rss ≤ ${GATE.rssMB}MB`);
+      console.log(
+        `\nPASS ${r.fixture}: load ≤ ${GATE.loadMs}ms, flatten ≤ ${GATE.flattenMs}ms, collapse ≤ ${GATE.collapseMs}ms, rss ≤ ${GATE.rssMB}MB`,
+      );
     }
   }
   if (failed) process.exitCode = 1;

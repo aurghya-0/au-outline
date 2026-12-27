@@ -153,6 +153,24 @@ describe("OutlineStore editing", () => {
     expect(s.removeNode(c)).toBe(false);
   });
 
+  it("removes a whole subtree for cut without promoting children", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    const kid = s.insertNode({ parentId: a, text: "Kid" })!;
+    const grand = s.insertNode({ parentId: kid, text: "Grand" })!;
+    const b = s.insertNode({ parentId: null, text: "B" })!;
+    s.rows();
+    expect(s.removeSubtree(a)).toBe(true);
+    expect(outline(s)).toEqual(["B"]);
+    expect(s.state.isLive(a)).toBe(false);
+    expect(s.state.isLive(kid)).toBe(false);
+    expect(s.state.isLive(grand)).toBe(false);
+    expect(s.state.isLive(b)).toBe(true);
+    expect(s.removeSubtree(a)).toBe(false);
+    expect(s.undo()).toBe(true);
+    expect(outline(s)).toEqual(["A", "  Kid", "    Grand", "B"]);
+  });
+
   it("merges into the previous expanded row on backspace at position 0", () => {
     const s = OutlineStore.create();
     const a = s.insertNode({ parentId: null, text: "A" })!;

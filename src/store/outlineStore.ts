@@ -4,8 +4,9 @@ import { parsePlainText, parseSubtree, serializeSubtree, buildClipboardNodes, to
 import type { ClipboardNode } from "../model/clipboard";
 import { clampOffset, diffText } from "../model/diff";
 import { flattenRows, previousExpandedRow } from "../model/flatten";
+import type { FlattenFlags } from "../model/flatten";
 import { newId } from "../model/id";
-import { MAX_RANK_LENGTH, rankBetween, ranksBetween } from "../model/ranks";
+import { compareSiblings, MAX_RANK_LENGTH, rankBetween, ranksBetween } from "../model/ranks";
 import { OutlineState } from "../model/state";
 import type { NodeId, NodeState, Row } from "../model/types";
 
@@ -30,6 +31,22 @@ interface Placement {
   index: number;
 }
 
+interface CapturedMove {
+  block: Row[];
+  count: number;
+  depth: number;
+}
+
+function insertBlock(rows: Row[], at: number, block: Row[]): void {
+  if (block.length <= 1000) {
+    rows.splice(at, 0, ...block);
+    return;
+  }
+  const tail = rows.splice(at);
+  for (const r of block) rows.push(r);
+  for (const r of tail) rows.push(r);
+}
+
 export class OutlineStore {
   readonly doc: LoroDoc;
   readonly state = new OutlineState();
@@ -38,8 +55,15 @@ export class OutlineStore {
   readonly #meta: LoroMap;
   readonly #undo: UndoManager;
   readonly #listeners = new Set<() => void>();
+  readonly #structureListeners = new Set<() => void>();
+  readonly #nodeListeners = new Map<NodeId, Set<() => void>>();
+  readonly #nodeVersions = new Map<NodeId, number>();
   readonly #unsubscribe: () => void;
-  #rowsCache: Row[] | null = null;
+  #rows: Row[] | null = null;
+  #anomaly = false;
+  #revision = 0;
+  #structureVersion = 0;
+  #patchMode = false;
   zoomRootId: NodeId | null = null;
 
   private constructor(doc: LoroDoc) {
@@ -67,6 +91,8 @@ export class OutlineStore {
   close(): void {
     this.#unsubscribe();
     this.#listeners.clear();
+    this.#structureListeners.clear();
+    this.#nodeListeners.clear();
   }
 
   // ---- read side -----------------------------------------------------------
@@ -76,22 +102,63 @@ export class OutlineStore {
     return typeof t === "string" ? t : "";
   }
 
+  /** Any change: text, metadata, structure, zoom. */
   subscribe(fn: () => void): () => void {
     this.#listeners.add(fn);
     return () => this.#listeners.delete(fn);
   }
 
-  rows(): Row[] {
-    if (this.#rowsCache === null) {
-      this.#rowsCache = flattenRows(this.state, { zoomRoot: this.zoomRootId });
+  revision(): number {
+    return this.#revision;
+  }
+
+  /** Row list changes only (not text edits). */
+  subscribeStructure(fn: () => void): () => void {
+    this.#structureListeners.add(fn);
+    return () => this.#structureListeners.delete(fn);
+  }
+
+  structureVersion(): number {
+    return this.#structureVersion;
+  }
+
+  /** Changes to one node's text or record. */
+  subscribeNode(id: NodeId, fn: () => void): () => void {
+    let set = this.#nodeListeners.get(id);
+    if (!set) {
+      set = new Set();
+      this.#nodeListeners.set(id, set);
     }
-    return this.#rowsCache;
+    set.add(fn);
+    return () => {
+      const current = this.#nodeListeners.get(id);
+      if (!current) return;
+      current.delete(fn);
+      if (current.size === 0) this.#nodeListeners.delete(id);
+    };
+  }
+
+  nodeVersion(id: NodeId): number {
+    return this.#nodeVersions.get(id) ?? 0;
+  }
+
+  rows(): Row[] {
+    if (this.#rows === null) {
+      const flags: FlattenFlags = {};
+      this.#rows = flattenRows(this.state, { zoomRoot: this.zoomRootId, flags });
+      this.#anomaly = flags.anomaly === true;
+    }
+    return this.#rows;
   }
 
   setZoom(id: NodeId | null): void {
     if (id !== null && !this.state.isLive(id)) return;
+    if (this.zoomRootId === id) return;
     this.zoomRootId = id;
-    this.#notify();
+    this.#rows = null;
+    this.#anomaly = false;
+    this.#bumpStructure();
+    this.#bumpRevision();
   }
 
   getText(id: NodeId): string {
@@ -106,6 +173,18 @@ export class OutlineStore {
 
   versionVector(): VersionVector {
     return this.doc.oplogVersion();
+  }
+
+  /** True when commits exist beyond `from` (an "empty" Loro update blob is still ~22 bytes). */
+  hasChangesSince(from: VersionVector): boolean {
+    this.doc.commit();
+    const current = this.doc.oplogVersion().toJSON();
+    const previous = from.toJSON();
+    if (current.size !== previous.size) return true;
+    for (const [peer, counter] of current) {
+      if (previous.get(peer) !== counter) return true;
+    }
+    return false;
   }
 
   exportUpdate(from?: VersionVector): Uint8Array {
@@ -173,7 +252,7 @@ export class OutlineStore {
       index,
     });
     if (text !== "") this.#writeText(id, text);
-    this.#commit();
+    this.#commitPatched(() => this.#rowsInsertRoots([id], parentId));
     return id;
   }
 
@@ -223,7 +302,7 @@ export class OutlineStore {
       index: idx + 1,
     });
     if (remainder !== "") this.#writeText(newIdValue, remainder);
-    this.#commit();
+    this.#commitPatched(() => this.#rowsInsertRoots([newIdValue], parentId));
     return newIdValue;
   }
 
@@ -233,7 +312,7 @@ export class OutlineStore {
     const next = collapsed ?? !node.collapsed;
     if (next === node.collapsed) return false;
     this.#setNode(id, { ...node, collapsed: next });
-    this.#commit();
+    this.#commitPatched(() => this.#patchCollapse(id));
     return true;
   }
 
@@ -245,11 +324,15 @@ export class OutlineStore {
     const idx = siblings.indexOf(id);
     if (idx <= 0) return false;
     const newParentId = siblings[idx - 1];
+    const prevParent = this.state.nodes.get(newParentId)!;
+    const wasCollapsed = prevParent.collapsed;
+    const captured = wasCollapsed ? null : this.#captureMove(id);
     const newSiblings = [...this.state.liveChildren(newParentId)];
     this.#writePlacement({ id, node, parentId: newParentId, siblings: newSiblings, index: newSiblings.length });
-    const prevParent = this.state.nodes.get(newParentId)!;
-    if (prevParent.collapsed) this.#setNode(newParentId, { ...prevParent, collapsed: false });
-    this.#commit();
+    if (wasCollapsed) this.#setNode(newParentId, { ...prevParent, collapsed: false });
+    this.#commitPatched(() =>
+      wasCollapsed ? this.#invalidateRows() : this.#patchMove(id, captured, parentId),
+    );
     return true;
   }
 
@@ -258,12 +341,14 @@ export class OutlineStore {
     if (!node) return false;
     const parent = node.parentId === null ? undefined : this.state.liveNode(node.parentId);
     if (!parent) return false;
+    const oldParentId = this.liveParentOf(node);
     const grandParentId = this.liveParentOf(parent);
     const parentSiblings = this.#siblings(grandParentId);
     const pIdx = parentSiblings.indexOf(node.parentId!);
     const index = pIdx < 0 ? parentSiblings.length : pIdx + 1;
+    const captured = this.#captureMove(id);
     this.#writePlacement({ id, node, parentId: grandParentId, siblings: parentSiblings, index });
-    this.#commit();
+    this.#commitPatched(() => this.#patchMove(id, captured, oldParentId));
     return true;
   }
 
@@ -274,8 +359,9 @@ export class OutlineStore {
     const idx = this.#siblings(parentId).indexOf(id);
     if (idx <= 0) return false;
     const siblings = this.#siblings(parentId, id);
+    const captured = this.#captureMove(id);
     this.#writePlacement({ id, node, parentId, siblings, index: idx - 1 });
-    this.#commit();
+    this.#commitPatched(() => this.#patchMove(id, captured, parentId));
     return true;
   }
 
@@ -286,8 +372,9 @@ export class OutlineStore {
     const siblings = this.#siblings(parentId);
     const idx = siblings.indexOf(id);
     if (idx < 0 || idx >= siblings.length - 1) return false;
+    const captured = this.#captureMove(id);
     this.#writePlacement({ id, node, parentId, siblings: siblings.filter((s) => s !== id), index: idx + 1 });
-    this.#commit();
+    this.#commitPatched(() => this.#patchMove(id, captured, parentId));
     return true;
   }
 
@@ -297,6 +384,7 @@ export class OutlineStore {
     if (!node) return false;
     if (targetParentId !== null && !this.state.isLive(targetParentId)) return false;
     if (targetParentId !== null && this.#isAncestorOf(id, targetParentId)) return false;
+    const oldParentId = this.liveParentOf(node);
     const siblings = this.#siblings(targetParentId, id);
     let index = siblings.length;
     if (afterId !== null) {
@@ -305,8 +393,9 @@ export class OutlineStore {
       if (!anchor || anchor.parentId !== targetParentId) return false;
       index = siblings.indexOf(afterId) + 1;
     }
+    const captured = this.#captureMove(id);
     this.#writePlacement({ id, node, parentId: targetParentId, siblings, index });
-    this.#commit();
+    this.#commitPatched(() => this.#patchMove(id, captured, oldParentId));
     return true;
   }
 
@@ -336,7 +425,27 @@ export class OutlineStore {
       });
     }
     this.#setNode(id, { ...node, deleted: true });
-    this.#commit();
+    this.#commitPatched(() => this.#patchRemovedNode(id, parentId, node.collapsed ? kids : []));
+    return true;
+  }
+
+  /** Tombstone the node and every live descendant (cut). No children are promoted. */
+  removeSubtree(id: NodeId): boolean {
+    const node = this.state.liveNode(id);
+    if (!node) return false;
+    const parentId = this.liveParentOf(node);
+    const stack: NodeId[] = [id];
+    const seen = new Set<NodeId>();
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      const n = this.state.liveNode(cur);
+      if (!n) continue;
+      this.#setNode(cur, { ...n, deleted: true });
+      for (const kid of this.state.liveChildren(cur)) stack.push(kid);
+    }
+    this.#commitPatched(() => this.#patchRemoveSubtree(id, parentId));
     return true;
   }
 
@@ -359,7 +468,7 @@ export class OutlineStore {
     }
     if (text !== "") this.#ensureText(prevId).splice(prevText.length, 0, text);
     this.#setNode(id, { ...node, deleted: true });
-    this.#commit();
+    this.#commitPatched(() => this.#patchRemovedNode(id, parentId, node.collapsed ? kids : []));
     return { targetId: prevId, offset: prevText.length + text.length };
   }
 
@@ -408,7 +517,7 @@ export class OutlineStore {
       rootRanks = keys.slice(index, index + roots.length);
     }
     const rootIds = this.#insertTrees(parentId, roots, rootRanks);
-    this.#commit();
+    this.#commitPatched(() => this.#rowsInsertRoots(rootIds, parentId));
     return rootIds;
   }
 
@@ -434,28 +543,70 @@ export class OutlineStore {
 
   // ---- internals -----------------------------------------------------------
 
+  #invalidateRows(): void {
+    this.#rows = null;
+    this.#anomaly = false;
+  }
+
   #commit(): void {
     this.doc.commit();
   }
 
-  #notify(): void {
-    this.#rowsCache = null;
+  #commitPatched(patch: () => void): void {
+    this.#patchMode = true;
+    try {
+      this.doc.commit();
+    } finally {
+      this.#patchMode = false;
+    }
+    patch();
+    this.#bumpStructure();
+  }
+
+  #bumpRevision(): void {
+    this.#revision++;
     for (const fn of [...this.#listeners]) fn();
+  }
+
+  #bumpStructure(): void {
+    this.#structureVersion++;
+    for (const fn of [...this.#structureListeners]) fn();
   }
 
   #onEvents(batch: LoroEventBatch): void {
     let changed = false;
+    let structural = false;
+    const touched = new Set<NodeId>();
     for (const e of batch.events) {
       if (e.diff.type === "map" && e.target === this.#nodes.id) {
         for (const id in e.diff.updated) {
           this.state.applyNode(id, e.diff.updated[id]);
-          changed = true;
+          touched.add(id);
         }
+        structural = true;
+        changed = true;
       } else {
+        if (e.diff.type === "text") {
+          const id = e.path[1];
+          if (typeof id === "string") touched.add(id);
+        } else if (e.diff.type === "map" && e.target === this.#texts.id) {
+          for (const id in e.diff.updated) touched.add(id);
+        }
         changed = true;
       }
     }
-    if (changed) this.#notify();
+    if (!changed) return;
+    for (const id of touched) {
+      const v = (this.#nodeVersions.get(id) ?? 0) + 1;
+      this.#nodeVersions.set(id, v);
+      const set = this.#nodeListeners.get(id);
+      if (set) for (const fn of [...set]) fn();
+    }
+    if (structural && !this.#patchMode) {
+      this.#invalidateRows();
+      this.#bumpStructure();
+    }
+    this.#bumpRevision();
   }
 
   #setNode(id: NodeId, node: NodeState): void {
@@ -554,5 +705,237 @@ export class OutlineStore {
       ids.push(id);
     }
     return ids;
+  }
+
+  // ---- incremental row cache ----------------------------------------------
+  // Patchers run after commit (state mirror is current) and only when the cached
+  // row list is non-null and no tree anomaly (cycle/orphan) was detected.
+
+  #rowIndexOf(rows: Row[], id: NodeId): number {
+    for (let i = 0; i < rows.length; i++) if (rows[i].id === id) return i;
+    return -1;
+  }
+
+  #subtreeEnd(rows: Row[], idx: number): number {
+    const depth = rows[idx].depth;
+    let i = idx + 1;
+    while (i < rows.length && rows[i].depth > depth) i++;
+    return i;
+  }
+
+  /** Depth at which id appears in the current view, or null when hidden. */
+  #visibleDepth(id: NodeId): number | null {
+    let depth = 0;
+    let cur: NodeId | null = id;
+    let first = true;
+    while (cur !== null) {
+      const n = this.state.liveNode(cur);
+      if (!n) return null;
+      if (!first && n.collapsed) return null;
+      if (this.zoomRootId !== null && cur === this.zoomRootId) return depth;
+      cur = n.parentId;
+      first = false;
+      if (cur !== null) depth++;
+    }
+    return this.zoomRootId === null ? depth : null;
+  }
+
+  #walkRows(initial: { id: NodeId; depth: number }[], out: Row[]): void {
+    const stack = [...initial].reverse();
+    while (stack.length > 0) {
+      const { id, depth } = stack.pop()!;
+      const node = this.state.liveNode(id);
+      if (!node) continue;
+      const kids = this.state.liveChildren(id);
+      out.push({ id, depth, hasChildren: kids.length > 0, collapsed: node.collapsed });
+      if (kids.length > 0 && !node.collapsed) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push({ id: kids[i], depth: depth + 1 });
+      }
+    }
+  }
+
+  #buildChildrenRows(id: NodeId, baseDepth: number): Row[] {
+    const out: Row[] = [];
+    const kids = this.state.liveChildren(id);
+    const initial: { id: NodeId; depth: number }[] = [];
+    for (let i = 0; i < kids.length; i++) initial.push({ id: kids[i], depth: baseDepth });
+    this.#walkRows(initial, out);
+    return out;
+  }
+
+  #buildSubtreeRows(id: NodeId, depth: number): Row[] {
+    const out: Row[] = [];
+    this.#walkRows([{ id, depth }], out);
+    return out;
+  }
+
+  /** Index in rows where a node with the given parent/rank sorts, given its depth. */
+  #insertIndexFor(rows: Row[], id: NodeId, parentId: NodeId | null, depth: number): number {
+    const node = this.state.nodes.get(id)!;
+    const key = { rank: node.rank, id };
+    if (parentId === null && depth === 0) {
+      for (let i = 0; i < rows.length; i++) {
+        if (rows[i].depth !== 0) continue;
+        const other = this.state.nodes.get(rows[i].id);
+        if (other && compareSiblings({ rank: other.rank, id: rows[i].id }, key) > 0) return i;
+      }
+      return rows.length;
+    }
+    const pIdx = this.#rowIndexOf(rows, parentId!);
+    if (pIdx < 0) return rows.length;
+    const parentDepth = rows[pIdx].depth;
+    let i = pIdx + 1;
+    while (i < rows.length && rows[i].depth > parentDepth) {
+      if (rows[i].depth === parentDepth + 1) {
+        const other = this.state.nodes.get(rows[i].id);
+        if (other && compareSiblings({ rank: other.rank, id: rows[i].id }, key) > 0) return i;
+      }
+      i++;
+    }
+    return i;
+  }
+
+  #refreshRow(rows: Row[], id: NodeId | null): void {
+    if (id === null) return;
+    const idx = this.#rowIndexOf(rows, id);
+    if (idx < 0) return;
+    const node = this.state.liveNode(id);
+    if (!node) return;
+    rows[idx] = {
+      ...rows[idx],
+      hasChildren: this.state.liveChildren(id).length > 0,
+      collapsed: node.collapsed,
+    };
+  }
+
+  #rowsInsertRoots(rootIds: NodeId[], parentId: NodeId | null): void {
+    const rows = this.#rows;
+    if (rows === null || this.#anomaly) {
+      this.#invalidateRows();
+      return;
+    }
+    let at: number | null = null;
+    for (const rootId of rootIds) {
+      const node = this.state.liveNode(rootId);
+      if (!node) continue;
+      const depth = this.#visibleDepth(rootId);
+      if (depth === null) continue;
+      const block = this.#buildSubtreeRows(rootId, depth);
+      if (at === null) at = this.#insertIndexFor(rows, rootId, node.parentId, depth);
+      insertBlock(rows, at, block);
+      at += block.length;
+    }
+    this.#refreshRow(rows, parentId);
+  }
+
+  #patchCollapse(id: NodeId): void {
+    const rows = this.#rows;
+    if (rows === null || this.#anomaly) {
+      this.#invalidateRows();
+      return;
+    }
+    const node = this.state.liveNode(id);
+    if (!node) {
+      this.#invalidateRows();
+      return;
+    }
+    const idx = this.#rowIndexOf(rows, id);
+    if (idx < 0) return;
+    const row = rows[idx];
+    if (row.collapsed === node.collapsed) return;
+    if (node.collapsed) {
+      const end = this.#subtreeEnd(rows, idx);
+      rows.splice(idx + 1, end - idx - 1);
+      rows[idx] = { ...row, collapsed: true };
+    } else {
+      rows[idx] = { ...row, collapsed: false };
+      insertBlock(rows, idx + 1, this.#buildChildrenRows(id, row.depth + 1));
+    }
+  }
+
+  /** promotedHidden: children that were hidden under the removed node because it was collapsed. */
+  #patchRemovedNode(id: NodeId, parentId: NodeId | null, promotedHidden: NodeId[]): void {
+    const rows = this.#rows;
+    if (rows === null || this.#anomaly) {
+      this.#invalidateRows();
+      return;
+    }
+    if (this.zoomRootId !== null && !this.state.isLive(this.zoomRootId)) {
+      this.#invalidateRows();
+      return;
+    }
+    const idx = this.#rowIndexOf(rows, id);
+    if (idx < 0) return;
+    const rowDepth = rows[idx].depth;
+    const end = this.#subtreeEnd(rows, idx);
+    const descendants = end - idx - 1;
+    rows.splice(idx, 1);
+    for (let i = idx; i < idx + descendants; i++) rows[i].depth -= 1;
+    if (promotedHidden.length > 0) {
+      const block: Row[] = [];
+      for (const kid of promotedHidden) {
+        this.#walkRows([{ id: kid, depth: rowDepth }], block);
+      }
+      insertBlock(rows, idx, block);
+    }
+    this.#refreshRow(rows, parentId);
+  }
+
+  #patchRemoveSubtree(id: NodeId, parentId: NodeId | null): void {
+    const rows = this.#rows;
+    if (rows === null || this.#anomaly) {
+      this.#invalidateRows();
+      return;
+    }
+    if (this.zoomRootId !== null && !this.state.isLive(this.zoomRootId)) {
+      this.#invalidateRows();
+      return;
+    }
+    const idx = this.#rowIndexOf(rows, id);
+    if (idx < 0) return;
+    const end = this.#subtreeEnd(rows, idx);
+    rows.splice(idx, end - idx);
+    this.#refreshRow(rows, parentId);
+  }
+
+  #captureMove(id: NodeId): CapturedMove | null {
+    const rows = this.#rows;
+    if (rows === null || this.#anomaly) return null;
+    const idx = this.#rowIndexOf(rows, id);
+    if (idx < 0) return null;
+    const end = this.#subtreeEnd(rows, idx);
+    const block = rows.slice(idx, end).map((r) => ({ ...r }));
+    return { block, count: block.length, depth: rows[idx].depth };
+  }
+
+  #patchMove(id: NodeId, captured: CapturedMove | null, oldParentId: NodeId | null): void {
+    const rows = this.#rows;
+    if (rows === null || this.#anomaly) {
+      this.#invalidateRows();
+      return;
+    }
+    if (captured !== null) {
+      const idx = this.#rowIndexOf(rows, id);
+      if (idx >= 0) rows.splice(idx, captured.count);
+    }
+    const node = this.state.liveNode(id);
+    if (!node) {
+      this.#invalidateRows();
+      return;
+    }
+    const depth = this.#visibleDepth(id);
+    if (depth !== null) {
+      let block: Row[];
+      if (captured !== null) {
+        const delta = depth - captured.depth;
+        block = delta === 0 ? captured.block : captured.block.map((r) => ({ ...r, depth: r.depth + delta }));
+      } else {
+        block = this.#buildSubtreeRows(id, depth);
+      }
+      const at = this.#insertIndexFor(rows, id, node.parentId, depth);
+      insertBlock(rows, at, block);
+    }
+    this.#refreshRow(rows, oldParentId);
+    this.#refreshRow(rows, node.parentId);
   }
 }

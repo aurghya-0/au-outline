@@ -152,3 +152,40 @@ export function toPlainText(nodes: readonly ClipboardNode[]): string {
   walk(nodes, 0);
   return out.join("\n");
 }
+
+function xmlAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/\r/g, "&#13;")
+    .replace(/\n/g, "&#10;");
+}
+
+/** OPML 2.0 document with nested <outline text="..."> items. */
+export function toOpml(nodes: readonly ClipboardNode[], title: string): string {
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<opml version="2.0">',
+    "  <head>",
+    `    <title>${xmlAttr(title)}</title>`,
+    "  </head>",
+    "  <body>",
+  ];
+  const walk = (list: readonly ClipboardNode[], indent: string): void => {
+    for (const n of list) {
+      const text = `text="${xmlAttr(n.text)}"`;
+      if (n.children.length === 0) {
+        lines.push(`${indent}<outline ${text}/>`);
+      } else {
+        lines.push(`${indent}<outline ${text}>`);
+        walk(n.children, indent + "  ");
+        lines.push(`${indent}</outline>`);
+      }
+    }
+  };
+  walk(nodes, "    ");
+  lines.push("  </body>", "</opml>");
+  return lines.join("\n") + "\n";
+}
