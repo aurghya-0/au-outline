@@ -1,0 +1,140 @@
+# au-outline
+
+Local-first desktop outline editor in the spirit of Workflowy / Dynalist.
+
+- **Fast by construction**: Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows, incremental row cache.
+- **Multiple outlines** stored locally with crash-safe append logs and compacted snapshots.
+- **Optional sync** through a Cloudflare Worker + R2 bucket (single personal token, device shards + snapshots).
+- **Plain-text outlines** with subtree copy/cut/paste, zoom, search, undo/redo, Markdown / OPML / JSON export.
+- **Inline semantic highlighting** for dates, times, statuses (`todo` / `doing` / `done`) and `!` reminders.
+- **No account or server required** unless you enable sync. No telemetry.
+
+See [`docs/plan.md`](docs/plan.md) for architecture, data model, performance budgets, measurements, milestones and known limits.
+
+## Quick start
+
+Requirements: Rust (stable) with the [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and a WebView2 runtime on Windows.
+
+```bash
+pnpm install
+pnpm tauri dev        # desktop app, development mode
+pnpm tauri build      # release build + installers
+pnpm tauri build --no-bundle   # release executable only
+```
+
+Browser-only development without Tauri (uses a `localStorage` fallback instead of native files/keychain):
+
+```bash
+pnpm dev              # Vite on http://localhost:1420
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `pnpm dev` | Vite dev server; browser fallback for storage/keychain/sync fetch |
+| `pnpm build` | `tsc --noEmit` + production frontend bundle |
+| `pnpm typecheck` | TypeScript check only |
+| `pnpm test` | Vitest unit/property tests |
+| `pnpm e2e` | Playwright E2E tests against the app and local sync test server |
+| `pnpm bench` | 100k-node narrow + 10k-wide fixtures and perf/memory gates |
+| `pnpm tauri dev` | Run the desktop app from source |
+| `pnpm tauri build` | Build release app/installers |
+
+Rust checks:
+
+```bash
+cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## Editing and shortcuts
+
+| Key | Action |
+|---|---|
+| `Enter` | New sibling below; splits at caret when mid-text. On an empty indented row, outdents it. In the outline title, confirms and moves focus into the outline |
+| `Shift+Enter` | Newline inside a row (native) |
+| `Tab` / `Shift+Tab` | Indent under previous sibling / outdent |
+| `Alt+Shift+↑/↓` (mac: `Cmd+Shift+↑/↓`) | Move row among siblings |
+| `Ctrl/Cmd+Enter` | Collapse / expand row |
+| `Ctrl/Cmd+]` / `Ctrl/Cmd+[` | Zoom into row / zoom out |
+| `Ctrl/Cmd+Shift+Backspace` | Delete row (clears text first when it has children) |
+| `Backspace` at row start | Merge into previous expanded row, or clear first row |
+| `↑` / `↓` | Move between rows with column memory; native inside multi-line rows |
+| `Ctrl/Cmd+Home` / `End` | First / last row |
+| `Ctrl/Cmd+Z`, `Ctrl+Y` / `Shift+Z` | Undo / redo |
+| `Ctrl/Cmd+C / X / V` | Native with selected text; empty selection copies/cuts subtree; paste inserts subtree or multi-line tree |
+| `Ctrl/Cmd+F` | Search the open outline (Enter jumps, Esc closes) |
+| `F1` | Shortcut help |
+
+Click a triangle to collapse/expand; click a bullet to zoom into that row. Inline semantic highlighting is presentational only — text stays plain and nothing extra is stored.
+
+## Local data
+
+App data lives in the OS app-data directory (Windows: `%APPDATA%\com.auoutline.app\`):
+
+```text
+index.json                     outline list, last opened id, hidden remote ids
+outlines/{id}/snap.loro        compacted Loro snapshot
+outlines/{id}/log.bin          append-only CRC-framed Loro update records
+outlines/{id}/sync.json        per-outline sync state (device id, seq, frontier, snapshot pointer)
+settings.json                  sync server URL + device id (never the token)
+startup.log                    startup stage timings
+```
+
+The sync token is stored in the OS keychain (service `au-outline`, account `sync-token`), never in files or logs. Local saves are debounced, flushed on blur/hide/close, and protected against torn appends by CRC framing. Closing the Tauri window waits for pending local saves.
+
+## Optional sync
+
+The repo includes a Cloudflare Worker (`sync-worker/`) that fronts an R2 bucket with a bearer-token check and a single user prefix. It is **not deployed automatically**.
+
+```bash
+# 1. Create an R2 bucket and update bucket_name in sync-worker/wrangler.toml if needed.
+# 2. Deploy the Worker and set its secret (run from the repo root):
+wrangler deploy --config sync-worker/wrangler.toml
+wrangler secret put AUTH_TOKEN --config sync-worker/wrangler.toml
+# 3. In the app: Settings -> enter the Worker URL and the same token -> Save.
+```
+
+- Use `https://...` for the Worker URL; `http://` is accepted only for `localhost` / `127.0.0.1` / `[::1]`.
+- Leave the token field blank to keep the saved keychain token; clear the URL to turn sync off.
+- Local test server for development and Playwright (no Cloudflare account needed):
+
+```bash
+node --import tsx scripts/sync-test-server.ts   # http://127.0.0.1:8787, token test-token
+```
+
+Sync model: each outline is a Loro document; local updates are appended as immutable per-device shards (`o/{outlineId}/dev/{deviceId}/{seq}.bin`), with periodic content-addressed snapshots (`snap/{sha256}.bin`). The client pulls remote snapshots/shards and imports them as CRDT merges, so unpushed local edits survive. Only the currently open outline auto-syncs; others pull when opened. Deleting a local synced outline hides it locally (`hiddenRemoteIds`) and leaves the remote copy and other devices untouched.
+
+## Project layout
+
+```text
+src/                     React + TypeScript frontend
+  model/                 outline model, diff, clipboard, semantic highlight tokenizer
+  store/                 Loro-backed OutlineStore + OutlineState mirror
+  search/                in-outline search index
+  sync/                  sync engine, Worker HTTP transport, blob framing
+  ui/                    sidebar, virtualized outline view, editor, modals, toasts
+  persistence.ts         save/log/compaction session
+  App.tsx                app shell, sync lifecycle, export, close flush
+src-tauri/               Rust shell: file persistence, keychain, HTTP, Tauri plugins
+sync-worker/             Cloudflare Worker API + local fake-R2 test helper
+scripts/                 benchmark and local sync test server
+tests/e2e/               Playwright end-to-end tests
+docs/plan.md             architecture, budgets, milestones and known limits
+```
+
+## Testing
+
+- `pnpm test` — 125 Vitest tests across model, row cache, CRDT convergence, persistence, search, sync engine, Worker handler and highlighting.
+- `pnpm e2e` — 35 Playwright tests (run serially because sync tests share one local fake-R2 server): editing/keymap, multi-outline workflows, persistence/reload, search, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting.
+- `pnpm bench` — gates on 100k-node outlines: load ≤ 1.5 s, flatten ≤ 300 ms, collapse ≤ 5 ms, search ≤ 100 ms, RSS ≤ 500 MB.
+- Rust unit tests cover framed logs, path validation, URL/method validation, keychain roundtrip and settings/sync state.
+
+## Status and limits
+
+v1 milestones M0–M4, the post-M4 hardening pass and M5 inline highlighting are complete. Planned v1.1 work includes cross-outline search, multi-row selection, drag-and-drop, inline markdown, Markdown/OPML import, multi-user auth, E2E encryption, structured todo checkboxes, mirrors/tags/backlinks and shard GC.
+
+Known limits: sync is single-user with one personal token and only auto-pushes the open outline; remote outline deletion is not propagated; highlighting is display-only (no notifications or date pickers); Linux/macOS native behavior is compile-tested only; see `docs/plan.md` for the full risk list.

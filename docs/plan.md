@@ -504,7 +504,7 @@ click-to-edit interactions, and making status/reminder tokens a structured query
 ## Repo layout
 
 ```
-AGENTS.md, docs/plan.md
+README.md, AGENTS.md, docs/plan.md
 .github/workflows/ci.yml   web: typecheck, vitest, build, Playwright; rust: fmt, clippy
 index.html, package.json, tsconfig.json, vite.config.ts, playwright.config.ts
 src-tauri/
