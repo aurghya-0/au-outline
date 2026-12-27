@@ -17,10 +17,10 @@ All numbers below are **budgets**; rows marked measured were verified on this ma
 
 - Real-time multiplayer, cursors, sharing, permissions.
 - Web / mobile clients.
-- Plugins, attachments, images, rich-text editing (text is plain; inline markdown rendering is v1.1).
-- Backlinks, mirrors, tags/filters, drag-and-drop reordering, multi-row selection (v1.1).
-- Inline semantic highlighting and reminder notifications (v1.1; see the section below).
-- Change history UI / per-node versions.
+- Plugins, attachments, images, rich-text editing (text is plain; inline markdown rendering is planned in M6).
+- Backlinks, mirrors, tags/filters, drag-and-drop reordering, multi-row selection (scheduled in M6–M7).
+- Reminder notifications, date pickers, recurring rules, timezone/locale parsing (scheduled in M6); inline highlighting itself landed in M5.
+- Change history UI / per-node versions (scheduled in M7).
 - iOS/Android. Targets: Windows 10/11, macOS. Linux best-effort, untested.
 
 Defaults chosen without asking (change if wrong): Windows is the primary platform;
@@ -497,9 +497,10 @@ Design constraints:
   span classes/text on non-focused rows while another row is being edited, focused
   row stays a plain textarea, and focusing swaps which row is highlighted.
 
-Out of scope for v1.1: notification delivery / scheduling, date pickers, recurring
-rules, timezone conversion, locale-aware month names and non-English keywords,
-click-to-edit interactions, and making status/reminder tokens a structured query.
+Deferred from M5 to M6 (planned below): notification delivery / scheduling, date
+pickers, recurring rules, timezone conversion, locale-aware month names and
+non-English keywords, click-to-edit interactions, structured status/reminder
+queries, and the focused-row highlight backdrop (only if the IME matrix passes).
 
 ## Repo layout
 
@@ -568,10 +569,115 @@ sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.
 | M4 Polish | **Done.** `OutlineSearch` (background-warmed text cache in chunks from bulk Loro text handles, substring scan, reveals/jumps to collapsed/zoomed-out targets) + Ctrl/Cmd+F search bar/filtered virtualized results with highlights, count, ArrowUp/ArrowDown/Enter/Esc; F1/? shortcut help modal; error toasts for storage/sync/load/export errors; single-instance and window-state Tauri plugins; a11y pass (modal focus trap + restore, focus rings, labels/live regions, contrast palette fixes); `RowEditor` composition-end commit fix | **Evidence:** 116 vitest pass (13 files; new search suite, store reveal/text-event tests, bench search gate). Playwright 12 passed: existing flows + search (collapsed descendant match, depth/highlight, Enter jump expands ancestors and sets caret; Arrow selection; no-match/Esc focus restore), F1/? modal Tab trap/Esc/focus restore, sync-failure toast without blocking editing, CDP IME composition for 日本/你好/한글 committed + persisted across reload, accessible names/dialog focus trap. Bench PASS both fixtures: search 20.9/15.6 ms ≤ 100 ms, warm 823/733 ms, RSS 402.7/416.5 MB (≤ 500); load/flatten/collapse/edit gates still pass. Release exe: second launch exits 0 with one process left (single-instance), moved/resized window 760×520 @120,140 closed cleanly → `.window-state.json` → relaunch restored exact rect; warm `interactive` +377 ms / `outline_ready` +406 ms. **Not done:** real Cloudflare deploy remains manual; real OS IME UI matrix and Linux/macOS plugin runtime for single-instance/window-state not exercised here (composition events tested in Chromium/WebView2; plugins are Rust/cross-platform crates but only run on Windows locally) |
 | Hardening (post-M4 E2E) | **Done.** Real-usage E2E pass across multiple outlines, sync and native Tauri found/fixed: in-flight append VV capture, immediate close/reload flush (row commit + index + session + Tauri close interception), transition view hiding/stale-open cleanup, hidden remote ids on local delete, empty-state/title/empty-row Enter behavior, paste into empty row, view state keyed by outline, URL validation, narrow topbar wrap, serialized index writes | **Evidence:** 118 Vitest + 34 Playwright (`workers: 1` shared fake-R2 server) + bench PASS (load ~918–948 ms, flatten 95–108 ms, search 15–17 ms, RSS ≤471 MB) + 7 cargo tests; native Tauri probes: immediate close persisted uncommitted text/titles/rows, two-outline sync + keychain token across relaunch, rapid title/rows intact; test keychain token removed, app data restored |
 | M5 Inline highlighting (v1.1) | **Done.** Pure `tokenize(text)` for status (`#todo`/`#doing`/`#done`, leading todo/doing/done), dates (relative, weekdays, ISO with leap validation, month-day), times (24h/12h/ranges), reminders (`!` + date/time), URL/email exclusion, deterministic longest-match spans; non-focused `.row-text` renders memoised spans, focused textarea stays plain; light/dark token palettes (contrast 6.37–9.67:1) | **Evidence:** `pnpm typecheck`; `pnpm test` 125 pass (14 files, incl. 7 highlight tests); `pnpm e2e` 35 pass (polish spec verifies span classes/text, computed pill style, non-overlapping rows, focused textarea remains plain, focusing swaps highlighted row); `pnpm bench` PASS (load 915/934 ms, search 16.1/15.7 ms, RSS 454/413 MB); tokenizer cost 0.008 ms/row measured locally |
+| M6 Editing & content (v1.1) | **Planned.** Multi-row selection + bulk ops; drag-and-drop reorder with subtree drop targets and undo; inline markdown rendering on non-focused rows (focused textarea stays raw); Markdown/OPML import; structured todo/checkbox status (separate CRDT map); highlight followups: reminder scheduling + desktop notifications, date picker/click-to-edit tokens, recurring rules, timezone/locale-aware parsing, structured status/reminder queries, focused-row highlight backdrop if IME proves safe | Selection/bulk ops and drag-drop covered by Playwright + store undo tests; import/export round-trip fixtures; 100k load/flatten/edit/search benches and startup stay within budgets; focused IME matrix passes; new status field is backward-compatible |
+| M7 Organization, search & data maintenance | **Planned.** Cross-outline incremental search index + global search UI; Worker split (`model.worker.ts`) for load/merge/search with main-thread fallback if needed; mirrors/tags/backlinks + tag/status/date filters; change history / per-node version viewer + restore; node tombstone GC; R2 shard/snapshot GC + Worker delete API; CI 10k bench regression | Cross-outline search latency/index rebuild tests; mirror/tag/backlink/cycle convergence tests; tombstone + shard GC tests with multi-device frontiers; worker protocol tests; all existing startup/perf/memory gates remain green |
+| M8 Sync, security & release | **Planned.** Deploy real Cloudflare Worker/R2 bucket + `AUTH_TOKEN`/`USER_ID`; multi-user OAuth + D1 token table + revocation; E2E encryption (XChaCha20-Poly1305 payloads, Argon2id key derivation, reserved blob flag, unlock/setup UI); remote outline delete/list versioning + un-hide UI for `hiddenRemoteIds`; background push/pull for all outlines; Worker CORS for a future browser client; platform validation (Windows/macOS build, Linux best-effort keychain/plugins), native IME/clipboard matrix, native Tauri E2E automation; bundled Windows/macOS installers; execute CI workflow | Real Worker smoke from two devices; OAuth/revocation + encrypted two-device sync tests; remote delete/unhide tests; green CI (Windows native + compile checks); installers produced and documented; plan/README updated |
 
-v1.1 candidates (not built): cross-outline search index, multi-row selection, drag-and-drop,
-inline markdown rendering, markdown/OPML import, multi-user OAuth, E2E encryption,
-checkbox/todo status, mirrors/tags/backlinks, shard GC.
+### Planned milestone details
+
+#### M6 — Editing & content (v1.1)
+
+Goal: power-editor features without breaking the instant-edit model (the focused row
+stays a plain textarea; rendering work stays on non-focused visible rows).
+
+- **Multi-row selection**: Shift+click / Shift+Arrow range selection across visible
+  rows, one focused row as anchor; bulk indent, outdent, move, collapse/expand,
+  delete/cut/copy; one undo transaction per bulk action; selected-row styling and
+  keyboard-accessible selection actions.
+- **Drag-and-drop reordering**: drag a row or selected block/subtree; drop before /
+  after / inside with visible indicator, auto-scroll, cycle guard, and one undo step;
+  works with zoom/collapsed parents; keyboard equivalents remain.
+- **Inline markdown rendering**: render a safe subset (`**bold**`, `*italic*`,
+  `~~strike~~`, `` `code` ``, `[text](url)`) on non-focused rows only; focused
+  textarea shows raw text; escape all HTML (no raw HTML injection), guard/limit link
+  handling, keep text stored plain in Loro; memoise spans and compose deterministically
+  with semantic highlighting (e.g. semantic tokens inside inline code/links suppressed).
+- **Markdown/OPML import**: file picker via Tauri dialog, parser for Markdown lists /
+  headings and OPML 2.0 outlines, size/depth/cycle guards, errors as toasts, import as
+  new outline or append at root; round-trip tests against existing exporters.
+- **Structured todo/checkbox status**: optional `status` root map (`nodeId -> "todo" |
+  "doing" | "done"`; missing = none) so older clients never drop it; checkbox/status
+  control + keyboard shortcut, undoable; text `#todo` tokens remain presentational
+  and are not silently auto-linked.
+- **Highlight followups**: local reminder scheduling + desktop notifications (due
+  time parsed from date/time/reminder tokens or a date picker), click-to-edit date/time
+  tokens, recurring rules (start with daily/weekly; finite rules), local timezone and
+  locale-aware month/weekday names, structured status/reminder queries. Focused-row
+  backdrop is optional and gated on a real IME matrix.
+
+Acceptance: selection/drag-drop/import/status/reminder tests (unit + Playwright);
+`pnpm bench` 100k gates + startup unchanged (visible-only render cost measured);
+IME matrix (Japanese/Chinese/Korean + composition) passes; old outlines open and
+round-trip unchanged.
+
+#### M7 — Organization, search & data maintenance
+
+Goal: find and organize across outlines and keep local/R2 data bounded.
+
+- **Cross-outline search index**: incremental index over all local outline titles and
+  texts (built from persisted snapshots/logs, updated on edits/imports; persisted next
+  to index or rebuildable), search UI with outline name + breadcrumb/depth, open hit
+  expands ancestors/clears zoom; cross-outline scan budget recorded in plan.
+- **Worker split**: introduce `src/worker/model.worker.ts` for loading/merging or
+  search warming if measurements require it; explicit structured-clone protocol,
+  main-thread fallback, failure recovery, and startup/bench gates preserved.
+- **Organization**: mirrors (references to nodes, alias rendering), tags parsed from
+  inline `#tag` tokens with reserved status words excluded, backlinks panel/index,
+  tag/status/date filters; define CRDT-safe reference fields and tombstone behavior
+  before coding; tests for concurrent edits/moves/deletes and cycles.
+- **Change history**: per-node/document version checkpoints or Loro version browser
+  with read-only history view and restore (as a new undoable commit); tests for
+  remote merges and control of history storage growth.
+- **Storage maintenance**: node tombstone GC (safe after history/compaction boundary,
+  never resurrects deleted nodes), sync shard/snapshot GC (Worker `DELETE` API +
+  authenticated retention policy, only after all known device frontiers pass),
+  local index/state cleanup; crash-safety and multi-device frontier tests.
+- **CI**: run a 10k-node bench regression in CI, keep full 100k bench as a release
+  gate, document timing budgets.
+
+Acceptance: cross-outline search/index rebuild tests and perf measurement; mirror/
+tag/backlink convergence tests; history viewer/restore tests; tombstone + shard GC
+tests with multi-device state; Worker delete API tests; existing startup/bench gates
+green; CI runs the 10k gate.
+
+#### M8 — Sync, security & release
+
+Goal: production sync, security boundaries, and shippable builds.
+
+- **Deploy + multi-user backend**: deploy the Worker to a real Cloudflare account and
+  R2 bucket, set `AUTH_TOKEN`/`USER_ID`; add OAuth identity + D1 token/user table
+  (mint/revoke scoped tokens, user prefixes), migrate the settings flow from a single
+  personal token; tests against the Worker handler + fake R2 and one real deployment
+  smoke from two devices.
+- **End-to-end encryption**: encrypt framed snapshot/shard payloads with
+  XChaCha20-Poly1305 using the reserved blob flag bit; derive the key with Argon2id
+  from a user passphrase + per-install salt stored in settings; keychain holds the
+  unlocked derived key/material; setup/unlock/change-passphrase UI, error handling on
+  wrong key, metadata/size caveat documented; two-device decrypt tests and old
+  unencrypted-blob compatibility decision.
+- **Outline lifecycle**: remote outline deletion + outline-list versioning (tombstones
+  or manifest), conflict rules, sync of all outlines in the background (not only the
+  open outline), retry queue across outline switches/app close, and UI to un-hide
+  locally hidden remote ids; Worker CORS configuration only for an explicitly enabled
+  browser origin if a web client follows.
+- **Platform + release**: Windows primary build with installers (MSI/NSIS), macOS
+  build/sign/notarize checklist, Linux best-effort validation; run real keychain,
+  single-instance, window-state, native multi-instance sync convergence and
+  IME/clipboard matrix per platform; automate native Tauri smoke via CDP (or stable
+  tauri-driver) on Windows CI; full a11y pass (axe +
+  screen-reader/virtual-row semantics); execute the GitHub Actions workflow (requires
+  push/deploy approval — never automatic), verify installers and document release
+  steps.
+
+Acceptance: deployed Worker smoke from two devices; OAuth/revocation + encrypted
+two-device sync tests; remote delete/unhide/background sync tests; green CI on push
+(web + Rust + Windows native smoke); installers built and plan/README updated.
+
+### Still out of scope after M8
+
+Real-time multiplayer/cursors/sharing/permissions, web/mobile/iOS/Android clients,
+plugins, attachments/images, and a rich-text block editor remain explicit non-goals;
+they would need their own design milestones if desired.
 
 ## Testing
 

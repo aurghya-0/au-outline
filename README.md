@@ -135,6 +135,10 @@ docs/plan.md             architecture, budgets, milestones and known limits
 
 ## Status and limits
 
-v1 milestones M0–M4, the post-M4 hardening pass and M5 inline highlighting are complete. Planned v1.1 work includes cross-outline search, multi-row selection, drag-and-drop, inline markdown, Markdown/OPML import, multi-user auth, E2E encryption, structured todo checkboxes, mirrors/tags/backlinks and shard GC.
+v1 milestones M0–M4, the post-M4 hardening pass and M5 inline highlighting are complete. Three planned milestones cover the remaining work (details in `docs/plan.md`):
+
+- **M6 Editing & content** — multi-row selection, drag-and-drop, inline markdown, Markdown/OPML import, structured todos, reminder/date-picker followups.
+- **M7 Organization, search & data maintenance** — cross-outline search, mirrors/tags/backlinks, history, node/shard GC, worker split, CI bench.
+- **M8 Sync, security & release** — Cloudflare deployment, multi-user OAuth, E2E encryption, remote outline lifecycle, background sync, platform validation and installers.
 
 Known limits: sync is single-user with one personal token and only auto-pushes the open outline; remote outline deletion is not propagated; highlighting is display-only (no notifications or date pickers); Linux/macOS native behavior is compile-tested only; see `docs/plan.md` for the full risk list.
