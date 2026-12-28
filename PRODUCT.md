@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Tauri v2 + Rust shell + same-origin web SPA, React 19 + TypeScript + Vite, Loro CRDT, optional first-party self-hosted sync server (Bun + Postgres + filesystem blobs, Docker Compose), stdio MCP sidecar (desktop only).
+Tauri v2 + Rust shell + web SPA, React 19 + TypeScript + Vite, Loro CRDT, optional first-party self-hosted Go sync server (Go + Postgres + filesystem blobs, Docker Compose), stdio MCP sidecar (desktop only).
 
 ## Users
 
@@ -36,8 +36,8 @@ Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux bu
 - A thin accent hierarchy banking line connects the focused row upward through its ancestors to its top-level parent, making nested relationships legible while editing.
 - The earlier glyph-based tri-state todo status control was removed at user request and is not coming back; the new progress/horizon cycles are text chips, not status glyphs.
 - Reminders, structured search, sync, MCP reads/writes, history, import/export, and the four light/dark palettes are existing product scope and must keep working.
-- The web client is reachable through a public home page with a sign-in form; without a valid session the outline app, local browser storage and sync are not accessible. The desktop app starts local-only without login and connects from Settings → Sync.
-- No real-time multiplayer, mobile clients, plugins, attachments, or arbitrary filesystem/terminal tools.
+- The web client is reachable through a public home page with Sign in / Create account tabs; without a valid session the web app, local browser storage and sync are not accessible. The web surface uses its own responsive shell (mobile outline drawer, compact toolbar) and account centre (username, password, sessions, desktop devices, delete account); the desktop UI is unchanged. The desktop app starts local-only without login and connects from Settings → Sync.
+- No real-time multiplayer, native mobile apps, plugins, attachments, or arbitrary filesystem/terminal tools.
 
 ## Brand Commitments
 

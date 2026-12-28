@@ -13,6 +13,10 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sync-server/go.mod
+          cache-dependency-path: sync-server/go.sum
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
@@ -21,6 +25,33 @@ jobs:
       - run: pnpm build:web
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm e2e
+
+  server:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: au_outline_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d au_outline_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sync-server/go.mod
+          cache-dependency-path: sync-server/go.sum
+      - run: go -C sync-server vet ./...
+      - run: go -C sync-server test ./...
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/au_outline_test?sslmode=disable
 
   docker:
     runs-on: ubuntu-latest

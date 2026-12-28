@@ -29,8 +29,8 @@
 |---|---|---|
 | ⚡ | **Fast by construction** | Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows, incremental row cache — 100k nodes load in ≤ 1.5 s |
 | 🗂️ | **Multiple outlines** | Stored locally with crash-safe append logs and compacted snapshots |
-| ☁️ | **Optional self-hosted sync** | First-party `sync-server/` (Bun + Postgres + filesystem blobs; Docker Compose with optional Caddy TLS): cursor-ordered opaque update feed, client snapshots, tombstones, cookie sessions and device tokens — off by default |
-| 🌐 | **Web app** | Same React + TypeScript + Loro UI served at the sync server origin; IndexedDB storage with crash journal, Web Locks multi-tab guard, HttpOnly cookie login, memory-only E2E key; desktop-only MCP panel hidden |
+| ☁️ | **Optional self-hosted sync** | First-party Go `sync-server/` (Postgres + filesystem blobs; Docker Compose with optional Caddy TLS): open sign-up, rate limits, cursor-ordered opaque update feed, client snapshots, tombstones, cookie sessions, device tokens and account settings — off by default |
+| 🌐 | **Web app** | Separate responsive web shell served at the sync server origin: public home/sign-up/login gate, mobile outline drawer and compact toolbar, account/session/device/password/delete settings, IndexedDB storage, Web Locks, memory-only E2E key; desktop UI stays unchanged |
 | 🌳 | **Outline power tools** | Multi-row selection + bulk operations, drag-and-drop reorder, subtree copy/cut/paste, node pages, search, undo/redo, Markdown / OPML / JSON export |
 | 📄 | **Node pages** | Open any node as its own page (bullet click or `Ctrl/Cmd+]`) with breadcrumb navigation, editable page title, deep-link hash URL, reload and back/forward support |
 | 🪜 | **Hierarchy banking line** | Focusing a nested row draws a thin accent line from that row up through its ancestors to the top-level parent; updates on focus, scroll and resize |
@@ -51,7 +51,7 @@
 
 ## 🚀 Quick start
 
-**Requirements:** Rust (stable) with the [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and a WebView2 runtime on Windows. Bun 1.5 and Docker Compose are needed for the self-hosted server/web build.
+**Requirements:** Rust (stable) with the [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and a WebView2 runtime on Windows. Go 1.24+, Postgres 17 (or Docker Compose) are needed for the self-hosted server/web build; Bun 1.5 is only needed to build the standalone MCP sidecar.
 
 ```bash
 pnpm install
@@ -60,8 +60,8 @@ pnpm tauri build      # 📦 release build + installers
 pnpm tauri build --no-bundle   # 🧱 release executable only
 
 pnpm build:web        # 🌐 static web bundle in dist-web/ (served by the sync server)
-pnpm sync:dev         # ⚙️ Bun sync server against DATABASE_URL (Postgres)
-node --import tsx scripts/sync-test-server.ts  # local PGlite harness on :8787
+pnpm sync:dev         # ⚙️ Go sync server against DATABASE_URL (Postgres)
+node --import tsx scripts/sync-test-server.ts  # Docker Postgres + Go harness on :8787
 pnpm dev              # Vite on http://localhost:1420 (proxies /api to :8787)
 ```
 
@@ -74,8 +74,9 @@ pnpm dev              # Vite on http://localhost:1420 (proxies /api to :8787)
 | `pnpm dev` | 🌐 Vite dev server (browser web shell with IndexedDB storage; proxies `/api` to `:8787`) |
 | `pnpm build` | 📦 `tsc --noEmit` + production frontend bundle |
 | `pnpm build:web` | 🌐 `tsc --noEmit` + production web SPA bundle in `dist-web/` |
-| `pnpm sync:dev` | ⚙️ Run `sync-server/` with Bun against Postgres (`DATABASE_URL`; migrations on start) |
-| `pnpm sync:test` | 🧪 Run the PGlite-backed sync server harness on `:8787` for web/desktop dev and Playwright (`tester` / `test-password`, `/__reset`, `/__dump`) |
+| `pnpm sync:dev` | ⚙️ Run the Go `sync-server/` against Postgres (`DATABASE_URL`; migrations on start) |
+| `pnpm sync:test` | 🧪 Start a disposable Postgres container + Go test server on `:8787` for web/desktop dev and Playwright (`tester` / `test-password`, `/__reset`, `/__dump`; requires Docker + Go) |
+| `pnpm test:go` | 🧪 Run Go server tests (`TEST_DATABASE_URL` enables Postgres integration tests) |
 | `pnpm typecheck` | 🔎 TypeScript check only |
 | `pnpm test` | 🧪 Vitest unit/property tests |
 | `pnpm e2e` | 🎭 Playwright E2E tests against the app and local sync test server |
@@ -161,12 +162,13 @@ startup.log                    startup stage timings
 
 ## ☁️ Optional self-hosted sync + web app
 
-The repo ships a first-party sync server in `sync-server/`: Bun + TypeScript, Postgres metadata/cursors/auth, filesystem blobs, and a web SPA served from the same origin. Docker Compose runs Postgres + the app (+ an optional Caddy TLS profile). Cloudflare Worker/R2/D1/GitHub OAuth sync from v0.1.x was removed; existing local outlines are preserved and re-upload to the new server after sign-in.
+The repo ships a first-party sync server in `sync-server/`: **Go**, Postgres metadata/cursors/auth, filesystem blobs, and the web SPA served from the same origin. Docker Compose runs Postgres + the app (+ an optional Caddy TLS profile). Cloudflare Worker/R2/D1/GitHub OAuth sync from v0.1.x was removed; existing local outlines are preserved and re-upload to the new server after sign-in. The **web app has its own responsive shell and account centre**; the desktop UI is unchanged and still runs local-only until you sign in from Settings → Sync.
 
 ```bash
 cp .env.example .env            # set POSTGRES_PASSWORD, AU_OUTLINE_PUBLIC_URL, optionally AU_OUTLINE_DOMAIN
 docker compose up -d --build    # web + API on http://localhost:8787 (loopback by default)
-docker compose exec app au-outline-sync user add alice
+# Open the home page and create an account (open signup; set AU_OUTLINE_SIGNUP=closed to disable).
+# Optional admin accounts/resets: docker compose exec app au-outline-sync user add alice
 
 # Public HTTPS deployment (Caddy profile):
 # AU_OUTLINE_PUBLIC_URL=https://notes.example.com
@@ -174,22 +176,23 @@ docker compose exec app au-outline-sync user add alice
 # POSTGRES_PASSWORD=...
 docker compose --profile proxy up -d --build
 
-# Web:     open http://localhost:8787 (or https://notes.example.com) -> home page -> Sign in
+# Web:     open http://localhost:8787 (or https://notes.example.com) -> home page -> Create account / Sign in
 # Desktop: starts local-only with no login; Settings → Sync -> enter server URL,
 #          username, password, device name -> Sign in. (A device token created in
-#          web Settings → Devices can be pasted under "Use a device token instead".)
+#          web Account → Desktop devices can be pasted under "Use a device token instead".)
 
-# Local harness for development/Playwright (no Postgres container needed):
+# Local harness for development/Playwright (starts disposable Docker Postgres + Go server):
 node --import tsx scripts/sync-test-server.ts   # http://127.0.0.1:8787; tester / test-password
 pnpm dev                                        # Vite on :1420, proxies /api to :8787
 ```
 
 - 🐳 **Data layout:** `pg-data` volume (Postgres 17) + `blob-data` volume (`/data/blobs`: opaque update/snapshot blobs with SHA-256 refs in Postgres). Postgres is not published to the host. Back up both `pg_dump -Fc` and `/data/blobs` together; migrations run on app startup under a Postgres advisory lock.
-- 🔑 **Auth:** invite-only accounts created with `au-outline-sync user add`; passwords use Argon2id/scrypt. Web shows a public home/login page and renders the outline app only with a valid HttpOnly/Secure/SameSite=Lax cookie session (Origin checked on mutations; session retried on focus and sign-out returns to the home page). Desktop runs local-only until you sign in from Settings → Sync; login creates a revocable hashed device token in the OS keychain (and revokes it on sign-out), with manual token paste kept under “Use a device token instead”. Settings → Devices in the web app lists/creates/revokes tokens.
+- 🔑 **Auth:** open self-service signup from the home page (Argon2id password hashing, min 10 chars; `AU_OUTLINE_SIGNUP=closed` disables it; CLI `user add` remains for admin/reset). Web shows a public home/login/sign-up page and renders the web app only with a valid HttpOnly/Secure/SameSite=Lax cookie session (Origin checked on mutations, IP/account rate limits, session recheck on focus, sign-out returns home). The web Account centre manages username, password (revokes other browsers + all desktop devices), active sessions, desktop devices and permanent account deletion. Desktop runs local-only until login from Settings → Sync; login creates a revocable hashed device token in the OS keychain (revoked on sign-out), with manual token paste under “Use a device token instead”.
 - 🔐 **End-to-end encryption:** Settings → Encryption → enter a passphrase → Enable encryption. The passphrase wraps a random master key (Argon2id); remote blobs use XChaCha20-Poly1305 (`AUO1` flags bit 0). Save the one-time `aur1:...` recovery key to enable another device with **Use recovery key**. Desktop keeps the unlocked key in the keychain; web keeps it in memory only (reload locks sync until passphrase/recovery entry). **Lock** drops the key; **Change passphrase** re-wraps the same master key. Old unencrypted blobs remain readable and are not automatically re-encrypted.
-- 🧪 Harness: `scripts/sync-test-server.ts` runs the same server app/SQL against in-process PGlite (`tester` / `test-password`); `/__reset` clears DB/blobs and `/__dump` exposes test metadata (dev/E2E only). `pnpm sync:test` is the package alias.
+- 🔒 **Public exposure:** set `AU_OUTLINE_PUBLIC_URL=https://…`, a URL-safe `POSTGRES_PASSWORD`, and `AU_OUTLINE_SIGNUP=open|closed`. Use `--profile proxy`/Caddy for managed TLS, or run the binary with `AU_OUTLINE_TLS_CERT`/`AU_OUTLINE_TLS_KEY` (and `AU_OUTLINE_LISTEN`) for direct HTTPS; keep `AU_OUTLINE_TRUST_PROXY=0` unless behind a trusted reverse proxy. Rate limits (global 600/min/IP; login 10/5min IP+user + 30/5min IP; signup 5/10min IP) are in-process/single-node — add reverse-proxy/WAF limits for hostile public traffic. Sign-up has no email verification/recovery or MFA yet.
+- 🧪 Harness: `scripts/sync-test-server.ts` starts a disposable Postgres container and builds/runs the Go server with `AU_OUTLINE_TEST_MODE=1` (`tester` / `test-password`); `/__reset` clears DB/blobs/limits and `/__dump` exposes test metadata (dev/E2E only). `pnpm sync:test` is the package alias.
 - 🔄 **Sync model:** each outline is a Loro document; updates are opaque frames uploaded with `(deviceId, seq)` and ordered by a server-assigned per-outline cursor. Snapshots upload at the client’s applied cursor and the server prunes covered updates in a transaction. `GET /api/outlines` discovery and updates/snapshots power the active engine and `BackgroundSync` (idle outlines on a 30 s interval). Remote delete via Settings → **Delete open outline everywhere** writes a tombstone; other devices remove their local copy on discovery, and purged data expires after retention. Local delete hides the id (`hiddenRemoteIds`) with **Restore** in Settings.
-- 🌐 **Web storage:** IndexedDB stores outlines, snapshots/records, index/settings/history/sync state (binary, no base64) with a small localStorage emergency journal for unloads; Web Locks hold a single-writer lease per outline across tabs. Browser data is bound to the signed-in account and cleared when a different account signs in; signing out returns to the login page without destroying the same account's local data. Import/export falls back to file input/download; desktop-only MCP and keychain features stay hidden.
+- 🌐 **Web shell & storage:** the web client uses a distinct responsive shell (branded header, outline drawer on narrow screens, compact toolbar, account centre) rather than the desktop chrome. IndexedDB stores outlines, snapshots/records, index/settings/history/sync state (binary, no base64) with a small localStorage emergency journal for unloads; Web Locks hold a single-writer lease per outline across tabs. Browser data is bound to the signed-in account, cleared when a different account signs in or when the account is deleted, and preserved for the same account across sign-out/login. Import/export falls back to file input/download; desktop-only MCP and keychain features stay hidden.
 
 ---
 
@@ -228,9 +231,10 @@ src/                     React + TypeScript frontend
   persistence.ts         save/log/compaction session
   App.tsx                app shell, sync lifecycle, export, close flush
 src-tauri/               Rust shell: file persistence, keychain, HTTP, Tauri plugins
-sync-server/             Bun/TS API + CLI, Postgres migrations, filesystem blob store, auth, cursor sync protocol, PGlite test adapter
-Dockerfile, compose.yaml, .env.example, deploy/Caddyfile   web + sync-server + Postgres + optional Caddy TLS
-scripts/                 benchmark, local PGlite sync test harness, MCP build/bench, sidecar -> Tauri binaries copy
+sync-server/             Go API + CLI, Postgres migrations, filesystem blob store, auth/account APIs, cursor sync protocol, hardening, tests
+src/ui/WebShell.tsx      responsive web-only app shell (header, toolbar, mobile outline drawer)
+Dockerfile, compose.yaml, .env.example, deploy/Caddyfile   web + Go sync-server + Postgres + optional Caddy TLS
+scripts/                 benchmark, Docker Postgres + Go test harness, MCP build/bench, sidecar -> Tauri binaries copy
  tests/e2e/               Playwright end-to-end tests
  tests/fixtures/mcp-storage shared TS/Rust storage fixture bytes
  docs/plan.md             architecture, budgets, milestones and known limits
@@ -243,8 +247,9 @@ scripts/                 benchmark, local PGlite sync test harness, MCP build/be
 
 | Suite | Coverage |
 |---|---|
-| 🧪 `pnpm test` | **253 Vitest tests** (35 files) across model, row cache, CRDT convergence, persistence/history, cross-outline search, tags/refs, status cycles, cursor sync engine/crypto/background/transport, sync server auth/desktop login/updates/snapshots/waits/tombstones (PGlite Postgres), highlighting, markdown/rich-text, checkbox markers/splitting, TeX parsing, MathJax SVG/sanitization, node page routing, importers, reminders/scheduler, MCP storage/service/protocol/config/stdio and MCP operations/writer (locks, bridge, idempotency, dry-run, audit, trash, restore) |
-| 🎭 `pnpm e2e` | **68 Playwright tests** (run serially because sync tests share one local PGlite server; full Chromium channel for reliable downloads): editing/keymap, node pages/breadcrumbs/deep links, MathJax rendering, multi-outline workflows, IndexedDB persistence/reload, Web Locks multi-tab lease, home page/login gate, failed sign-in, sign-out gating, search, mirrors/backlinks/tags, hierarchy banking line, clickable tags, progress/horizon cycles, history restore, IME composition, cursor sync convergence/snapshots/tombstones, cookie login and device tokens, E2E encryption lock/unlock/recovery, background sync/title discovery, hidden restore/delete everywhere, narrow layout, semantic highlighting, markdown/checkboxes, bulk selection, drag-and-drop, import/export, reminders, themes/palettes, and MCP hidden on web |
+| 🧪 `pnpm test` | **245 Vitest tests** (34 files) across model, row cache, CRDT convergence, persistence/history, cross-outline search, tags/refs, status cycles, cursor sync engine/crypto/background/transport/auth client, highlighting, markdown/rich-text, checkbox markers/splitting, TeX parsing, MathJax SVG/sanitization, node page routing, importers, reminders/scheduler, MCP storage/service/protocol/config/stdio and MCP operations/writer (locks, bridge, idempotency, dry-run, audit, trash, restore) |
+| 🧪 `pnpm test:go` | **Go sync server tests** (auth/Argon2id+legacy scrypt, rate limits, blobs, API, open signup, account/sessions/password/delete, cursor sync, snapshots/tombstones, static/security) against Postgres when `TEST_DATABASE_URL` is set |
+| 🎭 `pnpm e2e` | **71 Playwright tests** (serially, shared Docker Postgres + Go server; full Chromium for reliable downloads): editing/keymap, node pages/breadcrumbs/deep links, MathJax, multi-outline workflows, IndexedDB/reload, Web Locks, home login/sign-up gate, account settings/delete, mobile drawer, Web Locks, search, mirrors/backlinks/tags, hierarchy banking, clickable tags, status chips, history, IME, cursor sync/snapshots/tombstones, device tokens and revocation, E2E encryption lock/unlock/recovery, background sync, hidden restore/delete, narrow layout, semantic highlighting, markdown/checkboxes, bulk selection, drag-drop, import/export, reminders, themes/palettes, MCP hidden on web |
 | 📊 `pnpm bench` | Gates on 100k-node outlines: load **≤ 1.5 s**, flatten **≤ 300 ms**, collapse **≤ 5 ms**, search **≤ 100 ms**, RSS **≤ 500 MB**; `pnpm bench:10k` runs the same gates in CI |
 | 🔌 `pnpm mcp:bench` | 100k MCP sidecar gates: first page ≤ 500 ms, second page ≤ 500 ms, warm search ≤ 100 ms (initialize/list recorded) |
 | 🦀 Rust tests | **10 tests**: framed logs + shared MCP fixture parity, path validation, URL/method validation, keychain roundtrip and settings/sync state |
@@ -255,11 +260,11 @@ scripts/                 benchmark, local PGlite sync test harness, MCP build/be
 
 - v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance, **M8** sync/security/release (self-hosted server cutover complete; external deployment/signing pending), **M9** MCP reads, **M10** MCP writes, **v0.1.2** node pages/MathJax/full-screen settings, **v0.1.3** the ruled-page UI redesign with Markdown checkboxes, clickable tags, status cycles and hierarchy banking line, and the post-v0.1.3 **web client + first-party Postgres/Docker sync server** are implemented. Details in [`docs/plan.md`](docs/plan.md):
 
-- 🚀 **M8 Sync, security & release** — **implemented; self-hosted server/web cutover done; external deployment pending**: post-v0.1.3 replaces Cloudflare Worker/R2/D1/GitHub OAuth with `sync-server/` (Bun + Postgres + filesystem blobs, Docker Compose + optional Caddy), cookie sessions for web, device tokens for desktop, E2E encryption, background sync, tombstones/retention and a same-origin web SPA with IndexedDB/Web Locks. The web app is gated by a home page/login flow; desktop stays local-only without login and signs in from Settings → Sync. GitHub Actions CI runs web/Rust checks, `build:web`, E2E and a Docker image build; releases `v0.1.0`–`v0.1.3` publish unsigned Windows x64/ARM64 + Linux x64 installers. Remaining: production host deploy/backup drill, signed installers, cross-platform native validation.
+- 🚀 **M8 Sync, security & release** — **implemented; Go self-hosted server + web client**: post-v0.1.3 replaces Cloudflare Worker/R2/D1/GitHub OAuth with the Go `sync-server/` (Postgres + filesystem blobs, Docker Compose + optional Caddy, optional direct TLS), open signup, account/session/password/delete settings, rate limits, hardened streaming uploads, cookie sessions for web, device tokens for desktop, E2E encryption, background sync, tombstones/retention and a same-origin web SPA with IndexedDB/Web Locks. The web app has its own responsive shell/home/login/sign-up/account centre and mobile outline drawer; desktop UI stays unchanged and local-only until signed in. GitHub Actions CI runs web/Go/Rust checks, `build:web`, E2E and a Docker image build; releases `v0.1.0`–`v0.1.3` publish unsigned Windows x64/ARM64 + Linux x64 installers. Remaining: production host deploy/backup drill, signed installers, cross-platform native validation.
 - 🔌 **M9 Local MCP server (read-only)** — **done**: standalone stdio MCP sidecar (`src/mcp/`, self-contained Bun-compiled exe), tools/resources/structured errors/limits, config CLI + Settings panel, `docs/mcp.md`; verified with MCP Inspector, Claude Code 2.1.332 and Pi 1.11.0, 100k latency gates pass. Codex/Antigravity not installed; omp config docs checked but non-interactive smoke did not load MCP entries.
 - ✍️ **M10 MCP writes, live bridge & distribution** — **done (desktop)**: opt-in write tools with expectedVersion/conflict/idempotency/dryRun/checkpoints, per-outline lock + authenticated `127.0.0.1` app bridge, trash (never deletes remote sync data), metadata-only audit log, resource notifications, sidecar packaged via Tauri `externalBin`, Settings path/write toggle/bridge controls; hidden in the web client. Native release smoke verified live bridge write → UI → undo and closed-app standalone write → relaunch; MCP Inspector + Claude Code/Pi smokes from M9 carry forward; Codex/Antigravity not installed and omp interactive session not smoke-tested.
 
- > ⚠️ **Known limits:** Docker image + Compose app/Postgres smoke is verified locally, but production host deploy, Caddy TLS rollout, backup/restore drills and installer signing are pending; end-to-end encryption protects new blobs written after enabling (legacy plaintext objects are not automatically re-encrypted; web E2E keys are memory-only), and losing both passphrase and recovery key loses remote data; Docker volume/site-data loss is permanent without backups; web local IndexedDB is plaintext under browser-profile compromise; tombstones are retained for `AU_OUTLINE_TOMBSTONE_DAYS` before purge; only the open outline has a live sync engine while idle outlines sync sequentially in the background; remote snapshot pruning deletes covered update rows; MCP writes are opt-in and desktop-only, capped at 100k live nodes / 200 edits / 1 MiB batch; local outlines are not encrypted; built sidecar exe is ~147 MB on Windows; rich text is inline Markdown rendering with a raw focused textarea; reminder toasts fire only while the app/tab is open and Web Notifications require existing permission; relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; Windows installer built unsigned, macOS/Linux native and Caddy TLS remain unverified locally; see [`docs/plan.md`](docs/plan.md) for the full risk list.
+ > ⚠️ **Known limits:** Docker image + Compose app/Postgres smoke is verified locally, but production host deploy, Caddy TLS rollout, backup/restore drills and installer signing are pending; open signup has no email verification/password recovery (lost passwords need an admin `user passwd` reset), so set `AU_OUTLINE_SIGNUP=closed` if unwanted; rate limits are per-process in-memory (single-node v1); end-to-end encryption protects new blobs written after enabling (legacy plaintext objects are not automatically re-encrypted; web E2E keys are memory-only), and losing both passphrase and recovery key loses remote data; Docker volume/site-data loss is permanent without backups; web local IndexedDB is plaintext under browser-profile compromise; tombstones are retained for `AU_OUTLINE_TOMBSTONE_DAYS` before purge; only the open outline has a live sync engine while idle outlines sync sequentially in the background; remote snapshot pruning deletes covered update rows; MCP writes are opt-in and desktop-only, capped at 100k live nodes / 200 edits / 1 MiB batch; local outlines are not encrypted; built sidecar exe is ~147 MB on Windows; rich text is inline Markdown rendering with a raw focused textarea; reminder toasts fire only while the app/tab is open and Web Notifications require existing permission; relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; Windows installer built unsigned, macOS/Linux native and Caddy TLS remain unverified locally; see [`docs/plan.md`](docs/plan.md) for the full risk list.
 
 <div align="center">
 

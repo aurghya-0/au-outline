@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Outline notes app (Workflowy/Dynalist-like): Tauri v2 + Rust desktop shell + same-origin web SPA, React + TypeScript UI with Loro CRDT, optional first-party self-hosted sync server (Bun + Postgres + filesystem blobs, Docker Compose). Read `docs/plan.md` before starting work — it holds the decisions, data model, perf budgets, and milestones.
+Outline notes app (Workflowy/Dynalist-like): Tauri v2 + Rust desktop shell + same-origin web SPA, React + TypeScript UI with Loro CRDT, optional first-party self-hosted Go sync server (Postgres + filesystem blobs, Docker Compose). Read `docs/plan.md` before starting work — it holds the decisions, data model, perf budgets, and milestones.
 
 ## Rules
 

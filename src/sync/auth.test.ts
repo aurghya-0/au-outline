@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ServerAuthError, loginDeviceWithPassword, logoutDevice } from "./auth";
+import {
+  ServerAuthError,
+  fetchServerConfig,
+  loginDeviceWithPassword,
+  logoutDevice,
+  signupWithPassword,
+} from "./auth";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -43,6 +49,32 @@ describe("desktop device auth client", () => {
     expect(result.token).toBe("auo_test");
     expect(result.user.username).toBe("alice");
     expect(result.device.name).toBe("Desk");
+  });
+
+  it("reads server signup config and posts open signup", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), init: init ?? {} });
+        if (String(input).endsWith("/api/config")) {
+          return new Response(JSON.stringify({ signupEnabled: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        return new Response(
+          JSON.stringify({ user: { id: "usr_2", username: "new_user", createdAt: 2 } }),
+          { status: 201, headers: { "content-type": "application/json" } },
+        );
+      }),
+    );
+    expect(await fetchServerConfig("https://notes.example.com")).toEqual({ signupEnabled: true });
+    const user = await signupWithPassword("https://notes.example.com", "new_user", "long-password");
+    expect(user.username).toBe("new_user");
+    expect(calls[0]!.url).toBe("https://notes.example.com/api/config");
+    expect(calls[1]!.url).toBe("https://notes.example.com/api/auth/signup");
+    expect(calls[1]!.init.method).toBe("POST");
   });
 
   it("surfaces auth errors and sends bearer logout", async () => {

@@ -4,6 +4,20 @@ import { defaultSyncHttp, normalizeSyncUrl } from "./transport";
 export interface AuthUser {
   id: string;
   username: string;
+  createdAt?: number;
+}
+
+export interface ServerConfig {
+  signupEnabled: boolean;
+}
+
+export interface AccountSession {
+  id: string;
+  current: boolean;
+  createdAt: number;
+  expiresAt: number;
+  userAgent: string | null;
+  ip: string | null;
 }
 
 export interface ServerDevice {
@@ -23,9 +37,23 @@ export class ServerAuthError extends Error {
   }
 }
 
-const UserSchema = z.object({ id: z.string(), username: z.string() });
+const UserSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  createdAt: z.number().optional(),
+});
 const MeSchema = z.object({ user: UserSchema, auth: z.string() });
 const LoginSchema = z.object({ user: UserSchema });
+const ConfigSchema = z.object({ signupEnabled: z.boolean() });
+const AccountSessionSchema = z.object({
+  id: z.string(),
+  current: z.boolean(),
+  createdAt: z.number(),
+  expiresAt: z.number(),
+  userAgent: z.string().nullable(),
+  ip: z.string().nullable(),
+});
+const SessionsSchema = z.object({ sessions: z.array(AccountSessionSchema) });
 const DeviceSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -102,6 +130,25 @@ async function request(
   return { res, body: parsed };
 }
 
+export async function fetchServerConfig(baseUrl: string): Promise<ServerConfig> {
+  const { res, body } = await request(baseUrl, "/api/config");
+  if (!res.ok) throw statusError(res, body, "load server config");
+  return ConfigSchema.parse(body);
+}
+
+export async function signupWithPassword(
+  baseUrl: string,
+  username: string,
+  password: string,
+): Promise<AuthUser> {
+  const { res, body } = await request(baseUrl, "/api/auth/signup", {
+    method: "POST",
+    json: { username, password },
+  });
+  if (!res.ok) throw statusError(res, body, "create account");
+  return LoginSchema.parse(body).user;
+}
+
 export async function fetchCurrentUser(baseUrl: string): Promise<AuthUser | null> {
   const { res, body } = await request(baseUrl, "/api/auth/me");
   if (res.status === 401) return null;
@@ -160,6 +207,52 @@ export async function logoutDevice(baseUrl: string, token: string): Promise<void
   if (res.status < 200 || res.status >= 300) {
     throw statusErrorFrom(res.status, decodeJsonBytes(res.body), "sign out");
   }
+}
+
+export async function listSessions(baseUrl: string): Promise<AccountSession[]> {
+  const { res, body } = await request(baseUrl, "/api/account/sessions");
+  if (!res.ok) throw statusError(res, body, "list sessions");
+  return SessionsSchema.parse(body).sessions;
+}
+
+export async function revokeSession(baseUrl: string, id: string): Promise<void> {
+  const { res, body } = await request(baseUrl, `/api/account/sessions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw statusError(res, body, "revoke session");
+}
+
+export async function updateAccountUsername(
+  baseUrl: string,
+  username: string,
+): Promise<AuthUser> {
+  const { res, body } = await request(baseUrl, "/api/account", {
+    method: "PATCH",
+    json: { username },
+  });
+  if (!res.ok) throw statusError(res, body, "update account");
+  return LoginSchema.parse(body).user;
+}
+
+export async function changeAccountPassword(
+  baseUrl: string,
+  currentPassword: string,
+  newPassword: string,
+): Promise<AuthUser> {
+  const { res, body } = await request(baseUrl, "/api/account/password", {
+    method: "POST",
+    json: { currentPassword, newPassword },
+  });
+  if (!res.ok) throw statusError(res, body, "change password");
+  return LoginSchema.parse(body).user;
+}
+
+export async function deleteAccount(baseUrl: string, password: string): Promise<void> {
+  const { res, body } = await request(baseUrl, "/api/account/delete", {
+    method: "POST",
+    json: { password },
+  });
+  if (!res.ok) throw statusError(res, body, "delete account");
 }
 
 export async function listDevices(baseUrl: string): Promise<ServerDevice[]> {

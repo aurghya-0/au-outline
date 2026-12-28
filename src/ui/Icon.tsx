@@ -12,7 +12,8 @@ export type IconName =
   | "search"
   | "history"
   | "settings"
-  | "sync";
+  | "sync"
+  | "menu";
 
 const CONTENT: Record<IconName, ReactNode> = {
   chevronRight: <path d="M6 3.5 10.5 8 6 12.5" />,
@@ -55,6 +56,11 @@ const CONTENT: Record<IconName, ReactNode> = {
       <path d="M2.5 5h11M2.5 11h11" strokeLinecap="round" />
       <circle cx="5.5" cy="5" r="1.4" fill="var(--surface)" />
       <circle cx="10.5" cy="11" r="1.4" fill="var(--surface)" />
+    </>
+  ),
+  menu: (
+    <>
+      <path d="M2.5 4h11M2.5 8h11M2.5 12h11" strokeLinecap="round" />
     </>
   ),
   sync: (

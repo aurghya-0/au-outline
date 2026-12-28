@@ -18,5 +18,5 @@ export default defineConfig({
     strictPort: true,
     proxy: { "/api": "http://127.0.0.1:8787" },
   },
-  test: { include: ["src/**/*.test.ts", "sync-server/**/*.test.ts"], environment: "node" },
+  test: { include: ["src/**/*.test.ts"], environment: "node" },
 });

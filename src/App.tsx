@@ -56,16 +56,22 @@ import { OutlineSyncEngine } from "./sync/engine";
 import type { SyncStatus } from "./sync/engine";
 import { IpcSyncStateStore } from "./sync/stateStorage";
 import {
+  changeAccountPassword,
   createDevice as createServerDevice,
+  deleteAccount as deleteServerAccount,
   fetchCurrentUser,
   listDevices as listServerDevices,
+  listSessions as listServerSessions,
   loginDeviceWithPassword,
   loginWithPassword,
   logoutAccount,
   logoutDevice,
   revokeDevice as revokeServerDevice,
+  revokeSession as revokeServerSession,
+  signupWithPassword,
+  updateAccountUsername,
 } from "./sync/auth";
-import type { AuthUser, ServerDevice } from "./sync/auth";
+import type { AccountSession, AuthUser, ServerDevice } from "./sync/auth";
 import {
   changePassphrase,
   createEncryption,
@@ -77,7 +83,12 @@ import {
 import type { SyncEncryptionMeta } from "./sync/crypto";
 import { buildSyncApi } from "./sync/endpoint";
 import { normalizeSyncUrl } from "./sync/transport";
-import { webStorage, acquireOutlineLock, ensureWebStorageOwner } from "./webStorage";
+import {
+  webStorage,
+  acquireOutlineLock,
+  clearWebStorage,
+  ensureWebStorageOwner,
+} from "./webStorage";
 import type { OutlineLease } from "./webStorage";
 import { GlobalSearch } from "./ui/GlobalSearch";
 import { HistoryModal } from "./ui/HistoryModal";
@@ -90,6 +101,7 @@ import { ShortcutHelp } from "./ui/ShortcutHelp";
 import { Sidebar } from "./ui/Sidebar";
 import { Toasts } from "./ui/Toasts";
 import type { Toast } from "./ui/Toasts";
+import { WebShell } from "./ui/WebShell";
 
 type ExportFormat = "markdown" | "opml" | "json";
 type WebAuthState = "checking" | "anonymous" | "authenticated";
@@ -136,6 +148,7 @@ export default function App() {
   );
   const [webUser, setWebUser] = useState<AuthUser | null>(null);
   const [webDevices, setWebDevices] = useState<ServerDevice[]>([]);
+  const [webSessions, setWebSessions] = useState<AccountSession[]>([]);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
   const [encryptionUnlocked, setEncryptionUnlocked] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -621,45 +634,59 @@ export default function App() {
     if (isTauri) return;
     let cancelled = false;
     (async () => {
+      let user: AuthUser | null = null;
       try {
-        const user = await fetchCurrentUser(window.location.origin);
-        if (cancelled) return;
-        webUserRef.current = user;
-        setWebUser(user);
-        setWebAuth(user ? "authenticated" : "anonymous");
+        user = await fetchCurrentUser(window.location.origin);
       } catch {
+        await new Promise((resolve) => setTimeout(resolve, 250));
         if (cancelled) return;
-        webUserRef.current = null;
-        setWebUser(null);
-        setWebAuth("anonymous");
+        try {
+          user = await fetchCurrentUser(window.location.origin);
+        } catch {
+          user = null;
+        }
       }
+      if (cancelled) return;
+      webUserRef.current = user;
+      setWebUser(user);
+      setWebAuth(user ? "authenticated" : "anonymous");
     })();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  const dropWebSession = useCallback(async () => {
-    webUserRef.current = null;
-    setWebUser(null);
-    setWebDevices([]);
-    stopSync();
-    setSyncStatus(null);
-    syncKeyRef.current = null;
-    setEncryptionUnlocked(false);
-    await closeCurrent();
-    indexRef.current = null;
-    setIndex(null);
-    setSession(null);
-    setTitle("");
-    setStorageError(null);
-    setSettingsOpen(false);
-    setHelpOpen(false);
-    setAllSearchOpen(false);
-    setHistoryOpen(false);
-    setPendingReveal(null);
-    setWebAuth("anonymous");
-  }, [closeCurrent, stopSync]);
+  const dropWebSession = useCallback(
+    async (clearLocal = false) => {
+      webUserRef.current = null;
+      setWebUser(null);
+      setWebDevices([]);
+      setWebSessions([]);
+      stopSync();
+      setSyncStatus(null);
+      syncKeyRef.current = null;
+      setEncryptionUnlocked(false);
+      await closeCurrent();
+      if (clearLocal) {
+        await clearWebStorage().catch(() => {});
+        settingsRef.current = null;
+        setSettings(null);
+        setEncryptionEnabled(false);
+      }
+      indexRef.current = null;
+      setIndex(null);
+      setSession(null);
+      setTitle("");
+      setStorageError(null);
+      setSettingsOpen(false);
+      setHelpOpen(false);
+      setAllSearchOpen(false);
+      setHistoryOpen(false);
+      setPendingReveal(null);
+      setWebAuth("anonymous");
+    },
+    [closeCurrent, stopSync],
+  );
 
   useEffect(() => {
     if (!isTauri && webAuth !== "authenticated") return;
@@ -1512,6 +1539,67 @@ export default function App() {
     setWebAuth("authenticated");
   }, []);
 
+  const webSignup = useCallback(async (username: string, password: string): Promise<void> => {
+    const serverUrl = normalizeSyncUrl(window.location.origin);
+    const user = await signupWithPassword(serverUrl, username, password);
+    webUserRef.current = user;
+    setWebUser(user);
+    setWebAuth("authenticated");
+  }, []);
+
+  const refreshWebSessions = useCallback(async (): Promise<void> => {
+    const serverUrl = normalizeSyncUrl(baseSyncUrl());
+    if (!serverUrl || !webUserRef.current) {
+      setWebSessions([]);
+      return;
+    }
+    setWebSessions(await listServerSessions(serverUrl));
+  }, [baseSyncUrl]);
+
+  const webUpdateUsername = useCallback(
+    async (username: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(baseSyncUrl());
+      if (!serverUrl) throw new Error("sync server URL is missing");
+      const user = await updateAccountUsername(serverUrl, username);
+      webUserRef.current = user;
+      setWebUser(user);
+    },
+    [baseSyncUrl],
+  );
+
+  const webChangePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(baseSyncUrl());
+      if (!serverUrl) throw new Error("sync server URL is missing");
+      const user = await changeAccountPassword(serverUrl, currentPassword, newPassword);
+      webUserRef.current = user;
+      setWebUser(user);
+      setWebDevices([]);
+      await refreshWebSessions();
+    },
+    [baseSyncUrl, refreshWebSessions],
+  );
+
+  const webRevokeSession = useCallback(
+    async (id: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(baseSyncUrl());
+      if (!serverUrl) throw new Error("sync server URL is missing");
+      await revokeServerSession(serverUrl, id);
+      await refreshWebSessions();
+    },
+    [baseSyncUrl, refreshWebSessions],
+  );
+
+  const webDeleteAccount = useCallback(
+    async (password: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(baseSyncUrl());
+      if (!serverUrl) throw new Error("sync server URL is missing");
+      await deleteServerAccount(serverUrl, password);
+      await dropWebSession(true);
+    },
+    [baseSyncUrl, dropWebSession],
+  );
+
   const webLogout = useCallback(
     async (urlInput: string): Promise<void> => {
       const serverUrl = normalizeSyncUrl(urlInput || baseSyncUrl());
@@ -1781,6 +1869,23 @@ export default function App() {
     }
   }, [pushToast]);
 
+  const focusEditor = useCallback(() => {
+    focusRef.current?.();
+  }, []);
+
+  const handleImportFile = useCallback(
+    (file: File) => {
+      void importFile(file, importModeRef.current);
+    },
+    [importFile],
+  );
+
+  const commitTitle = useCallback(() => {
+    const idx = indexRef.current;
+    if (idx) void writeIndexNow(idx);
+    flushLocal();
+  }, [flushLocal, writeIndexNow]);
+
   if (!isTauri && webAuth === "checking") {
     return (
       <div className="auth-loading" role="status">
@@ -1789,7 +1894,7 @@ export default function App() {
     );
   }
   if (!isTauri && webAuth === "anonymous") {
-    return <HomePage onLogin={webLogin} />;
+    return <HomePage onLogin={webLogin} onSignup={webSignup} />;
   }
 
   const syncAuth = isTauri ? tokenPresent : webUser !== null;
@@ -1804,6 +1909,114 @@ export default function App() {
     syncText = syncStatus.pending > 0 ? `Sync offline · ${syncStatus.pending} pending` : "Sync offline";
   } else if (syncStatus.phase === "pending") syncText = `Sync pending ${syncStatus.pending}`;
   else syncText = "Synced";
+
+  const overlays = (
+    <>
+      {settingsOpen && settings && (
+        <Settings
+          syncUrl={settings.syncUrl}
+          syncUsername={settings.syncUsername}
+          syncDeviceName={settings.syncDeviceName}
+          webMode={!isTauri}
+          webUser={webUser}
+          tokenPresent={tokenPresent}
+          devices={webDevices}
+          webSessions={webSessions}
+          onWebUpdateUsername={webUpdateUsername}
+          onWebChangePassword={webChangePassword}
+          onWebRevokeSession={webRevokeSession}
+          onWebDeleteAccount={webDeleteAccount}
+          onLoadWebSessions={refreshWebSessions}
+          onDesktopLogin={desktopLogin}
+          onDesktopLogout={desktopLogout}
+          onWebLogout={webLogout}
+          onCreateDevice={createWebDevice}
+          onRevokeDevice={revokeWebDevice}
+          encryptionEnabled={encryptionEnabled}
+          encryptionUnlocked={encryptionUnlocked}
+          hiddenRemoteIds={index?.hiddenRemoteIds ?? []}
+          mcpAllowWrites={settings.mcpAllowWrites === true}
+          onSetMcpWrites={setMcpWrites}
+          onSave={applySyncSettings}
+          onSyncNow={syncSettingsNow}
+          onCleanLocal={cleanLocal}
+          onCleanRemote={cleanRemote}
+          onDeleteRemote={deleteEverywhere}
+          onUnhideRemote={unhideRemote}
+          onSetupEncryption={setupEncryption}
+          onUnlockEncryption={unlockEncryptionWithPassphrase}
+          onUseRecoveryKey={useRecoveryKey}
+          onChangePassphrase={changeEncryptionPassphrase}
+          onLockEncryption={lockEncryption}
+          theme={theme}
+          palette={palette}
+          onSetTheme={(next) => void applyTheme(next)}
+          onSetPalette={(next) => void applyPalette(next)}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {historyOpen && session && (
+        <HistoryModal
+          outlineId={session.id}
+          store={session.store}
+          storage={storageRef.current}
+          onClose={() => setHistoryOpen(false)}
+          onRestored={onHistoryRestored}
+        />
+      )}
+      {allSearchOpen && (
+        <GlobalSearch
+          index={getGlobalSearch()}
+          onSelect={(hit) => void openGlobalHit(hit)}
+          onClose={() => setAllSearchOpen(false)}
+        />
+      )}
+      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
+      <Toasts toasts={toasts} onDismiss={dismissToast} />
+    </>
+  );
+
+  if (!isTauri) {
+    return (
+      <WebShell
+        index={index}
+        session={session}
+        title={title}
+        status={status}
+        storageError={storageError}
+        syncText={syncText}
+        syncStatus={syncStatus}
+        syncConfigured={syncConfigured}
+        theme={theme}
+        palette={palette}
+        onNew={newOutline}
+        onSelect={switchTo}
+        onDelete={deleteOutline}
+        onPalette={(next) => void applyPalette(next)}
+        onRename={rename}
+        onTitleBlur={commitTitle}
+        onFocusEditor={focusEditor}
+        onSearchAll={() => setAllSearchOpen(true)}
+        onOpenHistory={() => void openHistory()}
+        onExport={doExport}
+        onImport={triggerImport}
+        importInputRef={importInputRef}
+        onImportFile={handleImportFile}
+        onSyncNow={manualSyncNow}
+        onToggleTheme={toggleTheme}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
+        commitRef={commitRef}
+        focusRef={focusRef}
+        pendingReveal={pendingReveal}
+        onClearReveal={clearReveal}
+        onFlushSave={flushLocal}
+        onReminder={handleReminder}
+      >
+        {overlays}
+      </WebShell>
+    );
+  }
 
   return (
     <div className="app">
@@ -1978,61 +2191,7 @@ export default function App() {
           {syncText}
         </span>
       </footer>
-      {settingsOpen && settings && (
-        <Settings
-          syncUrl={settings.syncUrl}
-          syncUsername={settings.syncUsername}
-          syncDeviceName={settings.syncDeviceName}
-          webMode={!isTauri}
-          webUser={webUser}
-          tokenPresent={tokenPresent}
-          devices={webDevices}
-          onDesktopLogin={desktopLogin}
-          onDesktopLogout={desktopLogout}
-          onWebLogout={webLogout}
-          onCreateDevice={createWebDevice}
-          onRevokeDevice={revokeWebDevice}
-          encryptionEnabled={encryptionEnabled}
-          encryptionUnlocked={encryptionUnlocked}
-          hiddenRemoteIds={index?.hiddenRemoteIds ?? []}
-          mcpAllowWrites={settings.mcpAllowWrites === true}
-          onSetMcpWrites={setMcpWrites}
-          onSave={applySyncSettings}
-          onSyncNow={syncSettingsNow}
-          onCleanLocal={cleanLocal}
-          onCleanRemote={cleanRemote}
-          onDeleteRemote={deleteEverywhere}
-          onUnhideRemote={unhideRemote}
-          onSetupEncryption={setupEncryption}
-          onUnlockEncryption={unlockEncryptionWithPassphrase}
-          onUseRecoveryKey={useRecoveryKey}
-          onChangePassphrase={changeEncryptionPassphrase}
-          onLockEncryption={lockEncryption}
-          theme={theme}
-          palette={palette}
-          onSetTheme={(next) => void applyTheme(next)}
-          onSetPalette={(next) => void applyPalette(next)}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-      {historyOpen && session && (
-        <HistoryModal
-          outlineId={session.id}
-          store={session.store}
-          storage={storageRef.current}
-          onClose={() => setHistoryOpen(false)}
-          onRestored={onHistoryRestored}
-        />
-      )}
-      {allSearchOpen && (
-        <GlobalSearch
-          index={getGlobalSearch()}
-          onSelect={(hit) => void openGlobalHit(hit)}
-          onClose={() => setAllSearchOpen(false)}
-        />
-      )}
-      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
-      <Toasts toasts={toasts} onDismiss={dismissToast} />
+      {overlays}
     </div>
   );
 }

@@ -10,7 +10,7 @@ import type { McpClient } from "../mcp/clientConfig";
 import { invoke, isTauri } from "../ipc";
 import { THEME_PALETTES } from "../settings";
 import type { Theme, ThemePalette } from "../settings";
-import type { AuthUser, ServerDevice } from "../sync/auth";
+import type { AccountSession, AuthUser, ServerDevice } from "../sync/auth";
 import { Icon } from "./Icon";
 
 interface BridgeStatus {
@@ -22,13 +22,20 @@ interface BridgeStatus {
   version: string;
 }
 
-type SettingsSection = "sync" | "appearance" | "encryption" | "mcp" | "maintenance";
+type SettingsSection = "account" | "sync" | "appearance" | "encryption" | "mcp" | "maintenance";
 
 const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "sync", label: "Sync" },
   { id: "appearance", label: "Appearance" },
   { id: "encryption", label: "Encryption" },
   { id: "mcp", label: "MCP server" },
+  { id: "maintenance", label: "Maintenance" },
+];
+
+const WEB_SECTIONS: Array<{ id: SettingsSection; label: string }> = [
+  { id: "account", label: "Account" },
+  { id: "appearance", label: "Appearance" },
+  { id: "encryption", label: "Encryption" },
   { id: "maintenance", label: "Maintenance" },
 ];
 
@@ -40,6 +47,12 @@ interface SettingsProps {
   webUser: AuthUser | null;
   tokenPresent: boolean;
   devices: ServerDevice[];
+  webSessions?: AccountSession[];
+  onWebUpdateUsername: (username: string) => Promise<void>;
+  onWebChangePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  onWebRevokeSession: (id: string) => Promise<void>;
+  onWebDeleteAccount: (password: string) => Promise<void>;
+  onLoadWebSessions: () => Promise<void>;
   onDesktopLogin: (
     url: string,
     username: string,
@@ -81,6 +94,12 @@ export function Settings({
   webUser,
   tokenPresent,
   devices,
+  webSessions = [],
+  onWebUpdateUsername,
+  onWebChangePassword,
+  onWebRevokeSession,
+  onWebDeleteAccount,
+  onLoadWebSessions,
   onDesktopLogin,
   onDesktopLogout,
   onWebLogout,
@@ -108,15 +127,21 @@ export function Settings({
   onSetPalette,
   onClose,
 }: SettingsProps) {
-  const [section, setSection] = useState<SettingsSection>("sync");
+  const [section, setSection] = useState<SettingsSection>(() => (webMode ? "account" : "sync"));
   const [url, setUrl] = useState(syncUrl);
+  const [accountUsername, setAccountUsername] = useState(webUser?.username ?? "");
+  const [currentAccountPassword, setCurrentAccountPassword] = useState("");
+  const [newAccountPassword, setNewAccountPassword] = useState("");
+  const [confirmAccountPassword, setConfirmAccountPassword] = useState("");
+  const [deleteAccountPassword, setDeleteAccountPassword] = useState("");
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [token, setToken] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [deviceName, setDeviceName] = useState("");
   const [createdDeviceToken, setCreatedDeviceToken] = useState<string | null>(null);
   const [passphrase, setPassphrase] = useState("");
-  const sections = webMode ? SECTIONS.filter((item) => item.id !== "mcp") : SECTIONS;
+  const sections = webMode ? WEB_SECTIONS : SECTIONS;
   const [newPassphrase, setNewPassphrase] = useState("");
   const [recovery, setRecovery] = useState("");
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
@@ -142,6 +167,15 @@ export function Settings({
   ].join("\n");
   const screenRef = useRef<HTMLDivElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!webMode) return;
+    void onLoadWebSessions().catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [onLoadWebSessions, webMode]);
+
+  useEffect(() => {
+    if (webUser) setAccountUsername(webUser.username);
+  }, [webUser]);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -259,6 +293,42 @@ export function Settings({
       } else if (id) {
         await onUnhideRemote?.(id);
         setMessage("Remote outline restored");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAccountAction = async (
+    action: "username" | "password" | "delete" | "revoke-session",
+    id?: string,
+  ) => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      if (action === "username") {
+        const nextName = accountUsername.trim();
+        if (!nextName) throw new Error("enter a username");
+        await onWebUpdateUsername(nextName);
+        setMessage("Username updated");
+      } else if (action === "password") {
+        if (newAccountPassword.length < 10) throw new Error("new password must be at least 10 characters");
+        if (newAccountPassword !== confirmAccountPassword) throw new Error("new passwords do not match");
+        await onWebChangePassword(currentAccountPassword, newAccountPassword);
+        setCurrentAccountPassword("");
+        setNewAccountPassword("");
+        setConfirmAccountPassword("");
+        setCreatedDeviceToken(null);
+        setMessage("Password changed; other browsers and desktop devices were signed out");
+      } else if (action === "delete") {
+        if (!deleteAccountPassword) throw new Error("enter your password to delete the account");
+        await onWebDeleteAccount(deleteAccountPassword);
+      } else if (action === "revoke-session" && id) {
+        await onWebRevokeSession(id);
+        setMessage("Session revoked");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -396,7 +466,7 @@ export function Settings({
   return (
     <div
       ref={screenRef}
-      className="settings-screen"
+      className={`settings-screen${webMode ? " web-settings" : ""}`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-title"
@@ -424,6 +494,289 @@ export function Settings({
           ))}
         </nav>
         <main className="settings-content">
+          {section === "account" && webMode && (
+            <section className="settings-panel" aria-labelledby="settings-account-title">
+              <h2 id="settings-account-title">Account</h2>
+              <p className="hint">
+                Signed in as <strong>{webUser?.username ?? ""}</strong>. Manage your username,
+                password, active sessions, desktop devices and account data here.
+              </p>
+
+              <div className="settings-subsection">
+                <h3>Username</h3>
+                <form
+                  className="settings-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void runAccountAction("username");
+                  }}
+                >
+                  <label className="field">
+                    <span>New username</span>
+                    <input
+                      type="text"
+                      name="accountUsername"
+                      aria-label="New username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      disabled={busy}
+                      value={accountUsername}
+                      onChange={(event) => {
+                        setAccountUsername(event.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <div className="settings-form-actions">
+                    <button type="submit" className="primary" disabled={busy}>
+                      Save username
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <div className="settings-subsection">
+                <h3>Password</h3>
+                <p className="hint">
+                  Changing your password signs out other browsers and all desktop apps.
+                </p>
+                <form
+                  className="settings-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void runAccountAction("password");
+                  }}
+                >
+                  <label className="field">
+                    <span>Current password</span>
+                    <input
+                      type="password"
+                      name="currentAccountPassword"
+                      aria-label="Current password"
+                      autoComplete="current-password"
+                      disabled={busy}
+                      value={currentAccountPassword}
+                      onChange={(event) => {
+                        setCurrentAccountPassword(event.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>New password</span>
+                    <input
+                      type="password"
+                      name="newAccountPassword"
+                      aria-label="New password"
+                      autoComplete="new-password"
+                      disabled={busy}
+                      value={newAccountPassword}
+                      onChange={(event) => {
+                        setNewAccountPassword(event.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Confirm new password</span>
+                    <input
+                      type="password"
+                      name="confirmAccountPassword"
+                      aria-label="Confirm new password"
+                      autoComplete="new-password"
+                      disabled={busy}
+                      value={confirmAccountPassword}
+                      onChange={(event) => {
+                        setConfirmAccountPassword(event.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <div className="settings-form-actions">
+                    <button type="submit" className="primary" disabled={busy}>
+                      Change password
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <div className="settings-subsection">
+                <h3>Sessions</h3>
+                <p className="hint">Browsers currently signed in to this account.</p>
+                <div className="device-list" aria-label="Sessions">
+                  {webSessions.length === 0 && <p className="hint">No active sessions.</p>}
+                  {webSessions.map((session) => (
+                    <div className="device-row" key={session.id}>
+                      <span>
+                        {session.current ? "This browser" : session.userAgent || "Unknown browser"}
+                        {session.ip ? ` · ${session.ip}` : ""}
+                        {" · "}
+                        {new Date(session.createdAt).toLocaleDateString()}
+                        {session.current ? " · current" : ""}
+                      </span>
+                      {!session.current && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void runAccountAction("revoke-session", session.id)}
+                        >
+                          Revoke session
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-subsection">
+                <h3>Desktop devices</h3>
+                <p className="hint">
+                  Create a token for a client that uses a device token, or sign in directly from the
+                  desktop app under Settings → Sync. Tokens are shown once and can be revoked
+                  individually.
+                </p>
+                <form
+                  className="settings-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void runCreateDevice();
+                  }}
+                >
+                  <label className="field">
+                    <span>Device name</span>
+                    <input
+                      type="text"
+                      name="deviceName"
+                      aria-label="Device name"
+                      placeholder="Laptop"
+                      value={deviceName}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy}
+                      onChange={(event) => {
+                        setDeviceName(event.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <button type="submit" className="secondary" disabled={busy}>
+                    Create device token
+                  </button>
+                </form>
+                {createdDeviceToken && (
+                  <p className="hint">
+                    Device token (copy it now):{" "}
+                    <code data-testid="device-token">{createdDeviceToken}</code>
+                  </p>
+                )}
+                <div className="device-list" aria-label="Devices">
+                  {devices.length === 0 && <p className="hint">No devices yet.</p>}
+                  {devices.map((device) => (
+                    <div className="device-row" key={device.id}>
+                      <span>
+                        {device.name}
+                        {device.revokedAt ? " (revoked)" : ""}
+                      </span>
+                      {!device.revokedAt && (
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() => void runRevokeDevice(device.id)}
+                        >
+                          Revoke {device.name}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-subsection">
+                <h3>Sync & session</h3>
+                <p className="hint">
+                  Sync uses a secure <code>HttpOnly</code> browser session cookie; no sync token is
+                  stored in page storage.
+                </p>
+                <div className="maintenance-row">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void runWebLogout()}
+                  >
+                    Sign out
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void run("sync")}
+                  >
+                    Sync now
+                  </button>
+                </div>
+              </div>
+
+              <div className="settings-subsection web-danger">
+                <h3>Delete account</h3>
+                <p className="hint">
+                  Permanently deletes this account, synced outlines, devices and local browser data.
+                  This cannot be undone.
+                </p>
+                <label className="field">
+                  <span>Confirm password</span>
+                  <input
+                    type="password"
+                    name="deleteAccountPassword"
+                    aria-label="Password to delete account"
+                    autoComplete="current-password"
+                    disabled={busy}
+                    value={deleteAccountPassword}
+                    onChange={(event) => {
+                      setDeleteAccountPassword(event.target.value);
+                      setError(null);
+                    }}
+                  />
+                </label>
+                {confirmDeleteAccount ? (
+                  <div className="maintenance-row">
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => {
+                        setConfirmDeleteAccount(false);
+                        setDeleteAccountPassword("");
+                      }}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary danger"
+                      disabled={busy}
+                      onClick={() => void runAccountAction("delete")}
+                    >
+                      Delete account permanently
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => setConfirmDeleteAccount(true)}
+                  >
+                    Delete account…
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
           {section === "sync" && (
             <section className="settings-panel" aria-labelledby="settings-sync-title">
               <h2 id="settings-sync-title">Sync</h2>

@@ -1,177 +1,151 @@
-// Local first-party sync server for Playwright and manual Tauri smoke tests.
-// Uses the same app/SQL code as production with an in-process PGlite database.
-import http from "node:http";
-import type { IncomingMessage, ServerResponse } from "node:http";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+// Starts a disposable Postgres container plus the Go sync server for Playwright.
+// Requires Docker and the Go toolchain (both are present in CI and local dev).
+import { spawn, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createApp } from "../sync-server/src/app";
-import { createUser } from "../sync-server/src/auth";
-import { BlobStore } from "../sync-server/src/blobs";
-import { migrate } from "../sync-server/src/migrations";
-import { PGliteDb } from "../sync-server/src/pglite";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const port = Number(process.env.SYNC_TEST_PORT ?? "8787");
-const origin = `http://localhost:${process.env.SYNC_TEST_WEB_PORT ?? "4173"}`;
-const dataDir = await mkdtemp(join(tmpdir(), "au-outline-sync-test-"));
-const blobDir = join(dataDir, "blobs");
-await mkdir(blobDir, { recursive: true });
-const db = new PGliteDb();
-await migrate(db);
-await createUser(db, "tester", "test-password");
-const blobs = new BlobStore(blobDir);
-const app = createApp({
-  db,
-  blobs,
-  config: {
-    publicUrl: origin,
-    updateMaxBytes: 8 * 1024 * 1024,
-    snapshotMaxBytes: 20 * 1024 * 1024,
-  },
-});
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PORT = Number(process.env.SYNC_TEST_PORT ?? "8787");
+const WEB_PORT = Number(process.env.SYNC_TEST_WEB_PORT ?? "4173");
+const WEB_ORIGIN = `http://localhost:${WEB_PORT}`;
+const PG_CONTAINER = "au-outline-pg-e2e";
+const PG_PASSWORD = "e2e-password";
+const PG_DB = "au_outline_e2e";
 
-function readBody(req: IncomingMessage): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => resolve(new Uint8Array(Buffer.concat(chunks))));
-    req.on("error", reject);
-  });
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function send(
-  res: ServerResponse,
-  status: number,
-  body: string | Uint8Array | ArrayBuffer,
-  headers: Record<string, string | string[]> = {},
-): void {
-  res.writeHead(status, headers);
-  res.end(typeof body === "string" || body instanceof Uint8Array ? body : Buffer.from(body));
-}
-
-async function resetTestState(): Promise<void> {
-  await db.query("TRUNCATE users CASCADE");
-  await rm(blobDir, { recursive: true, force: true });
-  await mkdir(blobDir, { recursive: true });
-  await createUser(db, "tester", "test-password");
-}
-
-async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const method = req.method ?? "GET";
-  const rawUrl = req.url ?? "/";
-  if (rawUrl === "/__reset" && method === "POST") {
-    await resetTestState();
-    send(res, 204, "");
-    return;
+function run(command: string, args: string[], cwd = ROOT): string {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8" });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(
+      `${command} ${args.join(" ")} failed (${result.status}):\n${result.stdout}\n${result.stderr}`,
+    );
   }
-  if (rawUrl === "/__dump" && method === "GET") {
-    const outlines = await db.query<{ id: string; user_id: string; cursor: string | number; deleted_at: string | number | null }>(
-      "SELECT id, user_id, cursor, deleted_at FROM outlines ORDER BY user_id, id",
+  return result.stdout.trim();
+}
+
+async function waitFor<T>(what: string, fn: () => Promise<T | null> | T | null, timeoutMs = 60_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await fn();
+    if (value) return value;
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`);
+    await sleep(250);
+  }
+}
+
+let pgStarted = false;
+let server: ReturnType<typeof spawn> | null = null;
+let dataDir: string | null = null;
+let cleaned = false;
+
+async function cleanup(): Promise<void> {
+  if (cleaned) return;
+  cleaned = true;
+  if (server && server.exitCode === null) {
+    server.kill();
+    await sleep(200);
+    if (server.exitCode === null) server.kill("SIGKILL");
+  }
+  if (pgStarted) {
+    spawnSync("docker", ["rm", "-f", PG_CONTAINER], { encoding: "utf8" });
+    pgStarted = false;
+  }
+  if (dataDir) {
+    await rm(dataDir, { recursive: true, force: true }).catch(() => {});
+    dataDir = null;
+  }
+}
+
+async function main(): Promise<void> {
+  process.on("SIGINT", () => void cleanup().finally(() => process.exit(0)));
+  process.on("SIGTERM", () => void cleanup().finally(() => process.exit(0)));
+
+  spawnSync("docker", ["rm", "-f", PG_CONTAINER], { encoding: "utf8" });
+  run("docker", [
+    "run",
+    "--rm",
+    "-d",
+    "--name",
+    PG_CONTAINER,
+    "-e",
+    `POSTGRES_PASSWORD=${PG_PASSWORD}`,
+    "-e",
+    `POSTGRES_DB=${PG_DB}`,
+    "-p",
+    "127.0.0.1::5432",
+    "postgres:17-alpine",
+  ]);
+  pgStarted = true;
+
+  await waitFor("Postgres readiness", () => {
+    const result = spawnSync(
+      "docker",
+      ["exec", PG_CONTAINER, "pg_isready", "-U", "postgres", "-d", PG_DB],
+      { encoding: "utf8" },
     );
-    const updates = await db.query<{ outline_id: string; cursor: string | number; sha256: string; size: string | number }>(
-      "SELECT outline_id, cursor, sha256, size FROM outline_updates ORDER BY outline_id, cursor",
-    );
-    const snapshots = await db.query<{ outline_id: string; cursor: string | number; sha256: string; size: string | number }>(
-      "SELECT outline_id, cursor, sha256, size FROM snapshots ORDER BY outline_id",
-    );
-    const shas = new Set<string>([
-      ...updates.rows.map((row) => row.sha256),
-      ...snapshots.rows.map((row) => row.sha256),
-    ]);
-    const blobData: Record<string, string> = {};
-    for (const sha of shas) {
-      const bytes = await blobs.get(sha);
-      blobData[sha] = Buffer.from(bytes).toString("base64");
+    return result.status === 0 ? true : null;
+  });
+
+  const portMapping = run("docker", ["port", PG_CONTAINER, "5432/tcp"]);
+  const hostPort = portMapping.split(":").pop()?.trim();
+  if (!hostPort) throw new Error(`could not parse Postgres port from "${portMapping}"`);
+  const databaseUrl = `postgres://postgres:${PG_PASSWORD}@127.0.0.1:${hostPort}/${PG_DB}?sslmode=disable`;
+
+  const exeSuffix = process.platform === "win32" ? ".exe" : "";
+  const binary = join(ROOT, "test-results", `au-outline-sync-e2e${exeSuffix}`);
+  await mkdir(dirname(binary), { recursive: true });
+  console.log("[sync-test] building Go server…");
+  run("go", ["build", "-o", binary, "./cmd/au-outline-sync"], join(ROOT, "sync-server"));
+
+  dataDir = await mkdtemp(join(tmpdir(), "au-outline-sync-test-"));
+  server = spawn(binary, [], {
+    cwd: ROOT,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      DATABASE_URL: databaseUrl,
+      AU_OUTLINE_DATA_DIR: dataDir,
+      AU_OUTLINE_WEB_DIR: join(ROOT, "dist-web"),
+      AU_OUTLINE_LISTEN: `127.0.0.1:${PORT}`,
+      AU_OUTLINE_PUBLIC_URL: WEB_ORIGIN,
+      AU_OUTLINE_SIGNUP: "open",
+      AU_OUTLINE_TEST_MODE: "1",
+      AU_OUTLINE_TRUST_PROXY: "0",
+    },
+  });
+  server.on("exit", (code) => {
+    if (code !== null && code !== 0) {
+      console.error(`[sync-test] Go server exited with code ${code}`);
+      void cleanup().finally(() => process.exit(code ?? 1));
     }
-    send(
-      res,
-      200,
-      JSON.stringify({
-        outlines: outlines.rows.map((row) => ({
-          id: row.id,
-          userId: row.user_id,
-          cursor: Number(row.cursor),
-          deletedAt: row.deleted_at === null ? null : Number(row.deleted_at),
-        })),
-        updates: updates.rows.map((row) => ({
-          outlineId: row.outline_id,
-          cursor: Number(row.cursor),
-          sha256: row.sha256,
-          size: Number(row.size),
-        })),
-        snapshots: snapshots.rows.map((row) => ({
-          outlineId: row.outline_id,
-          cursor: Number(row.cursor),
-          sha256: row.sha256,
-          size: Number(row.size),
-        })),
-        blobs: blobData,
-      }),
-      { "content-type": "application/json" },
-    );
-    return;
-  }
-  const body = await readBody(req);
-  const headers = new Headers();
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (typeof value === "string") headers.set(name, value);
-    else if (Array.isArray(value)) headers.set(name, value.join(", "));
-  }
-  const init: RequestInit = { method, headers };
-  if (body.length > 0) {
-    const copy = new Uint8Array(body.byteLength);
-    copy.set(body);
-    init.body = copy.buffer;
-  }
-  const request = new Request(`${origin}${rawUrl}`, init);
-  const response = await app.fetch(request);
-  const responseBody = new Uint8Array(await response.arrayBuffer());
-  const responseHeaders: Record<string, string | string[]> = {};
-  response.headers.forEach((value, key) => {
-    if (key !== "set-cookie") responseHeaders[key] = value;
   });
-  const setCookies =
-    typeof response.headers.getSetCookie === "function" ? response.headers.getSetCookie() : [];
-  if (setCookies.length > 0) responseHeaders["set-cookie"] = setCookies;
-  send(res, response.status, responseBody, responseHeaders);
+
+  await waitFor(
+    "Go sync server health",
+    async () => {
+      if (server?.exitCode !== null && server?.exitCode !== undefined) {
+        throw new Error(`Go sync server exited early with code ${server.exitCode}`);
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${PORT}/api/health`);
+        return res.ok ? true : null;
+      } catch {
+        return null;
+      }
+    },
+    60_000,
+  );
+  console.log(`[sync-test] Go server listening on http://127.0.0.1:${PORT}`);
 }
 
-let activeRequests = 0;
-
-function sendError(res: ServerResponse, error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
-  send(res, 500, JSON.stringify({ error: message }), { "content-type": "application/json" });
-}
-
-const server = http.createServer((req, res) => {
-  if (req.method === "POST" && req.url === "/__reset") {
-    void (async () => {
-      while (activeRequests > 0) await new Promise((resolve) => setTimeout(resolve, 10));
-      await handle(req, res);
-    })().catch((error: unknown) => sendError(res, error));
-    return;
-  }
-  activeRequests++;
-  handle(req, res)
-    .catch((error: unknown) => sendError(res, error))
-    .finally(() => {
-      activeRequests--;
-    });
+main().catch(async (error) => {
+  console.error(error);
+  await cleanup();
+  process.exit(1);
 });
-
-server.listen(port, "127.0.0.1", () => {
-  console.log(`sync test server listening on http://127.0.0.1:${port}`);
-});
-
-const stop = () => {
-  server.close(() => {
-    void db
-      .close()
-      .catch(() => {})
-      .finally(() => {
-        void rm(dataDir, { recursive: true, force: true }).finally(() => process.exit(0));
-      });
-  });
-};
-process.on("SIGTERM", stop);
-process.on("SIGINT", stop);

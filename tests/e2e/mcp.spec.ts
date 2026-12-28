@@ -6,7 +6,7 @@ test("web Settings hides the desktop-only MCP server section", async ({ page }) 
   const dialog = await openSettings(page);
   await expect(dialog.getByRole("button", { name: "MCP server", exact: true })).toHaveCount(0);
   await expect(dialog.getByLabel("Allow MCP writes")).toHaveCount(0);
-  for (const label of ["Sync", "Appearance", "Encryption", "Maintenance"]) {
+  for (const label of ["Account", "Appearance", "Encryption", "Maintenance"]) {
     await expect(dialog.getByRole("button", { name: label, exact: true })).toBeVisible();
   }
 });

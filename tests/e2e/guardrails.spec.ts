@@ -87,7 +87,7 @@ test("narrow window does not overflow horizontally", async ({ page }) => {
   const metrics = await page.evaluate(() => ({
     docWidth: document.documentElement.scrollWidth,
     innerWidth: window.innerWidth,
-    topbar: [...document.querySelectorAll(".topbar > *")].map((el) => {
+    topbar: [...document.querySelectorAll(".web-toolbar > *")].map((el) => {
       const r = el.getBoundingClientRect();
       return { tag: el.tagName, text: (el.textContent ?? "").trim().slice(0, 12), left: r.left, right: r.right, width: r.width };
     }),
