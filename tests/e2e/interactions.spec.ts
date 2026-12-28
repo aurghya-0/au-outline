@@ -156,10 +156,10 @@ test("sync propagates edits, titles, and new outlines across multiple outlines",
   await a.getByLabel("Outline title").click();
   await expect(a.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
   await b.getByRole("button", { name: "Sync now" }).click();
-  await expect(sidebarB.getByRole("button", { name: "Synced outline", exact: true })).toHaveCount(1, {
-    timeout: 10_000,
-  });
-  await sidebarB.getByRole("button", { name: "Synced outline", exact: true }).click();
+  // Background sync may replace the "Synced outline" placeholder with the real title.
+  const third = sidebarB.getByRole("button", { name: /^(Synced outline|Third)$/ });
+  await expect(third).toHaveCount(1, { timeout: 10_000 });
+  await third.click();
   await expect(b.getByLabel("Outline title")).toHaveValue("Third", { timeout: 10_000 });
   await expectLines(b, ["Third body"]);
 
