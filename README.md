@@ -74,7 +74,7 @@ pnpm dev              # Vite on http://localhost:1420
 | `pnpm bench` | 📊 100k-node narrow + 10k-wide fixtures and perf/memory gates |
 | `pnpm bench:10k` | 📊 Fast 10k-node gate run (also run in CI) |
 | `pnpm mcp` | 🔌 Run the MCP stdio server against local app data (writes opt-in via Settings, `--read-only` forces off) |
-| `pnpm mcp:build` | 📦 Build self-contained `dist-mcp/au-outline-mcp(.exe)` (esbuild + Bun compile) |
+| `pnpm mcp:build` | 📦 Build self-contained `dist-mcp/au-outline-mcp(.exe)` (esbuild + Bun compile; `-- --target=<rust-triple>` for Windows x64/ARM64 or Linux x64) |
 | `pnpm mcp:bench` | 📊 100k-node MCP latency gates (initialize, list, pages, warm search) |
 | `pnpm tauri dev` | 🖥️ Run the desktop app from source |
 | `pnpm tauri build` | 📦 Build release app/installers |
@@ -87,6 +87,11 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## 🏗️ CI and releases
+
+- `.github/workflows/ci.yml` runs typecheck, Vitest, the 10k benchmark gate, frontend build, Playwright E2E and Rust fmt/clippy/tests on pushes and pull requests.
+- `.github/workflows/release.yml` runs on `v*` tags (or manual dispatch with a matching tag): verifies the tag against `package.json`, `tauri.conf.json`, `Cargo.toml` and `src/mcp/version.ts`, builds the Bun sidecar and installers for **Windows x64** (MSI/NSIS), **Windows ARM64** (MSI/NSIS) and **Linux x64** (`deb`/AppImage), then publishes a GitHub Release with `SHA256SUMS.txt`. Installers are currently unsigned.
 
 ---
 
@@ -196,7 +201,7 @@ pnpm mcp:build                                  # dist-mcp/au-outline-mcp(.exe) 
 - 🔐 **Concurrency/safety**: per-outline `outline.lock` (app vs sidecar, stale recovery by dead PID/30 s lease), authenticated `127.0.0.1` app bridge (`mcp-bridge.json`, token, version handshake), expectedVersion conflicts (`version_conflict` with current frontier), idempotency cache, automatic pre-write checkpoint, 200-edit/1 MiB/64 KiB limits, metadata-only rotating `mcp.log`, resource-update notifications for subscribed `outline://` URIs.
 - 📄 **Resources**: `outline://{outlineId}` and `outline://{outlineId}/node/{nodeId}` (Markdown snapshots).
 - 🧩 **Settings → MCP server**: sidecar path, copyable configs for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi (omp), `Allow MCP writes` toggle (persisted as `mcpAllowWrites` in `settings.json`), bridge status/path and Stop/Start bridge. See [`docs/mcp.md`](docs/mcp.md) for the compatibility matrix, write semantics, limits and measured latency.
-- 📦 **Packaging**: `pnpm mcp:build` copies the sidecar to `src-tauri/binaries/au-outline-mcp-<host-triple>(.exe)`; `tauri.conf.json` `bundle.externalBin` ships it next to the app executable/installers (local Windows build produced 80 MiB MSI / 56 MiB NSIS with the sidecar bundled). `--read-only` forces writes off for a sidecar process.
+- 📦 **Packaging**: `pnpm mcp:build` copies the sidecar to `src-tauri/binaries/au-outline-mcp-<target-triple>(.exe)`; `tauri.conf.json` `bundle.externalBin` ships it next to the app executable/installers. The GitHub release workflow cross-builds sidecars and installers for Windows x64/ARM64 and Linux x64 (local Windows ARM build produced 80 MiB MSI / 56 MiB NSIS with the sidecar bundled). `--read-only` forces writes off for a sidecar process.
 - 🛡️ Reads/writes only `<app-data>/index.json` + `outlines/<id>/{snap.loro,log.bin,history.json,outline.lock}`, `trash/`, `mcp.log`, `mcp-idempotency.json`, and only `mcpAllowWrites` from `settings.json`; id/symlink/traversal/cap checks; torn log tails ignored; sync tokens/keys never read.
 
 ---

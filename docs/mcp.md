@@ -9,14 +9,14 @@ Writes are **off by default**. Enable **Settings → MCP server → Allow MCP wr
 ```bash
 pnpm mcp                 # dev: node --import tsx src/mcp/main.ts
 pnpm mcp:build           # dist-mcp/au-outline-mcp(.exe) + src-tauri/binaries/au-outline-mcp-<host-triple>
-pnpm mcp:build -- --target=bun-linux-x64   # cross-target (no Tauri copy for non-host targets)
+pnpm mcp:build -- --target=x86_64-unknown-linux-gnu  # cross-target; use x86_64/aarch64-pc-windows-msvc for Windows
 
 au-outline-mcp [serve] [--data-dir <path>] [--read-only]
 au-outline-mcp config <codex|claude|antigravity|pi|omp> [--data-dir <path>] [--json]
 au-outline-mcp --version | --help
 ```
 
-`pnpm mcp:build` bundles `src/mcp/main.ts` with esbuild, aliasing `loro-crdt` to `loro-crdt/base64` (WASM inlined), then compiles the CJS bundle with Bun. Bun compile cannot follow Loro's loose WASM/snippet files; the base64 build avoids that and Node SEA was not needed. On the host platform it also copies the binary to `src-tauri/binaries/au-outline-mcp-<rust-host-triple>(.exe)` so `tauri.conf.json` `bundle.externalBin` ships it alongside the app executable/installers. The sidecar is ~147 MB on Windows arm64 (Bun runtime + WASM + server).
+`pnpm mcp:build` bundles `src/mcp/main.ts` with esbuild, aliasing `loro-crdt` to `loro-crdt/base64` (WASM inlined), then compiles the CJS bundle with Bun. Bun compile cannot follow Loro's loose WASM/snippet files; the base64 build avoids that and Node SEA was not needed. It accepts `--target=<rust-triple>` (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`) and maps it to the matching Bun compile target, then copies the binary to `src-tauri/binaries/au-outline-mcp-<target-triple>(.exe)` so `tauri.conf.json` `bundle.externalBin` ships it alongside the app executable/installers. The sidecar is ~140–160 MB (Bun runtime + WASM + server).
 
 ### Data directory
 
@@ -146,5 +146,5 @@ Test suites: 57 MCP unit tests total (storage/service/server/config/stdio + oper
 - Local outline files are plain (E2E encryption only protects remote R2 blobs); no local `outline_locked` state exists.
 - `delete_outline` has no MCP restore tool; recover from `trash/` or a pre-delete checkpoint manually. R2 remote objects are never touched by MCP (sync/delete-everywhere remain app features).
 - Bridge covers the currently open outline for node edits; non-open outlines use standalone writes with their own lock. Reads can lag in-app edits by the autosave debounce noted above.
-- Sidecar exe is large (~147 MB) and only Windows arm64 was built/run here; other targets need `pnpm mcp:build --target=...` and installer validation. macOS/Linux signing/notarization and live-session smokes for Codex/Antigravity/omp remain unverified.
+- Sidecar exe is large (~140–160 MB). The GitHub release workflow cross-builds Windows x64/ARM64 and Linux x64 sidecars; only Windows arm64 runtime and installers were verified locally. macOS builds, signing/notarization and live-session smokes for Codex/Antigravity/omp remain unverified.
 - No remote/hosted MCP, OAuth, multi-user permissions, arbitrary filesystem/terminal tools, or agent-triggered sync/deploy control.

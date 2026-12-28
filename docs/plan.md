@@ -834,6 +834,10 @@ M8 implementation status (code complete; external deployment/CI pending):
   `pnpm tauri build` produced `au-outline_0.1.0_arm64_en-US.msi` (4.33 MiB) and
   `au-outline_0.1.0_arm64-setup.exe` (3.07 MiB) under `src-tauri/target/release/bundle/`.
   Installer signing/notarization and launch verification were not run.
+  `.github/workflows/release.yml` (added after M10) verifies tag/app versions,
+  cross-builds the MCP sidecar and installers for Windows x64/ARM64
+  (MSI/NSIS) and Linux x64 (`deb`/AppImage), and publishes a GitHub Release with
+  `SHA256SUMS.txt` on `v*` tags or manual dispatch. Unsigned.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -841,9 +845,10 @@ M8 implementation status (code complete; external deployment/CI pending):
   pass; release Tauri build succeeds.
 - **Pending / not verified here**: actual Cloudflare Worker/R2/D1/OAuth deployment
   and real two-device smoke (no Cloudflare credentials/wrangler auth in this
-  environment), pushing to execute CI, automated Windows native smoke, macOS/Linux
-  keychain/bundle validation, real installer install/launch, and the full OS IME/
-  clipboard/a11y matrix. Until then this milestone is implemented but not released.
+  environment), executing CI and release builds on GitHub Actions, automated
+  Windows native smoke, macOS/Linux keychain/bundle validation, real installer
+  install/launch, and the full OS IME/clipboard/a11y matrix. Until then this
+  milestone is implemented but not released.
 
 #### M9 — Local MCP server: read-only foundation (stdio)
 
@@ -1003,10 +1008,12 @@ undo/relaunch smoke (app data backed up/restored), standalone latency 29.3 ms av
 `set_node_text` / 10.9 ms `create_outline`, native bridge first write 37.5 ms audit
 duration. Full `pnpm tauri build` produced MSI (79.96 MiB) and NSIS (56.08 MiB)
 installers including the sidecar; the bundler needed an alternate TEMP directory on
-this host (default TEMP hit WinAPI NUL errors during main-binary temp copy). Installer
-signing/notarization and actual install/launch were not run. Installed client smokes
-carry from M9 (Claude Code, Pi); Codex/Antigravity not installed; omp non-interactive
-session smoke still not recorded.
+this host (default TEMP hit WinAPI NUL errors during main-binary temp copy). The
+GitHub release workflow cross-builds the sidecar and installers for Windows
+x64/ARM64 and Linux x64 on `v*` tags. Installer signing/notarization, actual
+install/launch and non-Windows runtime checks were not run locally. Installed client
+smokes carry from M9 (Claude Code, Pi); Codex/Antigravity not installed; omp
+non-interactive session smoke still not recorded.
 
 ### Still out of scope after M10
 
@@ -1158,7 +1165,7 @@ MCP server is local stdio only.
 | M7 worker split decision | No Web Worker introduced: measured load/search/memory remain inside gates on the main thread and a worker would need the same text cache plus structured-clone copies. Revisit if outlines grow substantially past 100k or cross-outline queries over many large outlines become slow |
 | MCP dual writers (app + sidecar) | M10 implemented per-outline `outline.lock` + authenticated loopback app bridge (Rust 127.0.0.1 ephemeral port, token, appVersion handshake, Tauri event to live store) and standalone writer when lock free; stale lock recovery by dead PID/30 s lease; bridge unavailable while app-locked returns `outline_in_use`. Native release smoke verified bridge write→UI→undo and killed-app lock recovery; 24 M10 tests cover lock/bridge/conflict. Reads still disk-snapshot based and can lag in-app autosave debounce briefly |
 | MCP write safety / agent mistakes | M10 implemented off-by-default `mcpAllowWrites` + `--read-only`, expectedVersion conflicts with currentVersion, idempotency cache (file capped), batch dry-run no writes, first-write checkpoints + `restore_checkpoint`, `delete_outline` local trash + hidden id, rotating metadata-only `mcp.log` (verified no note text/settings in tests), 200-edit/1 MiB/64 KiB/5000-node caps, opt-in resource subscriptions. `delete_outline` has no MCP restore tool (manual trash/checkpoint); R2 untouched; local files are not encrypted so no `outline_locked` state |
-| MCP sidecar packaging and schema drift | M10 ships the M9 Bun-compiled (~147 MB) sidecar through Tauri `externalBin` (`src-tauri/binaries/au-outline-mcp-<host-triple>` copied by `pnpm mcp:build`); release build places `au-outline-mcp.exe` next to app exe and Settings resolves that path. Version mismatch fails with `version_mismatch`. Only Windows arm64 sidecar runtime verified; macOS/Linux sidecar build/signing pending |
+| MCP sidecar packaging and schema drift | M10 ships the M9 Bun-compiled (~140–160 MB) sidecar through Tauri `externalBin` (`src-tauri/binaries/au-outline-mcp-<target-triple>` copied by `pnpm mcp:build --target=<rust-triple>`); release build places `au-outline-mcp(.exe)` next to app exe and Settings resolves that path. Version mismatch fails with `version_mismatch`. GitHub release workflow builds Windows x64/ARM64 and Linux x64 sidecars/installers; local runtime verified on Windows arm64; macOS/Linux runtime/signing pending |
 | MCP client config drift | All listed clients use the same stdio server contract; config snippets generated by app and verified against current installed releases in `docs/mcp.md`; MCP Inspector plus per-client smoke matrix; no client-specific protocol forks. Remote/hosted MCP and OAuth are explicitly outside M9–M10 |
 | M8 E2E key recovery / lost passphrase | Master key is wrapped by Argon2id from the passphrase and stored unlocked in the OS keychain; setup displays a one-time recovery code (`aur1:...`) to import on another device. Losing both passphrase and recovery code makes remote ciphertext unrecoverable; no server-side escrow. `lock` drops only the keychain key, not remote data. Changing passphrase re-wraps the key without re-uploading blobs |
 | M8 migration from unencrypted remote data | Enabling encryption wraps new writes; legacy flags-0/raw-JSON objects remain readable and are not re-encrypted automatically, so old plaintext shards/snapshots remain in R2 until rotated/deleted. Wrapper preserves inner engine frames for compatibility (`decryptBlob` flags 0 passthrough) and tests cover both encrypted and plaintext shards |
