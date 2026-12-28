@@ -37,12 +37,13 @@ Semantic marks: dates on `#e8e1d1` / `#2d2a23`, times on `#e2ddd1` / `#292823`, 
 ## Composition and signature
 
 - **Shell**: 252px sidebar in the secondary paper tone with a brand rule and square detents for the active outline; main column with a quiet wrapping toolbar; continuous hairline rail at the left edge of the 920px writing column; thin framed footer status strip.
-- **Signature move**: the ruled rail plus square focus brackets around the active row, with vermilion only where action/state lives. Checkbox squares, active outline detent, and primary buttons carry the same rubric accent.
+- **Signature move**: the ruled rail plus square focus brackets around the active row, with vermilion only where action/state lives. Row controls bank in on hover/focus and dragged rows tilt/lift; checkbox squares, active outline detent, and primary buttons carry the same rubric accent.
 - **Shape and elevation**: square corners (0–2px radius only on inputs/small controls); depth comes from paper tones and 1px rules rather than drop shadows; overlays are ink-bordered sheets on a dimmed ground.
 - **Icons**: authored 16px SVG stroke set (`Icon.tsx`) for chevrons, grip, plus, close, sun/moon, help, search, history, settings and sync; no emoji or text glyph icons.
-- **Checkboxes**: `[ ]` / `[x]` markers render as 16px square controls; unchecked is a 1.5px ink outline, checked fills vermilion with a bone check; completed rows mute and strike their text; the focused row shows raw Markdown so editing stays plain-text.
+- **Checkboxes**: `[ ]` / `[x]` markers render as 16px square controls on idle rows, page titles and the focused editor alike; unchecked is a 1.5px ink outline, checked fills vermilion with a bone check; completed rows mute and strike their text. The focused editor shows only the task body next to the checkbox (typing a leading `[ ] ` converts live; Backspace on an empty task removes its box), so editing never reverts a checkbox to raw marker text.
+- **Row controls and banking motion**: drag handles sit just off the left edge and bank into place on row hover/focus, controls get a subtle paper-well backing on hover, and collapse chevrons rotate 90° smoothly instead of swapping glyphs. Dragged rows lift and bank (translate + slight rotation + paper shadow) above their siblings; keyboard focus brackets still frame the full row, including controls.
 - **States**: hover tints paper; focus brackets on rows; row focus/selection, drop lines, search active hit, disabled 0.45–0.5 opacity, inline errors in accent-strong; toasts are full-bordered paper slips with a vermilion square marker, not side bars.
-- **Motion**: 120–150ms ease-out on color/border/transform feedback only; no page-load choreography; `prefers-reduced-motion` reduces transitions to near-zero.
+- **Motion**: 120–180ms ease-out on color/border/transform feedback; drag banking uses a 180ms cubic-bezier settle; no page-load choreography; `prefers-reduced-motion` reduces transitions to near-zero.
 - **Responsive**: at 760px the sidebar narrows to 164px, toolbar wraps, Settings navigation becomes horizontal, and the writing column keeps its rail; verified at 480px width with no horizontal overflow.
 
 ## Files
