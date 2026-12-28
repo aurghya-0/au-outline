@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expectLines, openApp, startEmptyOutline } from "./helpers";
 
 async function createRows(page: Page, texts: string[]): Promise<void> {
@@ -53,6 +53,32 @@ test("inline #tags are clickable and open the tag-filtered search", async ({ pag
   await expect(page.getByLabel("Search outline")).toHaveValue("tag:work");
   await expect(page.locator(".search-result-row")).toHaveCount(1);
   await expect(page.locator(".search-result-row")).toContainText("Plan #Work");
+});
+
+test("row controls, status chips and first-line text share one vertical center", async ({ page }) => {
+  await openApp(page);
+  await createRows(page, ["Alpha", "Beta"]);
+  const rows = page.locator('[data-testid="outline-row"]');
+  const centers = (row: Locator, selectors: string[]) =>
+    row.evaluate((el, sels) => {
+      const rowRect = el.getBoundingClientRect();
+      return {
+        row: rowRect.top + rowRect.height / 2,
+        parts: sels.map((sel) => {
+          const target = el.querySelector(sel);
+          if (!target) throw new Error(`missing ${sel}`);
+          const rect = target.getBoundingClientRect();
+          return { sel, center: rect.top + rect.height / 2 };
+        }),
+      };
+    }, selectors);
+
+  const focused = await centers(rows.nth(1), [".drag-handle", ".bullet", ".row-edit", ".row-textarea", ".row-status", ".status-chip"]);
+  for (const part of focused.parts) expect(Math.abs(part.center - focused.row)).toBeLessThanOrEqual(0.5);
+
+  await rows.nth(0).hover();
+  const idle = await centers(rows.nth(0), [".drag-handle", ".bullet", ".row-text", ".row-status", ".status-chip"]);
+  for (const part of idle.parts) expect(Math.abs(part.center - idle.row)).toBeLessThanOrEqual(0.5);
 });
 
 test("progress and horizon chips cycle on click, undo and persist", async ({ page }) => {
