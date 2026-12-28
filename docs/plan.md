@@ -47,7 +47,7 @@ the blob format reserves room for it; no app name beyond the repo name.
 | Styling | Plain CSS with custom properties, light/dark | No runtime cost | CSS-in-JS |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
 | CSP | Strict `csp` for production; separate `devCsp` allows Vite HMR / React refresh inline code in dev only | Prod stays locked down; dev works without `csp: null` | `csp: null` everywhere |
-| MCP server (M9–M10) | Local MCP stdio server as a TypeScript sidecar (`src/mcp/`) reusing the desktop model/store/search and a TypeScript implementation of the same on-disk framing; self-contained executable shipped with installers; live edits go through a loopback bridge to the running app (M10) | One Loro schema and mutation implementation, all listed agents speak stdio, works with the app closed for reads, avoids duplicating CRDT logic in Rust | Rust reimplementation of Loro schema/mutations (drift, duplicate tests), remote/hosted MCP server (auth, multi-user scope out of M9–M10) |
+| MCP server (M9–M10) | Local MCP stdio server as a TypeScript sidecar (`src/mcp/`) reusing the desktop model/store/search and a TypeScript implementation of the same on-disk framing; self-contained executable built with `esbuild` + `loro-crdt/base64` + `bun build --compile` (shipped with installers); live edits go through a loopback bridge to the running app (M10) | One Loro schema and mutation implementation, all listed agents speak stdio, works with the app closed for reads, avoids duplicating CRDT logic in Rust; Bun compile needed no Node SEA once Loro's WASM was inlined via the base64 build | Rust reimplementation of Loro schema/mutations (drift, duplicate tests), remote/hosted MCP server (auth, multi-user scope out of M9–M10) |
 
 ## Architecture
 
@@ -618,9 +618,12 @@ tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlin
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + in-memory R2 fake (Playwright + Tauri smoke)
 sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, src/fake-d1.ts, schema.sql, wrangler.toml
-src/mcp/                   (planned M9–M10) stdio MCP sidecar: tools/resources, FsOutlineStorage, bridge client, client config generator
-docs/mcp.md                (planned M9) client setup matrix and snippets for Codex, Claude Code, Antigravity, Pi, Oh My Pi
-scripts/build-mcp.ts       (planned M10) build self-contained au-outline-mcp sidecar for installers
+src/mcp/                   stdio MCP sidecar: fsStorage, service, server, config/cli, (M10) bridge client
+docs/mcp.md                MCP tool/resource reference, client setup matrix/snippets, packaging, performance and limits
+scripts/build-mcp.ts       esbuild + Bun compile self-contained au-outline-mcp executable
+scripts/mcp-bench.ts       100k MCP sidecar measurements/gates (initialize/list/pages/search)
+tests/fixtures/mcp-storage shared TS/Rust log-frame fixture + Loro snapshot/log outline
+tests/e2e/mcp.spec.ts      Settings MCP panel snippet switching E2E
 ```
 
 ## Milestones
@@ -637,7 +640,7 @@ scripts/build-mcp.ts       (planned M10) build self-contained au-outline-mcp sid
 | M6 Editing & content (v1.1) | **Done.** Multi-row Shift+click/Shift+Arrow selection + bulk indent/outdent/move/collapse/status/copy/delete with grouped undo; HTML5 drag-drop before/after/inside with cycle guard, reorder and auto-scroll; simple rich text via inline Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, safe `[text](url)` for http/https/mailto) composed with semantic highlights on non-focused rows, raw textarea while focused; Markdown headings/lists + OPML import (Tauri dialog or browser input) as new outline or append at root; structured todo status in separate `status` Loro map with button/shortcut; reminder date/time resolution + local scheduler + in-app/Web notification toast, click-to-edit token dialog, daily/weekly recurrence with finite `xN`, locale-aware months/weekdays via `Intl`, structured search `status:`/`has:reminder`/`due:` | **Evidence:** `pnpm typecheck`; `pnpm test` 156 pass (19 files; incl. markdown/richText/importers/reminders/scheduler/locale/status/bulk store tests); `pnpm e2e` 43 pass (8 new M6 tests: markdown render/semantic composition/safe links, status cycle+undo+reload+search, bulk selection undo, shift-click bulk status, drag-drop+undo, Markdown/OPML import+invalid toast, token editor replacement, fake-clock reminder toast); `pnpm bench` PASS (narrow 925 ms load / 118 ms flatten / 16.9 ms search / 462 MB; wide 977 ms / 122 ms / 17.6 ms / 417 MB); rich-text parse 0.015 ms/row; cargo fmt/clippy/test 9 pass; focused-row backdrop deferred (no real OS IME matrix) |
 | M7 Organization, search & data maintenance | **Done.** Lazy rebuildable `GlobalSearchIndex` with live-outline incremental text updates + cross-outline search modal (outline title, breadcrumb, depth, match focus/open); inline `#tag` parsing with reserved status words excluded and `tag:` filter in local/global search; inline node mirrors `((id|alias))` with missing-target rendering, backlinks panel and tag chips; local frontier-checkpoint history (`history.json`, 50-cap, `forkAt` preview, `revertTo` undoable restore); local tombstone GC via Settings maintenance; Worker `DELETE` API + gated remote shard/snapshot pruning via Settings maintenance; Worker split evaluated and not needed (measured budgets green); `pnpm bench:10k` wired into CI | **Evidence:** `pnpm typecheck`; `pnpm test` 168 pass (22 files, including global search/live refresh, tags/refs, history preview/restore/cap, tombstone convergence, mirror/tag CRDT convergence, Worker DELETE, sync prune blocked/allowed); `pnpm e2e` 46 pass (m7 global search/open focus, mirror/backlinks/tags, history preview/restore); `pnpm bench` PASS (narrow 1182.7 ms load / 25.1 ms search / 384.5 MB; wide 1209.1 ms / 26.4 ms / 360.4 MB); `pnpm bench:10k` PASS (127–128 ms load / 2.3–2.5 ms search); cargo fmt/clippy/test 9 pass; cross-outline index first load measured ~233 ms for two 10k outlines, warm no-hit 20k scan 1.8 ms |
 | M8 Sync, security & release | **Implemented; deployment/CI pending.** Deploy real Cloudflare Worker/R2 bucket + `AUTH_TOKEN`/`USER_ID`; multi-user OAuth + D1 token table + revocation; E2E encryption (XChaCha20-Poly1305 payloads, Argon2id key derivation, reserved blob flag, unlock/setup UI); remote outline delete/list versioning + un-hide UI for `hiddenRemoteIds`; background push/pull for all outlines; Worker CORS for a future browser client; platform validation (Windows/macOS build, Linux best-effort keychain/plugins), native IME/clipboard matrix, native Tauri E2E automation; bundled Windows/macOS installers; execute CI workflow | Real Worker smoke from two devices; OAuth/revocation + encrypted two-device sync tests; remote delete/unhide tests; green CI (Windows native + compile checks); installers produced and documented; plan/README updated |
-| M9 Local MCP server (read-only) | **Planned.** Standalone stdio MCP sidecar (`src/mcp/`, self-contained executable) reusing model/store/search and the app-data snapshot/log format; read-only tools (`list_outlines`, `get_outline` paginated, `get_node`, `search_outlines`, `export_outline`), `outline://` resources, structured limits/errors; client setup snippets and compatibility matrix for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi; MCP Inspector + client smokes | MCP initialize/tools/resources tests; storage fixture parity with Rust; read-only tests prove no writes; 100k pagination/search budgets measured; at least MCP Inspector + available listed-client smoke configs verified; no network listener |
+| M9 Local MCP server (read-only) | **Done.** Standalone stdio MCP sidecar (`src/mcp/`, official TypeScript MCP SDK + zod) reusing model/store/search and the app-data snapshot/log layout; `FsOutlineStorage` validates ids/symlinks/caps, parses CRC-framed logs, tolerant torn tail, never reads settings/tokens, no writes; read-only tools (`list_outlines`, `get_outline` paginated/subtree/depth/byte caps, `get_node` tags/backlinks, `search_outlines` filters/pagination/cache invalidation, `export_outline` markdown/OPML/JSON) with structured errors and cancellation check; `outline://{id}` and `outline://{id}/node/{nodeId}` Markdown resources/templates; config generator + CLI (`config <codex\|claude\|antigravity\|pi\|omp>`) and Settings copyable MCP panel; `pnpm mcp:build` bundles with esbuild + `loro-crdt/base64` then Bun compile (Node SEA not needed; 147 MB Windows exe); `docs/mcp.md` client matrix | **Evidence:** 215 Vitest tests (28 files; 33 new MCP tests + Rust parity test on shared log fixture); 51 Playwright tests; real built exe via MCP Inspector CLI (tools/list, get_outline, resources/list, resources/read) and stdio SDK client; Claude Code 2.1.332 `mcp list` Connected and Pi 1.11.0 `mcp list` connected 5 tools in isolated temp configs; Codex/Antigravity not installed (config/docs checked); omp 19.8.15 config docs checked, non-interactive render-system smoke did not load MCP entries; 100k benchmark: initialize 237.2 ms, list 603.5 ms, first page 266.0 ms, second page 16.1 ms, warm search 9.7 ms (gates pass); read-only mtime/content assertions pass; no TCP/HTTP server or network imports |
 | M10 MCP writes, live bridge & distribution | **Planned.** Opt-in write tools and `apply_edits` batches with expected-version conflicts/idempotency; per-outline locks + authenticated loopback bridge to the running app (single writer), standalone file writes when app is closed; pre-write checkpoints, tombstones/trash, audit log and tool safety annotations; resource update notifications, packaged sidecar in installers, per-client config generator, `docs/mcp.md` | App-open bridge edits update UI and undo/sync; closed-app edits load on next open; concurrent/conflict/lock/crash tests; writes disabled by default and recoverable destructive ops tested; installer includes sidecar; all listed clients smoke-tested where installed |
 
 ### Planned milestone details
@@ -853,9 +856,10 @@ outline semantics or exposing network access.
   directory with an `FsOutlineStorage` implementation of the same layout: atomic
   `snap.loro`, CRC-framed append `log.bin`, index file, tolerant corrupt-tail open.
   Rust `files.rs` stays the desktop file authority; shared fixture bytes and
-  round-trip tests keep both implementations compatible. Package as a self-contained
-  executable with Node SEA (or Bun compile if SEA cannot embed the Loro wasm/assets;
-  decide in the first M9 spike) so agent configs do not depend on Node/tsx on PATH.
+  round-trip tests keep both implementations compatible. M9 spike result: Bun compile
+  cannot follow Loro's loose WASM/snippet assets and Node SEA was unnecessary once
+  `esbuild` bundled with `loro-crdt/base64` (WASM inlined); `bun build --compile` then
+  produces a standalone executable so agent configs do not depend on Node/tsx on PATH.
 - **Protocol**: standard MCP over stdio (JSON-RPC) using the official TypeScript MCP
   SDK. Initialize/version negotiation, tools and resources capabilities, structured
   errors, cancellation, cursor pagination. M9 opens no TCP port, no HTTP server and
@@ -897,6 +901,18 @@ and in-memory client; storage fixture parity with Rust `files.rs`; read-only ass
 (no file mtime/content changes); pagination/limits/security path tests; 100k pagination
 and search measurements recorded; MCP Inspector smoke and client config generation
 tests for all five clients; no network listener or secret access.
+
+**M9 implementation status (done).** 33 new Vitest tests cover storage/frame parity,
+security/read-only, pagination/limits/errors, search/filter/cache invalidation,
+exports/resources, in-memory MCP protocol, real stdio entrypoint, and config output
+for all five clients. `scripts/mcp-bench.ts` measured 100k: initialize 237.2 ms,
+list_outlines 603.5 ms, first page after load 266.0 ms, second page 16.1 ms, search
+warm-up 1231.8 ms, warm search 9.7 ms. Built executable verified with MCP Inspector
+2.21.0 CLI and SDK client; installed-client smokes passed for Claude Code 2.1.332
+(`claude mcp list` → Connected) and Pi 1.11.0 (`pi mcp list` → connected, 5 tools,
+offers resources) using isolated temp configs; Codex/Antigravity unavailable, omp
+19.8.15 config docs checked but non-interactive `render-system` did not load MCP
+entries. Details and client setup matrix live in `docs/mcp.md`.
 
 #### M10 — MCP writes, live app bridge, safety and shipping
 
@@ -1029,14 +1045,16 @@ MCP server is local stdio only.
 - **M7 additions (Vitest, 22 files / 167 tests)** — cross-outline lazy index/rebuild/live refresh/tag+reminder filters; #tag and node-ref parsers; history checkpoints (preview, undoable restore, dedupe/cap/corrupt); store tombstone GC + cross-replica convergence; Worker DELETE; sync prune blocked when a device frontier is ahead and allowed when covered; mirror/tag/backlink markup in markdown/rich text.
 - **M8 additions (Vitest, 25 files / 182 tests)** — sync crypto (XChaCha20-Poly1305, tamper/wrong-key, legacy pass-through, passphrase re-wrap, recovery import, encrypted two-device sync + encrypted snapshot hash); Worker D1 tokens/scoping/revoke/admin, GitHub OAuth device flow with fake provider, bad OAuth state, unconfigured OAuth, optional CORS, delete-outline; OAuth client helpers; BackgroundSync push/pull/title update, per-outline error isolation, persistence, locked-endpoint skip; remote delete helper.
 - **M8 E2E (Playwright, 4 new tests)** — two-device encrypted setup/lock/unlock/reload/recovery decrypt; GitHub OAuth sign-in/token storage/revoke; background sync of an idle outline + title update on second device; hidden remote restore and delete-everywhere. Existing sync/guardrails tests updated for auto-updated discovered titles.
-- **MCP (planned M9–M10, Vitest)** — protocol initialize/tool/resource tests against an
-  in-memory MCP client and temp app-data dir; `FsOutlineStorage` fixture parity with
-  Rust `files.rs` (atomic snapshot, CRC-framed log, torn tail); read-only assertions;
-  pagination/limits/path-traversal tests; write tools, batch dry-run, expectedVersion
-  conflicts, idempotency, lock/bridge single-writer concurrency, stale lock recovery,
-  undo/checkpoint/trash recovery and metadata-only audit log; client config generator
-  and `docs/mcp.md` snippets; optional MCP Inspector and installed-client smoke matrix.
-- **E2E (Playwright vs Vite, 46 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **MCP M9 (Vitest, 33 new tests)** — frame CRC/torn-tail + shared fixture parity with
+  Rust `files.rs` (atomic snapshot/log fixture); `FsOutlineStorage` id validation,
+  symlink/path-escape rejection, read-only methods, local-only marker; service
+  pagination/subtree/depth/byte caps/node errors/filter search/cache invalidation/
+  exports/resources/read-only mtime+bytes; in-memory MCP initialize/tools/resources/
+  structured errors/stdio CLI; config generation for all five clients and CLI output.
+  M10 adds write tools, batch dry-run, expectedVersion conflicts, idempotency, lock/
+  bridge single-writer concurrency, stale lock recovery, undo/checkpoint/trash recovery
+  and metadata-only audit log.
+- **E2E (Playwright vs Vite, 51 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1114,7 +1132,7 @@ MCP server is local stdio only.
 | M7 worker split decision | No Web Worker introduced: measured load/search/memory remain inside gates on the main thread and a worker would need the same text cache plus structured-clone copies. Revisit if outlines grow substantially past 100k or cross-outline queries over many large outlines become slow |
 | MCP dual writers (app + sidecar) | Per-outline lock plus authenticated loopback bridge to the running app as the single writer; standalone writes only when lock is free; stale locks expire only on dead process/lease; bridge unavailable while locked returns `outline_in_use`. Tested with concurrent edit/conflict/crash cases; never blind-append the log |
 | MCP write safety / agent mistakes | Writes disabled by default and force-read-only flag; expectedVersion conflicts and idempotency keys; batch dry-run; destructive ops recoverable via tombstones/trash/checkpoints; metadata-only audit log; no settings/keychain/sync access. Batch/text/node caps prevent accidental bulk damage; resource update subscriptions are opt-in |
-| MCP sidecar packaging and schema drift | TypeScript sidecar reuses desktop model/store/search and shared storage fixtures; self-contained executable avoids Node/tsx PATH dependency; version handshake fails loudly on app/sidecar mismatch; Loro wasm embedding is validated in M9 spike (Bun compile fallback if Node SEA cannot embed assets) |
+| MCP sidecar packaging and schema drift | TypeScript sidecar reuses desktop model/store/search and shared storage fixtures; self-contained executable avoids Node/tsx PATH dependency; version handshake fails loudly on app/sidecar mismatch; M9 resolved packaging with esbuild + `loro-crdt/base64` + Bun compile (~147 MB), Node SEA not needed. M10 still to package it in installers |
 | MCP client config drift | All listed clients use the same stdio server contract; config snippets generated by app and verified against current installed releases in `docs/mcp.md`; MCP Inspector plus per-client smoke matrix; no client-specific protocol forks. Remote/hosted MCP and OAuth are explicitly outside M9–M10 |
 | M8 E2E key recovery / lost passphrase | Master key is wrapped by Argon2id from the passphrase and stored unlocked in the OS keychain; setup displays a one-time recovery code (`aur1:...`) to import on another device. Losing both passphrase and recovery code makes remote ciphertext unrecoverable; no server-side escrow. `lock` drops only the keychain key, not remote data. Changing passphrase re-wraps the key without re-uploading blobs |
 | M8 migration from unencrypted remote data | Enabling encryption wraps new writes; legacy flags-0/raw-JSON objects remain readable and are not re-encrypted automatically, so old plaintext shards/snapshots remain in R2 until rotated/deleted. Wrapper preserves inner engine frames for compatibility (`decryptBlob` flags 0 passthrough) and tests cover both encrypted and plaintext shards |

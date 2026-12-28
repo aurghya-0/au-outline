@@ -624,6 +624,33 @@ body {
   font-size: 11px;
 }
 
+.field select {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 8px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.mcp-snippet {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  font-family: Consolas, "SFMono-Regular", Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  user-select: text;
+}
+
 .token-editor {
   width: min(360px, 100%);
 }

@@ -72,6 +72,9 @@ pnpm dev              # Vite on http://localhost:1420
 | `pnpm e2e` | 🎭 Playwright E2E tests against the app and local sync test server |
 | `pnpm bench` | 📊 100k-node narrow + 10k-wide fixtures and perf/memory gates |
 | `pnpm bench:10k` | 📊 Fast 10k-node gate run (also run in CI) |
+| `pnpm mcp` | 🔌 Run the read-only MCP stdio server against local app data |
+| `pnpm mcp:build` | 📦 Build self-contained `dist-mcp/au-outline-mcp(.exe)` (esbuild + Bun compile) |
+| `pnpm mcp:bench` | 📊 100k-node MCP latency gates (initialize, list, pages, warm search) |
 | `pnpm tauri dev` | 🖥️ Run the desktop app from source |
 | `pnpm tauri build` | 📦 Build release app/installers |
 
@@ -173,7 +176,24 @@ wrangler secret put OAUTH_STATE_SECRET --config sync-worker/wrangler.toml
 node --import tsx scripts/sync-test-server.ts   # http://127.0.0.1:8787, token test-token
 ```
 
-> 🔄 **Sync model:** each outline is a Loro document; local updates are appended as immutable per-device shards (`o/{outlineId}/dev/{deviceId}/{seq}.bin`), with periodic content-addressed snapshots (`snap/{sha256}.bin`). The open outline has a live engine; `BackgroundSync` catches up idle outlines sequentially on a 30 s interval and persists pulled changes. Remote deletion via Settings → **Delete open outline everywhere** removes `o/{id}/` objects; local delete hides the id (`hiddenRemoteIds`) with **Restore** in Settings. There is no remote manifest/tombstone yet: a device with a local copy can re-upload a remotely deleted outline.
+ > 🔄 **Sync model:** each outline is a Loro document; local updates are appended as immutable per-device shards (`o/{outlineId}/dev/{deviceId}/{seq}.bin`), with periodic content-addressed snapshots (`snap/{sha256}.bin`). The open outline has a live engine; `BackgroundSync` catches up idle outlines sequentially on a 30 s interval and persists pulled changes. Remote deletion via Settings → **Delete open outline everywhere** removes `o/{id}/` objects; local delete hides the id (`hiddenRemoteIds`) with **Restore** in Settings. There is no remote manifest/tombstone yet: a device with a local copy can re-upload a remotely deleted outline.
+
+---
+
+## 🔌 MCP server (coding agents)
+
+M9 adds a local **read-only stdio MCP server** (`au-outline-mcp`) so coding agents can inspect all local outlines with the app open or closed — no network listener, no settings/token access, no writes yet (writes + live bridge are M10).
+
+```bash
+pnpm mcp:build                                  # dist-mcp/au-outline-mcp(.exe)
+./dist-mcp/au-outline-mcp.exe config claude     # setup command + exact snippet
+./dist-mcp/au-outline-mcp.exe config pi --data-dir "$APPDATA/com.auoutline.app"
+```
+
+- 🔍 Tools: `list_outlines`, paginated `get_outline` (subtree/depth/byte caps), `get_node` (tags/backlinks), `search_outlines` (`tag:`, `status:`, `has:reminder`, `due:`), `export_outline` (Markdown/OPML/JSON).
+- 📄 Resources: `outline://{outlineId}` and `outline://{outlineId}/node/{nodeId}` (Markdown snapshots).
+- 🧩 Settings → **MCP server (read-only)** shows/copies generated configs for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi (omp); see [`docs/mcp.md`](docs/mcp.md) for the compatibility matrix, limits and measured 100k latency.
+- 🛡️ Reads only `<app-data>/index.json` + `outlines/<id>/{snap.loro,log.bin}` with id/symlink/traversal/cap checks; torn log tails are ignored; `sync.json` is only stat-checked for the `localOnly` marker.
 
 ---
 
@@ -185,15 +205,18 @@ src/                     React + TypeScript frontend
   store/                 Loro-backed OutlineStore + OutlineState mirror
   search/                in-outline search + lazy cross-outline search index
   sync/                  sync engine, background all-outline sync, Worker HTTP transport, blob framing, E2E crypto, OAuth device client
+  mcp/                   read-only stdio MCP sidecar: fsStorage, service, server, config/CLI
   history.ts             local frontier checkpoints, preview and restore helpers
   ui/                    sidebar, virtualized outline view, editor, global search, history and settings modals, toasts
   persistence.ts         save/log/compaction session
   App.tsx                app shell, sync lifecycle, export, close flush
 src-tauri/               Rust shell: file persistence, keychain, HTTP, Tauri plugins
 sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), schema.sql, fake R2/D1 test helpers
-scripts/                 benchmark and local sync test server
-tests/e2e/               Playwright end-to-end tests
-docs/plan.md             architecture, budgets, milestones and known limits
+ scripts/                 benchmark, local sync test server, MCP build/bench
+ tests/e2e/               Playwright end-to-end tests
+ tests/fixtures/mcp-storage shared TS/Rust storage fixture bytes
+ docs/plan.md             architecture, budgets, milestones and known limits
+ docs/mcp.md              MCP tools/resources, client setup matrix, packaging, measurements and limits
 ```
 
 ---
@@ -202,10 +225,11 @@ docs/plan.md             architecture, budgets, milestones and known limits
 
 | Suite | Coverage |
 |---|---|
-| 🧪 `pnpm test` | **182 Vitest tests** across model, row cache, CRDT convergence, persistence, history, cross-outline search, tags/refs, sync engine/crypto/background/OAuth, Worker handler (D1 tokens + OAuth + CORS + delete), highlighting, markdown/rich-text, importers, reminders and scheduler |
-| 🎭 `pnpm e2e` | **50 Playwright tests** (run serially because sync tests share one local fake-R2 server): editing/keymap, multi-outline workflows, persistence/reload, search, cross-outline search, mirrors/backlinks/tags, history restore, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, structured status, bulk selection, drag-and-drop, Markdown/OPML import, token editor, reminder toast, E2E encryption lock/unlock/recovery, OAuth sign-in/revoke, background all-outline sync, hidden-outline restore and delete-everywhere |
+| 🧪 `pnpm test` | **215 Vitest tests** (28 files) across model, row cache, CRDT convergence, persistence, history, cross-outline search, tags/refs, sync engine/crypto/background/OAuth, Worker handler (D1 tokens + OAuth + CORS + delete), highlighting, markdown/rich-text, importers, reminders/scheduler, and MCP storage/service/protocol/config/stdio (33 tests) |
+| 🎭 `pnpm e2e` | **51 Playwright tests** (run serially because sync tests share one local fake-R2 server): editing/keymap, multi-outline workflows, persistence/reload, search, cross-outline search, mirrors/backlinks/tags, history restore, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, structured status, bulk selection, drag-and-drop, Markdown/OPML import, token editor, reminder toast, E2E encryption lock/unlock/recovery, OAuth sign-in/revoke, background all-outline sync, hidden-outline restore and delete-everywhere, Settings MCP panel |
 | 📊 `pnpm bench` | Gates on 100k-node outlines: load **≤ 1.5 s**, flatten **≤ 300 ms**, collapse **≤ 5 ms**, search **≤ 100 ms**, RSS **≤ 500 MB**; `pnpm bench:10k` runs the same gates in CI |
-| 🦀 Rust tests | Framed logs, path validation, URL/method validation, keychain roundtrip and settings/sync state |
+| 🔌 `pnpm mcp:bench` | 100k MCP sidecar gates: first page ≤ 500 ms, second page ≤ 500 ms, warm search ≤ 100 ms (initialize/list recorded) |
+| 🦀 Rust tests | **10 tests**: framed logs + shared MCP fixture parity, path validation, URL/method validation, keychain roundtrip and settings/sync state |
 
 ---
 
@@ -214,10 +238,10 @@ docs/plan.md             architecture, budgets, milestones and known limits
 v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance and **M8** sync/security/release are implemented (M8 deployment/CI pending approval). Planned milestones remain (details in [`docs/plan.md`](docs/plan.md)):
 
 - 🚀 **M8 Sync, security & release** — **implemented, not yet deployed**: Worker multi-user OAuth/D1 tokens, E2E encryption, background all-outline sync, remote delete/restore, Windows MSI/NSIS bundles produced locally. Remaining: real Cloudflare deployment, CI execution, cross-platform native validation.
-- 🔌 **M9 Local MCP server (read-only)** — standalone stdio MCP sidecar for all local outlines (tools/resources) and setup snippets for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi.
+- 🔌 **M9 Local MCP server (read-only)** — **done**: standalone stdio MCP sidecar (`src/mcp/`, self-contained Bun-compiled exe), tools/resources/structured errors/limits, config CLI + Settings panel, `docs/mcp.md`; verified with MCP Inspector, Claude Code 2.1.332 and Pi 1.11.0, 100k latency gates pass. Codex/Antigravity not installed; omp config docs checked but non-interactive smoke did not load MCP entries.
 - ✍️ **M10 MCP writes, live bridge & distribution** — opt-in safe write tools, single-writer lock + authenticated app bridge, recoverable edits, packaged sidecar and per-client config generation.
 
-> ⚠️ **Known limits:** actual Cloudflare deployment, D1/OAuth secrets and CI execution are pending; end-to-end encryption protects new/blobs written after enabling (legacy plaintext objects are not automatically re-encrypted), and losing both passphrase and recovery key loses remote data; remote delete removes keys immediately and has no manifest tombstones (a device with a local copy can re-upload); only the open outline has a live sync engine while idle outlines sync sequentially in the background; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission (missed reminders are not replayed yet); relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; remote/tombstone cleanup is manual in Settings; Windows installer built unsigned, macOS/Linux native behavior is compile-tested only; the MCP server is planned for M9–M10 and is not built yet; see [`docs/plan.md`](docs/plan.md) for the full risk list.
+ > ⚠️ **Known limits:** actual Cloudflare deployment, D1/OAuth secrets and CI execution are pending; end-to-end encryption protects new/blobs written after enabling (legacy plaintext objects are not automatically re-encrypted), and losing both passphrase and recovery key loses remote data; remote delete removes keys immediately and has no manifest tombstones (a device with a local copy can re-upload); only the open outline has a live sync engine while idle outlines sync sequentially in the background; MCP is read-only in M9 (writes/live bridge/sidecar installer packaging are M10), caps outlines at 100k live nodes, search is substring+filter caching per process, and the built sidecar exe is ~147 MB on Windows; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission (missed reminders are not replayed yet); relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; remote/tombstone cleanup is manual in Settings; Windows installer built unsigned, macOS/Linux native behavior is compile-tested only; the MCP sidecar is read-only in M9 and is not yet bundled into installers or connected to the live app (M10); see [`docs/plan.md`](docs/plan.md) for the full risk list.
 
 <div align="center">
 

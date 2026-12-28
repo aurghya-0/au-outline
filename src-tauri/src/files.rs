@@ -299,6 +299,19 @@ mod tests {
     }
 
     #[test]
+    fn parses_shared_mcp_fixture_log() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/mcp-storage/log.bin"
+        );
+        let bytes = fs::read(path).unwrap();
+        assert_eq!(
+            parse_log(&bytes),
+            vec![b"hello".to_vec(), vec![0u8, 1, 2, 255]]
+        );
+    }
+
+    #[test]
     fn rejects_bad_outline_ids() {
         assert!(outline_dir(Path::new("."), "../escape").is_err());
         assert!(outline_dir(Path::new("."), "").is_err());

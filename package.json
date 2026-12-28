@@ -13,9 +13,13 @@
     "bench": "node --expose-gc --import tsx scripts/bench.ts",
     "bench:10k": "node --expose-gc --import tsx scripts/bench.ts --nodes=10000",
     "e2e": "playwright test",
+    "mcp": "node --import tsx src/mcp/main.ts",
+    "mcp:build": "node --import tsx scripts/build-mcp.ts",
+    "mcp:bench": "node --import tsx scripts/mcp-bench.ts",
     "tauri": "tauri"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.1",
     "@tanstack/react-virtual": "^3.15.4",
@@ -24,7 +28,8 @@
     "fractional-indexing": "^4.0.0",
     "loro-crdt": "^1.21.3",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
@@ -33,6 +38,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",

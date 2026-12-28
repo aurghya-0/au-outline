@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
+import {
+  MCP_CLIENTS,
+  clientNote,
+  generateClientConfig as generateMcpConfig,
+  parseClient,
+} from "../mcp/clientConfig";
+import type { McpClient } from "../mcp/clientConfig";
 
 interface SettingsProps {
   syncUrl: string;
@@ -51,9 +58,22 @@ export function Settings({
   const [recovery, setRecovery] = useState("");
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
   const [confirmRemoteDelete, setConfirmRemoteDelete] = useState(false);
+  const [mcpClient, setMcpClient] = useState<McpClient>("claude");
+  const [mcpCopied, setMcpCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const mcpConfig = generateMcpConfig(mcpClient, { command: "au-outline-mcp", args: [] });
+  const mcpText = [
+    `Client: ${mcpConfig.label}`,
+    `Config: ${mcpConfig.configPath}`,
+    "",
+    "Setup command:",
+    mcpConfig.setupCommand,
+    "",
+    "Config snippet:",
+    mcpConfig.snippet,
+  ].join("\n");
   const formRef = useRef<HTMLFormElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
 
@@ -151,6 +171,16 @@ export function Settings({
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const copyMcpConfig = async () => {
+    setError(null);
+    try {
+      await navigator.clipboard.writeText(mcpText);
+      setMcpCopied(true);
+    } catch {
+      setError("Clipboard is unavailable — select the text above to copy it manually");
     }
   };
 
@@ -445,6 +475,40 @@ export function Settings({
             ))}
           </section>
         )}
+        <section className="encryption-section" aria-label="MCP server">
+          <h3>MCP server (read-only)</h3>
+          <p className="hint">
+            Coding agents can read all local outlines over stdio with{" "}
+            <code>au-outline-mcp</code> (tools: list_outlines, get_outline, get_node,
+            search_outlines, export_outline; resources: outline://…). Build the standalone
+            sidecar with <code>pnpm mcp:build</code> or point configs at the binary path.
+          </p>
+          <label className="field">
+            <span>Agent client</span>
+            <select
+              name="mcpClient"
+              aria-label="MCP client"
+              value={mcpClient}
+              onChange={(e) => {
+                setMcpClient(parseClient(e.target.value));
+                setMcpCopied(false);
+              }}
+            >
+              {MCP_CLIENTS.map((client) => (
+                <option key={client} value={client}>
+                  {generateMcpConfig(client, { command: "au-outline-mcp", args: [] }).label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <pre className="mcp-snippet" data-testid="mcp-snippet">{mcpText}</pre>
+          <div className="maintenance-row">
+            <button type="button" className="secondary" onClick={() => void copyMcpConfig()}>
+              {mcpCopied ? "Copied" : "Copy MCP config"}
+            </button>
+          </div>
+          <p className="hint">{clientNote(mcpClient)}</p>
+        </section>
         {message && (
           <p className="hint" role="status">
             {message}
