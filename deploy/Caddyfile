@@ -1,3 +1,5 @@
+# Dedicated-host Compose profile (`docker compose --profile proxy up -d`).
+# For a shared host with existing Caddy domains, use deploy/deploy.sh instead.
 {$AU_OUTLINE_DOMAIN} {
   encode zstd gzip
   reverse_proxy app:8787
