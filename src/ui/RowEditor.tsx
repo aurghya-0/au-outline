@@ -144,6 +144,9 @@ export function RowEditor({
   };
 
   const handleChange = (e: { currentTarget: HTMLTextAreaElement }) => {
+    // Chromium can emit an empty input when a dragged row's DOM node moves after
+    // dragstart blurred this textarea; ignore events while it is not focused.
+    if (document.activeElement !== e.currentTarget) return;
     const next = e.currentTarget.value;
     valueRef.current = next;
     setValue(next);
