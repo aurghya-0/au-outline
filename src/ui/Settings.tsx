@@ -8,6 +8,9 @@ import {
 } from "../mcp/clientConfig";
 import type { McpClient } from "../mcp/clientConfig";
 import { invoke, isTauri } from "../ipc";
+import { THEME_PALETTES } from "../settings";
+import type { Theme, ThemePalette } from "../settings";
+import { Icon } from "./Icon";
 
 interface BridgeStatus {
   enabled: boolean;
@@ -18,10 +21,11 @@ interface BridgeStatus {
   version: string;
 }
 
-type SettingsSection = "sync" | "encryption" | "mcp" | "maintenance";
+type SettingsSection = "sync" | "appearance" | "encryption" | "mcp" | "maintenance";
 
 const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "sync", label: "Sync" },
+  { id: "appearance", label: "Appearance" },
   { id: "encryption", label: "Encryption" },
   { id: "mcp", label: "MCP server" },
   { id: "maintenance", label: "Maintenance" },
@@ -48,6 +52,10 @@ interface SettingsProps {
   onUseRecoveryKey: (code: string, passphrase: string) => Promise<void>;
   onChangePassphrase: (oldPassphrase: string, newPassphrase: string) => Promise<void>;
   onLockEncryption: () => Promise<void>;
+  theme: Theme;
+  palette: ThemePalette;
+  onSetTheme: (theme: Theme) => void;
+  onSetPalette: (palette: ThemePalette) => void;
   onClose: () => void;
 }
 
@@ -72,6 +80,10 @@ export function Settings({
   onUseRecoveryKey,
   onChangePassphrase,
   onLockEncryption,
+  theme,
+  palette,
+  onSetTheme,
+  onSetPalette,
   onClose,
 }: SettingsProps) {
   const [section, setSection] = useState<SettingsSection>("sync");
@@ -394,6 +406,52 @@ export function Settings({
                   </button>
                 </div>
               </form>
+            </section>
+          )}
+
+          {section === "appearance" && (
+            <section className="settings-panel" aria-labelledby="settings-appearance-title">
+              <h2 id="settings-appearance-title">Appearance</h2>
+              <div className="settings-subsection">
+                <h3 id="settings-mode-title">Color mode</h3>
+                <div className="mode-options" role="group" aria-labelledby="settings-mode-title">
+                  {(["light", "dark"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className={`mode-option${theme === mode ? " active" : ""}`}
+                      aria-label={`${mode === "light" ? "Light" : "Dark"} mode`}
+                      aria-pressed={theme === mode}
+                      onClick={() => onSetTheme(mode)}
+                    >
+                      <Icon name={mode === "light" ? "sun" : "moon"} />
+                      <span>{mode === "light" ? "Light" : "Dark"}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="settings-subsection">
+                <h3 id="settings-palette-title">Palette</h3>
+                <div className="palette-options" role="group" aria-labelledby="settings-palette-title">
+                  {THEME_PALETTES.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`palette-option${palette === item.id ? " active" : ""}`}
+                      aria-label={`${item.label} palette`}
+                      aria-pressed={palette === item.id}
+                      onClick={() => onSetPalette(item.id)}
+                    >
+                      <span className="palette-swatch" data-palette={item.id} aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="hint">
+                Each palette has light and dark variants; the topbar moon/sun button switches mode from
+                anywhere.
+              </p>
             </section>
           )}
 

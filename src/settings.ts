@@ -3,6 +3,20 @@ import { newId } from "./model/id";
 import type { SyncEncryptionMeta } from "./sync/crypto";
 
 export type Theme = "light" | "dark";
+export type ThemePalette = "blue" | "grey" | "red" | "purple";
+
+export const THEME_PALETTES: ReadonlyArray<{ id: ThemePalette; label: string }> = [
+  { id: "blue", label: "Blue" },
+  { id: "grey", label: "Grey" },
+  { id: "red", label: "Red" },
+  { id: "purple", label: "Purple" },
+];
+
+export function parseThemePalette(value: unknown): ThemePalette | undefined {
+  return value === "blue" || value === "grey" || value === "red" || value === "purple"
+    ? value
+    : undefined;
+}
 
 export interface AppSettings {
   version: 1;
@@ -14,6 +28,8 @@ export interface AppSettings {
   mcpAllowWrites?: boolean;
   /** Explicit UI theme; absent follows the OS color scheme. */
   theme?: Theme;
+  /** Color palette family; absent defaults to red. */
+  palette?: ThemePalette;
 }
 
 export function parseEncryptionMeta(value: unknown): SyncEncryptionMeta | undefined {
@@ -62,6 +78,8 @@ export async function loadSettings(): Promise<AppSettings> {
     if (encryption) settings.encryption = encryption;
     if (data.mcpAllowWrites === true) settings.mcpAllowWrites = true;
     if (data.theme === "light" || data.theme === "dark") settings.theme = data.theme;
+    const palette = parseThemePalette(data.palette);
+    if (palette) settings.palette = palette;
     if (settings.deviceId !== data.deviceId) await saveSettings(settings);
     return settings;
   } catch {

@@ -24,14 +24,14 @@ An outline editor that keeps the linear keyboard editing model instant while add
 
 ## Operating Context
 
-Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux builds produced in CI. Users keep multiple outlines in a sidebar, write nested bullets, use inline Markdown, semantic date/time/reminder highlighting, MathJax math, tags, mirrors, history checkpoints, full-text search, and a focused node-page view. Coding agents use the MCP sidecar through an authenticated loopback bridge when the app is open, or standalone under a per-outline lock when closed.
+Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux builds produced in CI. Users keep multiple outlines in a numbered sidebar index with a palette footer, write nested bullets, use inline Markdown, semantic date/time/reminder highlighting, MathJax math, tags, mirrors, history checkpoints, full-text search, and a focused node-page view. Four palettes (blue, grey, red, purple), each with light and dark modes, are available from the sidebar footer and Settings Appearance. Coding agents use the MCP sidecar through an authenticated loopback bridge when the app is open, or standalone under a per-outline lock when closed.
 
 ## Capabilities and Constraints
 
 - Virtualized outline rows; 100k-node load/search/collapse memory and latency budgets are tested gates.
 - One focused `<textarea>` per outline, with raw Markdown while focused and rendered inline Markdown/MathJax on idle rows (task checkboxes remain rendered controls beside the focused editor).
 - Markdown checkboxes (`[ ]` / `[x]` at the start of a row) are supported: click or press `Ctrl/Cmd+Shift+Enter` to toggle, with undo and persistence through the existing Loro document. Checkboxes stay visible and clickable while a row or page title is being edited; the editor shows only the task body, and typing a leading `[ ] ` converts a plain row live. The earlier tri-state todo status cycle (`todo` / `doing` / `done`) was removed at user request.
-- Reminders, structured search, sync, MCP reads/writes, history, import/export, and themes are existing product scope and must keep working.
+- Reminders, structured search, sync, MCP reads/writes, history, import/export, and the four light/dark palettes are existing product scope and must keep working.
 - No real-time multiplayer, web/mobile clients, plugins, attachments, or arbitrary filesystem/terminal tools.
 
 ## Brand Commitments
@@ -57,4 +57,4 @@ The product name is `au-outline`. The repo ships a simple banner at `docs/assets
 
 ## Accessibility & Inclusion
 
-Keyboard-first operation with visible focus rings and full keymap, semantic buttons/labels/dialog ARIA, focus trap/restore in modals and the Settings screen, live regions for search counts and errors, reduced-motion support where animation is used, and light/dark themes with WCAG AA contrast for body text and controls.
+Keyboard-first operation with visible focus rings and full keymap, semantic buttons/labels/dialog ARIA, focus trap/restore in modals and the Settings screen, live regions for search counts and errors, reduced-motion support where animation is used, and four palettes in light and dark modes with WCAG AA contrast (≥4.5:1) for body text and controls.

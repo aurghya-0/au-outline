@@ -43,7 +43,7 @@ import {
   writeE2eKey,
   writeSyncToken,
 } from "./settings";
-import type { AppSettings, Theme } from "./settings";
+import type { AppSettings, Theme, ThemePalette } from "./settings";
 import type { ScheduledReminder } from "./remindersScheduler";
 import { markInteractive, markStartup } from "./startup";
 import { GlobalSearchIndex } from "./search/globalSearch";
@@ -113,6 +113,7 @@ export default function App() {
   const [title, setTitle] = useState("");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [theme, setTheme] = useState<Theme>(() => systemTheme());
+  const [palette, setPalette] = useState<ThemePalette>("red");
   const [tokenPresent, setTokenPresent] = useState(false);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
   const [encryptionUnlocked, setEncryptionUnlocked] = useState(false);
@@ -571,6 +572,7 @@ export default function App() {
         tokenRef.current = token;
         setSettings(loadedSettings);
         setTheme(loadedSettings.theme ?? systemTheme());
+        setPalette(loadedSettings.palette ?? "red");
         setTokenPresent(token !== null && token.length > 0);
         setEncryptionEnabled(Boolean(loadedSettings.encryption));
         setEncryptionUnlocked(syncKey !== null);
@@ -966,7 +968,8 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-  }, [theme]);
+    document.documentElement.dataset.palette = palette;
+  }, [theme, palette]);
 
   useEffect(() => {
     if (settings?.theme || typeof window.matchMedia !== "function") return;
@@ -976,20 +979,44 @@ export default function App() {
     return () => media.removeEventListener("change", onChange);
   }, [settings?.theme]);
 
-  const toggleTheme = useCallback(async () => {
-    const current = settingsRef.current;
-    if (!current) return;
-    const nextTheme: Theme = theme === "dark" ? "light" : "dark";
-    const next: AppSettings = { ...current, theme: nextTheme };
-    setTheme(nextTheme);
-    settingsRef.current = next;
-    setSettings(next);
-    try {
-      await saveSettings(next);
-    } catch (e) {
-      pushToast(`Theme save failed: ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }, [pushToast, theme]);
+  const applyTheme = useCallback(
+    async (nextTheme: Theme) => {
+      const current = settingsRef.current;
+      if (!current) return;
+      const next: AppSettings = { ...current, theme: nextTheme };
+      setTheme(nextTheme);
+      settingsRef.current = next;
+      setSettings(next);
+      try {
+        await saveSettings(next);
+      } catch (e) {
+        pushToast(`Theme save failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [pushToast],
+  );
+
+  const toggleTheme = useCallback(
+    () => applyTheme(theme === "dark" ? "light" : "dark"),
+    [applyTheme, theme],
+  );
+
+  const applyPalette = useCallback(
+    async (nextPalette: ThemePalette) => {
+      const current = settingsRef.current;
+      if (!current) return;
+      const next: AppSettings = { ...current, palette: nextPalette };
+      setPalette(nextPalette);
+      settingsRef.current = next;
+      setSettings(next);
+      try {
+        await saveSettings(next);
+      } catch (e) {
+        pushToast(`Theme save failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [pushToast],
+  );
 
   useEffect(() => {
     if (!isTauri) return;
@@ -1468,6 +1495,8 @@ export default function App() {
         onNew={newOutline}
         onSelect={switchTo}
         onDelete={deleteOutline}
+        palette={palette}
+        onPalette={(next) => void applyPalette(next)}
       />
       <main className="main">
         {session ? (
@@ -1653,6 +1682,10 @@ export default function App() {
           onUseRecoveryKey={useRecoveryKey}
           onChangePassphrase={changeEncryptionPassphrase}
           onLockEncryption={lockEncryption}
+          theme={theme}
+          palette={palette}
+          onSetTheme={(next) => void applyTheme(next)}
+          onSetPalette={(next) => void applyPalette(next)}
           onClose={() => setSettingsOpen(false)}
         />
       )}

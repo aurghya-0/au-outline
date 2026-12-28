@@ -49,7 +49,9 @@ the blob format reserves room for it; no app name beyond the repo name.
 | Math rendering | MathJax 3 (`mathjax-full` source modules, `liteAdaptor`, TeX→SVG, `html` package excluded + SVG sanitization), lazy dynamic import and cache | Self-contained offline SVG under the Tauri CSP with no network/font fetch; lazy chunk keeps startup unaffected | KaTeX/remote CDN (user asked MathJax; offline requirement) |
 | Task checkboxes | Leading Markdown `[ ]` / `[x]` markers in node text render as square checkboxes on idle rows, page titles and the focused editor; the editor shows only the task body while checkboxes stay clickable/visible and typing a leading `[ ] ` converts live; click or `Ctrl/Cmd+Shift+Enter` toggles by minimal text splice (prefixes `[ ]` when absent); checked rows are muted/struck | User rejected the tri-state todo status cycle as visually noisy and requires checkboxes to remain visible while editing; text markers keep CRDT sync, undo, history, search, import/export and MCP text tools; no extra map/schema; old snapshots retain the ignored legacy `status` map (no silent data loss) | Boolean CRDT map + new MCP mutation (status cycle already existed and was removed) |
 | Row controls / banking motion | Drag handles bank in from the left on hover/focus, controls get paper-well hover/active backing, collapse chevrons rotate 90°, and dragged rows lift/bank (translate + subtle rotate + shadow); reduced-motion collapses transitions | Makes drag/collapse affordances legible without adding chrome; the tilt/lift communicates dragged state and row controls feel physically attached to the ruled page | Static icon swap, text buttons, always-visible handle clutter |
-| Visual direction | "Reference-setting ruled page": unbleached bone paper, iron-black ink, one vermilion rubric accent, serif prose rows/titles (system Sitka/Charter stack) with system-sans chrome, hairline left rail, bracket focus marks, authored SVG icons, square checkboxes; see `PRODUCT.md` and `DESIGN.md` | Writing-first identity for an Operate-mode tool; the rail and focus brackets are the signature move; both light and dark palettes derive from the desk scene | Default neutral Workflowy-like chrome, color-handled dashboard look |
+| Theme palettes | Four complete token families (`blue`, `grey`, `red` default, `purple`) selected via `data-palette`, combined with `data-theme` light/dark (8 palettes total); persisted as `palette` in `settings.json`; all palette tokens defined in `src/styles.css`, switchable from sidebar footer and Settings → Appearance; minimum contrast 5.10:1 | User asked for blue/grey/red/purple themes in both modes; full palette tinting (paper, ink, rules, rows, semantic marks) feels like a real theme instead of a single accent swap; red preserves the existing identity | Accent-only swap on shared bone/charcoal tokens, CSS filters |
+| Sidebar redesign | "Index ledger": compact emblem + `au-outline` wordmark, ink-filled New outline button, Index header with zero-padded count, numbered outline entries in prose face, selected paper band + accent-tinted ring, hover/focus delete control, bottom palette footer with split light/dark swatches; responsive 164px compact mode | Replaces the plain wordmark/underline/list with a legible index that matches the ruled-page world and puts the new palette control where outlines live; name stays `au-outline` | Keeping old square-detent list, moving outline list into a modal |
+| Visual direction | "Reference-setting ruled page": paper, ink and one rubric accent in four tonal families (blue/grey/red/purple, each light/dark), serif prose rows/titles (system Sitka/Charter stack) with system-sans chrome, index-ledger sidebar, hairline left rail, bracket focus marks, authored SVG icons, square checkboxes; see `PRODUCT.md` and `DESIGN.md` | Writing-first identity for an Operate-mode tool; the rail, focus brackets and numbered sidebar index are the signature moves; all palettes derive from the desk scene | Default neutral Workflowy-like chrome, color-handled dashboard look |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
 | Export dialog | `tauri-plugin-dialog` save dialog + `write_text_file`; browser fallback uses a Blob download | Native save path with filters; same button works in Playwright | Hard-coded Downloads path |
 | Styling | Plain CSS with custom properties, light/dark | No runtime cost | CSS-in-JS |
@@ -400,7 +402,8 @@ outline open):
 
 ## UX scope (v1)
 
-- **Outline list** (sidebar): new / rename / delete outline, last opened restored.
+- **Outline list** (sidebar): index ledger with new / rename / delete outline, numbered
+  entries, palette footer and last opened restored.
 - **Tree editing**: bullets, text, collapse (triangle; collapsed state persists in doc),
   open any node as its own page (`Ctrl+]` or click bullet) with breadcrumb/editable
   title and hash deep links, go up a page (`Ctrl+[`), indent, outdent, move, delete
@@ -421,12 +424,14 @@ outline open):
   blocking editing. During outline transitions the old view is hidden so clicks during
   async create/switch cannot edit the closing outline. Topbar wraps on narrow windows
   (480 px min width) without horizontal page overflow.
-- **Theme switch**: topbar button toggles light/dark, overrides the OS color scheme,
-  and persists `theme: "light" | "dark"` in `settings.json`; absent setting follows
-  the OS with live `prefers-color-scheme` updates.
-- **Settings screen**: full-screen view with left navigation for Sync, Encryption,
-  MCP server and Maintenance; one active panel at a time (no long scrolling modal),
-  Back/Escape focus restoration and a narrow-layout horizontal nav.
+- **Themes and palettes**: topbar button toggles light/dark and persists `theme:
+  "light" | "dark"` in `settings.json`; absent setting follows the OS with live
+  `prefers-color-scheme` updates. Four palettes (`blue`, `grey`, `red` default,
+  `purple`) persist as `palette` and combine with either mode, selected from the
+  sidebar footer or Settings → Appearance.
+- **Settings screen**: full-screen view with left navigation for Sync, Appearance,
+  Encryption, MCP server and Maintenance; one active panel at a time (no long
+  scrolling modal), Back/Escape focus restoration and a narrow-layout horizontal nav.
 
 Implemented in M2:
 
@@ -587,7 +592,7 @@ src/
   ipc.test.ts
   persistence.ts           IpcStorage, index file, OutlineSession autosave/compaction, open/create
   persistence.test.ts      base64, autosave debounce, compaction, failure/retry, corrupt tail, index
-  settings.ts              settings.json load/save (syncUrl, deviceId) + keychain token helpers
+  settings.ts              settings.json load/save (syncUrl, deviceId, theme, palette) + keychain token helpers
   history.ts(+test)        local frontier checkpoints, bounded history file, forkAt preview, revertTo restore helper
   model/tags.ts(+test), model/refs.ts(+test) inline #tag and ((nodeId|alias)) node-reference parsers
   startup.ts               deduplicated startup stage marks
@@ -614,7 +619,7 @@ src/
   mathjax.ts, mathjaxEngine.ts(+test) lazy MathJax TeX-to-SVG renderer, cache and sanitization
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
-    Sidebar.tsx            outline list, new/select/delete
+    Sidebar.tsx            index ledger: masthead, new/select/delete outlines, numbered entries, palette footer
     OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/token clicks, checkbox toggles, multi-row selection, drag-drop, reminder scan, empty state
     NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering, page-level keyboard shortcuts
     MathJax.tsx            lazy inline/display MathJax SVG component
@@ -623,7 +628,7 @@ src/
     Icon.tsx               authored 16px stroke SVG icon set
     TokenEditor.tsx        date/time/reminder click-to-edit dialog
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
-    Settings.tsx           full-screen sectioned settings (Sync, Encryption, MCP server, Maintenance), focus trap/restore
+    Settings.tsx           full-screen sectioned settings (Sync, Appearance, Encryption, MCP server, Maintenance), focus trap/restore
     GlobalSearch.tsx       cross-outline search modal (outline title, breadcrumb, match highlight, keyboard navigation)
     HistoryModal.tsx       local checkpoint list, read-only preview, undoable restore
     ShortcutHelp.tsx       F1 keyboard shortcut modal, focus trap/restore
@@ -875,7 +880,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   - `v0.1.0` — M10 MCP reads/writes foundation and first Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage artifacts with `SHA256SUMS.txt`.
   - `v0.1.1` — light/dark theme switch (persisted `theme` setting, OS color-scheme default) plus CI/E2E stabilization; same asset matrix.
   - `v0.1.2` (tag `v0.1.2`, commit `9f8b47f7`) — node pages with hash routes/deep links/browser back and editable breadcrumb/title headers, MathJax inline/display rendering, optional status placeholders revealed on row hover/focus, full-screen sectioned Settings (Sync, Encryption, MCP server, Maintenance), and Windows installer sidecar shutdown hooks; same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2`). The hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/component ref) stop a running `au-outline-mcp.exe` before file replacement/uninstall; local MSI table inspection confirmed `KillMcpSidecar` in `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
-  - Post-v0.1.2 working tree (unreleased) — replaced the structured todo-status cycle (`status` map, button, shortcut, `status:` filter, semantic status tokens, MCP `set_node_status`) with Markdown `[ ]`/`[x]` checkboxes that stay visible while editing (body-only textarea, live `[ ] ` conversion, page-title editing support); redesigned the UI around the reference-setting ruled-page world (bone/ink/vermilion tokens, serif prose, hairline rail, focus brackets, authored SVG icons, square checkboxes); added banking motion/backing for row drag handles, collapse chevrons and drag lift; added `PRODUCT.md` and `DESIGN.md`.
+  - Post-v0.1.2 working tree (unreleased) — replaced the structured todo-status cycle (`status` map, button, shortcut, `status:` filter, semantic status tokens, MCP `set_node_status`) with Markdown `[ ]`/`[x]` checkboxes that stay visible while editing (body-only textarea, live `[ ] ` conversion, page-title editing support); redesigned the UI around the reference-setting ruled-page world (paper/ink/accent tokens, serif prose, hairline rail, focus brackets, authored SVG icons, square checkboxes); added banking motion/backing for row drag handles, collapse chevrons and drag lift; redesigned the sidebar as an index ledger with palette footer; added blue/grey/red/purple palettes in light/dark (8 total) with Settings → Appearance; added `PRODUCT.md` and `DESIGN.md`.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1130,7 +1135,7 @@ MCP server is local stdio only.
   round-trips; inline/display TeX parsing, currency/escaped-dollar handling and semantic
   suppression inside math; MathJax TeX-to-SVG conversion and unsafe output stripping;
   children-only page flatten and store row-cache patches (collapse/insert/remove).
-- **E2E (Playwright vs Vite, 59 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **E2E (Playwright vs Vite, 60 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1142,7 +1147,9 @@ MCP server is local stdio only.
   while editing continues, IME composition commit/persist for Japanese/Chinese/Korean
   via CDP, accessible button names + Settings focus trap/restore; theme switch
   overrides a dark OS preference, persists across reload and toggles back
-  (font-independent row click in the highlighting spec); MathJax inline/display SVG
+  (font-independent row click in the highlighting spec); all four palettes verified in
+  light/dark via Settings and the sidebar footer, persisted across reload;
+  MathJax inline/display SVG
   rendering on blurred rows and page titles with raw focused TeX; node pages with
   breadcrumb/title editing, deep-link reload and browser back; full-screen Settings
   navigation tabs and section-specific actions. Workflows/interactions/
