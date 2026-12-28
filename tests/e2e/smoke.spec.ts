@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { openApp } from "./helpers";
+import { openApp, startEmptyOutline } from "./helpers";
 
 test("shell renders, creates the first outline and reports startup stages", async ({ page }) => {
   await openApp(page);
@@ -23,20 +23,20 @@ test("theme switch overrides a dark system preference and persists", async ({ pa
   await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
-    .toBe("rgb(244, 240, 230)");
+    .toBe("rgb(247, 242, 231)");
 
   await page.reload();
   await page.getByLabel("Outline title").waitFor();
   await expect(html).toHaveAttribute("data-theme", "light");
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
-    .toBe("rgb(244, 240, 230)");
+    .toBe("rgb(247, 242, 231)");
 
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(html).toHaveAttribute("data-theme", "dark");
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
-    .toBe("rgb(23, 22, 20)");
+    .toBe("rgb(17, 16, 14)");
 });
 
 test("four palettes combine with light/dark mode, sidebar and Settings, and persist", async ({ page }) => {
@@ -52,10 +52,10 @@ test("four palettes combine with light/dark mode, sidebar and Settings, and pers
   await expect(dialog.getByRole("heading", { name: "Appearance" })).toBeVisible();
 
   const palettes = {
-    blue: { label: "Blue", light: "rgb(237, 242, 245)", dark: "rgb(17, 24, 30)" },
-    grey: { label: "Grey", light: "rgb(242, 241, 238)", dark: "rgb(22, 22, 21)" },
-    red: { label: "Red", light: "rgb(244, 240, 230)", dark: "rgb(23, 22, 20)" },
-    purple: { label: "Purple", light: "rgb(243, 239, 245)", dark: "rgb(21, 17, 24)" },
+    blue: { label: "Blue", light: "rgb(238, 244, 248)", dark: "rgb(12, 20, 26)" },
+    grey: { label: "Grey", light: "rgb(243, 242, 239)", dark: "rgb(17, 17, 16)" },
+    red: { label: "Red", light: "rgb(247, 242, 231)", dark: "rgb(17, 16, 14)" },
+    purple: { label: "Purple", light: "rgb(245, 240, 248)", dark: "rgb(18, 14, 22)" },
   } as const;
 
   for (const [id, palette] of Object.entries(palettes) as Array<
@@ -86,4 +86,35 @@ test("four palettes combine with light/dark mode, sidebar and Settings, and pers
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
     .toBe(palettes.blue.dark);
+});
+
+test("writing font options switch serif, sans and monospace and persist", async ({ page }) => {
+  await openApp(page);
+  const html = page.locator("html");
+  await startEmptyOutline(page);
+  await page.keyboard.type("Font sample");
+  await page.getByLabel("Outline title").click();
+  await expect(html).toHaveAttribute("data-font", "serif");
+  const rowFont = () =>
+    page.locator(".row-text, .row-edit").first().evaluate((el) => getComputedStyle(el).fontFamily);
+  await expect.poll(rowFont).toContain("Sitka Text");
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Appearance" }).click();
+  await expect(dialog.getByRole("button", { name: "Serif writing font" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await dialog.getByRole("button", { name: "Sans writing font" }).click();
+  await expect(html).toHaveAttribute("data-font", "sans");
+  await dialog.getByRole("button", { name: "Monospace writing font" }).click();
+  await expect(html).toHaveAttribute("data-font", "mono");
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await expect.poll(rowFont).toContain("Cascadia Mono");
+
+  await page.reload();
+  await page.getByLabel("Outline title").waitFor();
+  await expect(html).toHaveAttribute("data-font", "mono");
+  await expect.poll(rowFont).toContain("Cascadia Mono");
 });

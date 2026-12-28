@@ -40,6 +40,21 @@ test("home page gates the web app and sign out returns to the login screen", asy
   await expect(page.getByLabel("Outline title")).toHaveValue("Kept across logout");
 });
 
+test("home page shows product screenshots", async ({ page }) => {
+  await openHome(page);
+  await page.locator("#desk").scrollIntoViewIfNeeded();
+  await expect(page.getByRole("heading", { name: "The page itself." })).toBeVisible();
+  const images = page.locator(".home-shot img");
+  await expect(images).toHaveCount(3);
+  await expect
+    .poll(() =>
+      images.evaluateAll((els) =>
+        els.map((el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth > 0),
+      ),
+    )
+    .toEqual([true, true, true]);
+});
+
 test("home page fits a narrow viewport without horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 800 });
   await openHome(page);

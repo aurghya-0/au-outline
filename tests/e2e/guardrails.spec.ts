@@ -27,7 +27,7 @@ test("home gate blocks the app and failed sign-in shows an error", async ({ page
   expect(await page.evaluate(() => localStorage.getItem("au-outline:token"))).toBeNull();
 });
 
-test("deleting a synced outline hides it locally and Sync now does not re-add it", async ({
+test("deleting a synced outline removes it locally, on the server and on other devices", async ({
   browser,
 }) => {
   await resetSyncServer();
@@ -70,8 +70,10 @@ test("deleting a synced outline hides it locally and Sync now does not re-add it
   await expect(sidebarB).not.toContainText("Synced outline");
   await expect(sidebarB).not.toContainText("Shared");
 
-  // The other device still has its copy.
-  await expectLines(a, ["Server copy"]);
+  // The other device observes the tombstone and removes its local copy too.
+  await expect(a.getByRole("complementary", { name: "Outlines" })).not.toContainText("Shared", {
+    timeout: 15_000,
+  });
   await ctxA.close();
   await ctxB.close();
 });

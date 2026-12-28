@@ -8,8 +8,8 @@ import {
 } from "../mcp/clientConfig";
 import type { McpClient } from "../mcp/clientConfig";
 import { invoke, isTauri } from "../ipc";
-import { THEME_PALETTES } from "../settings";
-import type { Theme, ThemePalette } from "../settings";
+import { APP_FONTS, THEME_PALETTES } from "../settings";
+import type { AppFont, Theme, ThemePalette } from "../settings";
 import { isAdminUser } from "../sync/auth";
 import type { AccountSession, AuthUser, ServerDevice } from "../sync/auth";
 import { AdminPanel } from "./AdminPanel";
@@ -89,8 +89,10 @@ interface SettingsProps {
   onLockEncryption: () => Promise<void>;
   theme: Theme;
   palette: ThemePalette;
+  font: AppFont;
   onSetTheme: (theme: Theme) => void;
   onSetPalette: (palette: ThemePalette) => void;
+  onSetFont: (font: AppFont) => void;
   onClose: () => void;
 }
 
@@ -129,8 +131,10 @@ export function Settings({
   onLockEncryption,
   theme,
   palette,
+  font,
   onSetTheme,
   onSetPalette,
+  onSetFont,
   onClose,
 }: SettingsProps) {
   const [section, setSection] = useState<SettingsSection>(() => (webMode ? "account" : "sync"));
@@ -1090,9 +1094,26 @@ export function Settings({
                   ))}
                 </div>
               </div>
+              <div className="settings-subsection">
+                <h3 id="settings-font-title">Writing font</h3>
+                <div className="mode-options" role="group" aria-labelledby="settings-font-title">
+                  {APP_FONTS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`mode-option${font === item.id ? " active" : ""}`}
+                      aria-label={`${item.label} writing font`}
+                      aria-pressed={font === item.id}
+                      onClick={() => onSetFont(item.id)}
+                    >
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
               <p className="hint">
                 Each palette has light and dark variants; the topbar moon/sun button switches mode from
-                anywhere.
+                anywhere. The writing font applies to outline rows and titles in desktop and web.
               </p>
             </section>
           )}

@@ -642,6 +642,12 @@ when E2E is enabled).
   normally and prefixes the new sibling with the same list/indent prefix and an
   unchecked `[ ] ` marker; typing/pasting a leading `[ ] ` into an already-checkbox
   row is idempotent (RowEditor strips the duplicate marker).
+- **Writing font + contrast refresh (implemented):** Settings → Appearance offers
+  Serif / Sans / Monospace writing fonts (`font` in `settings.json`/web settings,
+  root `data-font`; desktop and web both load it); the four light/dark palettes were
+  retuned for stronger contrast (primary text ≥15.6:1, muted text ≥7:1, accent
+  ≥5.9:1) and clearer surface/rule separation. The public home gained real product
+  screenshot plates and larger copy; default serif/UI/mono families stay unchanged.
 - **Platform adapter:** one `Platform` boundary for storage, settings/secrets, dialogs,
   outline locks and MCP bridge. Tauri keeps existing implementations; web uses
   IndexedDB, browser fetch, `<input type=file>`/Blob downloads (File System Access API
@@ -659,8 +665,9 @@ when E2E is enabled).
   after closing the first acquires it). Server tests also cover per-outline row locks;
   a BroadcastChannel index-invalidation layer remains a deferred follow-up.
 - **Distinct web UI (implemented):** `src/ui/HomePage.tsx` is the public ruled-paper
-  landing (header nav, hero + Sign in / Create account sheet, feature columns,
-  online/offline/concurrent sync facts and self-host section); `src/ui/WebShell.tsx`
+  landing (sticky header nav, hero + Sign in / Create account sheet, “The page itself.”
+  screenshot plates from `public/screenshots/` in desktop light/dark and mobile, feature
+  columns, online/offline/concurrent sync facts and self-host section); `src/ui/WebShell.tsx`
   is the web-only app chrome (branded header, responsive toolbar, slide-in outline
   drawer below 900px, account button) so the web app does not reuse the desktop
   sidebar/topbar layout. `App` gates on `/api/auth/me` before opening IndexedDB,
@@ -1430,7 +1437,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.1 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 77
+**Current suite (v0.2.1 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 79
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 

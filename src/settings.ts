@@ -5,6 +5,17 @@ import type { SyncEncryptionMeta } from "./sync/crypto";
 
 export type Theme = "light" | "dark";
 export type ThemePalette = "blue" | "grey" | "red" | "purple";
+export type AppFont = "serif" | "sans" | "mono";
+
+export const APP_FONTS: ReadonlyArray<{ id: AppFont; label: string }> = [
+  { id: "serif", label: "Serif" },
+  { id: "sans", label: "Sans" },
+  { id: "mono", label: "Monospace" },
+];
+
+export function parseAppFont(value: unknown): AppFont | undefined {
+  return value === "serif" || value === "sans" || value === "mono" ? value : undefined;
+}
 
 export const THEME_PALETTES: ReadonlyArray<{ id: ThemePalette; label: string }> = [
   { id: "blue", label: "Blue" },
@@ -31,6 +42,8 @@ export interface AppSettings {
   theme?: Theme;
   /** Color palette family; absent defaults to red. */
   palette?: ThemePalette;
+  /** Writing surface family; absent defaults to serif. */
+  font?: AppFont;
   /** Desktop account display name from last device login; token stays in keychain. */
   syncUsername?: string;
   /** Desktop device name from last device login. */
@@ -87,6 +100,8 @@ export async function loadSettings(): Promise<AppSettings> {
     if (data.theme === "light" || data.theme === "dark") settings.theme = data.theme;
     const palette = parseThemePalette(data.palette);
     if (palette) settings.palette = palette;
+    const font = parseAppFont(data.font);
+    if (font) settings.font = font;
     if (typeof data.syncUsername === "string" && data.syncUsername.length > 0) {
       settings.syncUsername = data.syncUsername;
     }

@@ -2,19 +2,25 @@
 name: au-outline
 description: A fast, local-first outline editor with a quiet ruled-page study desk.
 colors:
-  primary: "#b23520"
-  primary-strong: "#8e2818"
-  primary-contrast: "#fbf8f0"
-  paper: "#f4f0e6"
-  paper-raised: "#fbf8f0"
-  paper-muted: "#ece6d9"
-  ink: "#1f1d19"
-  ink-muted: "#665e51"
-  rule: "#d6cdbb"
-  rule-strong: "#b3a894"
-  dark-primary: "#e86a4f"
-  dark-paper: "#171614"
-  dark-ink: "#ece6d9"
+  primary: "#b02a15"
+  primary-strong: "#7d1b0b"
+  primary-contrast: "#fffdf7"
+  paper: "#f7f2e7"
+  paper-raised: "#fffdf7"
+  paper-muted: "#eee7d8"
+  ink: "#17130d"
+  ink-muted: "#51483b"
+  rule: "#c8bca5"
+  rule-strong: "#988a72"
+  dark-primary: "#ff8062"
+  dark-paper: "#11100e"
+  dark-ink: "#f6f0e4"
+  blue: "#145b86"
+  blue-dark: "#79c7f5"
+  grey: "#35322c"
+  grey-dark: "#e5e0d7"
+  purple: "#742f92"
+  purple-dark: "#d69df0"
 typography:
   page-title:
     fontFamily: '"Sitka Text", Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif'
@@ -109,12 +115,12 @@ A quiet desk under a lamp: paper, ink and one accent for action, checkboxes and 
 
 - Paper ground, ink type, one accent for state/action.
 - 1px rules and square brackets; no cards or ambient shadows.
-- Serif writing vs tracked UI sans; mono for code, math, counts and keys.
-- Four palettes × light/dark ≥4.5:1 (min 5.10:1).
+- Serif writing by default vs tracked UI sans; user-selectable serif/sans/mono writing font in Settings → Appearance (`data-font`); mono for code, math, counts and keys.
+- Four palettes × light/dark with strong contrast: primary text ≥15.6:1, muted text ≥7:1, accent ≥5.9:1.
 
 ## Colors
 
-**Primary:** Rubric Vermilion #b23520 (#8e2818 strong), Lamp Vermilion #e86a4f (#ff8b70 strong), Bone Highlight #fbf8f0; accents Blue #1d5f88/#66b3e6, Grey #403d37/#cbc6bc, Purple #7a3c96/#c38cda (light/dark). **Neutral:** #f4f0e6 paper, #fbf8f0 raised, #ece6d9 muted, #1f1d19 ink, #665e51 muted ink, #d6cdbb/#b3a894 rules; dark #171614/#1f1d1a/#ece6d9/#a79e8e/#35312b/#554f44. Tokens in `src/styles.css` switch via `data-palette` + `data-theme`.
+**Primary:** Rubric Vermilion #b02a15 (#7d1b0b strong), Lamp Vermilion #ff8062 (#ffa188 strong), Bone Highlight #fffdf7; accents Blue #145b86/#79c7f5, Grey #35322c/#e5e0d7, Purple #742f92/#d69df0 (light/dark). **Neutral (red default):** #f7f2e7 paper, #fffdf7 raised, #eee7d8 muted, #17130d ink, #51483b muted ink, #c8bca5/#988a72 rules; dark #11100e/#1b1915/#151310/#f6f0e4/#c8bda9/#3d372e/#655b4d. Tokens in `src/styles.css` switch via `data-palette` + `data-theme`.
 
 **The Rubric Accent Rule.** Accent marks action, selection and state only (checkboxes, focus brackets, active index, primary buttons, active palette/Settings markers, reminders); body copy, reading surfaces and large backgrounds stay paper and ink.
 
@@ -122,11 +128,11 @@ A quiet desk under a lamp: paper, ink and one accent for action, checkboxes and 
 
 Prose `"Sitka Text", Charter, "Iowan Old Style", Georgia, serif`; UI `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`; Mono `"Cascadia Mono", Consolas, monospace`. Page title 30px/600/1.2/-0.015em; outline title 19px/600; rows 16px/1.55; headings 23–25px; UI 12–13px; labels 10px/600 uppercase 0.06–0.08em; mono 11px.
 
-**The Prose-and-Chrome Rule.** Writing uses serif prose; commands, labels and metadata use small tracked uppercase UI sans; mono is only for code, math, counts and keys. Never set long writing in UI sans or toolbar commands in serif.
+**The Prose-and-Chrome Rule.** Writing defaults to serif prose; Appearance → Writing font can switch the writing surface and outline titles to sans or monospace (`data-font` on `<html>`, persisted in settings) on desktop and web. Toolbar commands, labels and metadata stay tracked uppercase UI sans; mono remains for code, math, counts and keys.
 
 ## Layout
 
-Public home/login gate: split ruled-paper columns inside a 1120px frame under a full-width header/rule; left serif headline (clamp 42–68px, max 11ch) with lede and ruled fact rows with 6px accent square markers; right `--surface` auth sheet separated by a 1px left rule, covering Sign in / Create account tabs + form + server notes; single column under 760px. No cards, ambient shadows or gradients.
+Public home/login gate: sticky full-width `--surface` header/rule with wordmark, dark-strong section nav (The page, Features, Sync, Self-host) and Account link; split ruled-paper hero columns inside a 1120px frame — left serif headline (clamp 42–68px, max 11ch) with lede and ruled fact rows with 6px accent square markers; right `--surface` auth sheet separated by a 1px left rule, covering Sign in / Create account tabs + form + server notes; single column under 760px. Below the hero: “The page itself.” screenshot plates (full-width desktop light, then dark desktop + mobile in a ruled pair; 1px `--border-strong` image borders, mono/uppercase captions with 6px accent squares, lazy-loaded PNGs from `public/screenshots/`), then feature/sync/self-host sections. No cards, ambient shadows or gradients.
 
 Web app shell (`WebShell`, distinct from desktop): full-width `--surface` header with menu icon (below 900px), serif `au-outline` wordmark, title input, sync chip and theme/account icon buttons; a second 1px-rule toolbar with search/history/export/import/sync/shortcuts (single-row compact icon actions + compact selects below 900px); 240px outline sidebar on desktop, off-canvas slide-in drawer (86vw max 300px, backdrop) below 900px; `--bg` editor main; compact status footer. Web account centre (`Settings` with web sections) uses Account (username, password, sessions, desktop devices, sync/sign-out, delete-account danger) + Appearance/Encryption/Maintenance; same full-screen sheet and focus trap.
 
@@ -160,7 +166,7 @@ Admin is a Settings section available only to web `admin`/`superadmin` accounts:
 ### Do:
 - **Do** use accent only for state/action/selection; keep reading surfaces paper/ink.
 - **Do** keep rows/panels/modals square (`0px`), small controls `2px`, 1px rules.
-- **Do** keep writing serif and chrome tracked uppercase UI sans; mono for code/math/counts/keys.
+- **Do** keep writing serif by default (user-selectable sans/mono writing font) and chrome tracked uppercase UI sans; mono for code/math/counts/keys.
 - **Do** keep checkboxes visible in idle rows, focused editors and titles with undo/persistence.
 - **Do** keep the sidebar free of masthead icons/wordmark, use authored SVG icons, keep ≥4.5:1 contrast, and honor reduced-motion.
 ### Don't:

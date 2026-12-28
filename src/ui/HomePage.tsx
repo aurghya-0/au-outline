@@ -85,6 +85,7 @@ export function HomePage({ onLogin, onSignup }: HomePageProps) {
       <header className="home-header">
         <span className="home-wordmark">au-outline</span>
         <nav className="home-nav" aria-label="Home sections">
+          <a href="#desk">The page</a>
           <a href="#features">Features</a>
           <a href="#sync">Sync</a>
           <a href="#self-host">Self-host</a>
@@ -233,6 +234,59 @@ export function HomePage({ onLogin, onSignup }: HomePageProps) {
       </div>
 
       <div className="home-sections">
+        <section className="home-section home-shots" id="desk" aria-labelledby="home-desk-title">
+          <div className="home-section-head">
+            <h2 id="home-desk-title">The page itself.</h2>
+            <p className="home-section-lede">
+              A ruled writing surface with an index rail, inline tasks, tags and math — not a
+              dashboard. Here is the desktop and mobile web app with a real outline open.
+            </p>
+          </div>
+          <div className="home-shot-grid">
+            <figure className="home-shot home-shot-main">
+              <img
+                src="/screenshots/desk-light.png"
+                alt="au-outline desktop web app showing an outline with nested tasks, tags, math and the outline index"
+                width={1440}
+                height={900}
+                loading="lazy"
+              />
+              <figcaption>
+                <span>Desktop · light</span>
+                <span>Ruled page, index rail and inline tasks</span>
+              </figcaption>
+            </figure>
+            <div className="home-shot-row">
+              <figure className="home-shot">
+                <img
+                  src="/screenshots/desk-dark.png"
+                  alt="au-outline desktop web app in dark mode showing the same ruled-page outline"
+                  width={1440}
+                  height={900}
+                  loading="lazy"
+                />
+                <figcaption>
+                  <span>Desktop · dark</span>
+                  <span>The same desk after dark</span>
+                </figcaption>
+              </figure>
+              <figure className="home-shot home-shot-mobile">
+                <img
+                  src="/screenshots/desk-mobile.png"
+                  alt="au-outline mobile web app showing an outline with the compact toolbar"
+                  width={390}
+                  height={844}
+                  loading="lazy"
+                />
+                <figcaption>
+                  <span>Mobile · light</span>
+                  <span>Compact toolbar and drawer</span>
+                </figcaption>
+              </figure>
+            </div>
+          </div>
+        </section>
+
         <section className="home-section" id="features" aria-labelledby="home-features-title">
           <div className="home-section-head">
             <h2 id="home-features-title">Write first. Sync second.</h2>

@@ -46,7 +46,7 @@ import {
   writeE2eKey,
   writeSyncToken,
 } from "./settings";
-import type { AppSettings, Theme, ThemePalette } from "./settings";
+import type { AppFont, AppSettings, Theme, ThemePalette } from "./settings";
 import type { ScheduledReminder } from "./remindersScheduler";
 import { markInteractive, markStartup } from "./startup";
 import { GlobalSearchIndex } from "./search/globalSearch";
@@ -148,6 +148,7 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [theme, setTheme] = useState<Theme>(() => systemTheme());
   const [palette, setPalette] = useState<ThemePalette>("red");
+  const [font, setFont] = useState<AppFont>("serif");
   const [tokenPresent, setTokenPresent] = useState(false);
   const [webAuth, setWebAuth] = useState<WebAuthState>(() =>
     isTauri ? "authenticated" : "checking",
@@ -830,6 +831,7 @@ export default function App() {
         setSettings(loadedSettings);
         setTheme(loadedSettings.theme ?? systemTheme());
         setPalette(loadedSettings.palette ?? "red");
+        setFont(loadedSettings.font ?? "serif");
         setTokenPresent(token !== null && token.length > 0);
         setEncryptionEnabled(Boolean(loadedSettings.encryption));
         setEncryptionUnlocked(syncKey !== null);
@@ -1307,7 +1309,8 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.palette = palette;
-  }, [theme, palette]);
+    document.documentElement.dataset.font = font;
+  }, [theme, palette, font]);
 
   useEffect(() => {
     if (settings?.theme || typeof window.matchMedia !== "function") return;
@@ -1351,6 +1354,23 @@ export default function App() {
         await saveSettings(next);
       } catch (e) {
         pushToast(`Theme save failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    },
+    [pushToast],
+  );
+
+  const applyFont = useCallback(
+    async (nextFont: AppFont) => {
+      const current = settingsRef.current;
+      if (!current) return;
+      const next: AppSettings = { ...current, font: nextFont };
+      setFont(nextFont);
+      settingsRef.current = next;
+      setSettings(next);
+      try {
+        await saveSettings(next);
+      } catch (e) {
+        pushToast(`Font save failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
     [pushToast],
@@ -2046,8 +2066,10 @@ export default function App() {
           onLockEncryption={lockEncryption}
           theme={theme}
           palette={palette}
+          font={font}
           onSetTheme={(next) => void applyTheme(next)}
           onSetPalette={(next) => void applyPalette(next)}
+          onSetFont={(next) => void applyFont(next)}
           onClose={() => setSettingsOpen(false)}
         />
       )}
