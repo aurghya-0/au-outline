@@ -177,10 +177,23 @@ ensure_docker() {
     ensure_curl
     command -v apt-get >/dev/null 2>&1 \
       || die "Docker Compose plugin is missing and apt-get is unavailable."
-    info "Installing Docker Compose plugin..."
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
-    apt-get install -y docker-compose-plugin
+    installed_compose=0
+    # get.docker.com adds Docker's own repo where supported; newer Ubuntu releases
+    # without that repo ship Compose as docker-compose-v2 in the distro repo.
+    for pkg in docker-compose-plugin docker-compose-v2 docker-compose; do
+      if apt-cache show "$pkg" >/dev/null 2>&1; then
+        info "Installing Docker Compose ($pkg)..."
+        if apt-get install -y "$pkg" && docker compose version >/dev/null 2>&1; then
+          installed_compose=1
+          break
+        fi
+      fi
+    done
+    if [[ "$installed_compose" -ne 1 ]]; then
+      die "Could not install a working Docker Compose plugin via apt (tried docker-compose-plugin, docker-compose-v2, docker-compose). Install Compose manually and rerun."
+    fi
   fi
 
   if command -v systemctl >/dev/null 2>&1; then
