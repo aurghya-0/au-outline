@@ -18,6 +18,7 @@ export interface BackgroundSyncOptions {
   onTitle?: (id: string, title: string) => void;
   onError?: (id: string, error: Error) => void;
   onSynced?: (id: string) => void;
+  onRemoteDelete?: (id: string) => void;
 }
 
 /**
@@ -102,6 +103,7 @@ export class BackgroundSync {
       const done = Promise.withResolvers<void>();
       this.#activeId = outline.id;
       this.#activeDone = done;
+      let remoteDeleted = false;
       try {
         const store = await openStore(outline.id, this.#opts.storage);
         const session = new OutlineSession(store, outline.id, this.#opts.storage, {
@@ -120,27 +122,33 @@ export class BackgroundSync {
           pullIntervalMs: 0,
           retryBaseMs: 0,
           retryMaxMs: 0,
+          onRemoteDelete: () => {
+            remoteDeleted = true;
+          },
         });
         try {
           await engine.start();
           await engine.syncNow();
-          const status = engine.status();
-          if (status.phase === "offline" && status.error) throw new Error(status.error);
-          await session.flush();
-          const title = store.title();
-          if (title && title !== outline.title) this.#opts.onTitle?.(outline.id, title);
-          this.#opts.onSynced?.(outline.id);
+          if (!remoteDeleted) {
+            const status = engine.status();
+            if (status.phase === "offline" && status.error) throw new Error(status.error);
+            await session.flush();
+            const title = store.title();
+            if (title && title !== outline.title) this.#opts.onTitle?.(outline.id, title);
+            this.#opts.onSynced?.(outline.id);
+          }
         } finally {
           engine.dispose();
           try {
             // Even a partially applied pull advanced the sync cursor; persist imported
             // updates before closing so the next sync does not skip them.
-            await session.flush();
+            if (!remoteDeleted) await session.flush();
           } finally {
             session.dispose();
             store.close();
           }
         }
+        if (remoteDeleted) this.#opts.onRemoteDelete?.(outline.id);
       } catch (error) {
         this.#opts.onError?.(outline.id, error instanceof Error ? error : new Error(String(error)));
       } finally {

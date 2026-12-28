@@ -60,6 +60,50 @@ function saveOutline(storage: MemoryStorage, id: string, title: string, text: st
 }
 
 describe("BackgroundSync", () => {
+  it("reports an idle outline deleted on the server without an error", async () => {
+    const storage = new MemoryStorage();
+    const api = new MemorySyncApi();
+    const remoteStore = OutlineStore.empty();
+    remoteStore.insertNode({ parentId: null, text: "remote row" });
+    const remote = new OutlineSyncEngine({
+      outlineId: "gone",
+      deviceId: "dev-remote",
+      store: remoteStore,
+      api,
+      stateStore: new MemoryStateStore(),
+      pushDebounceMs: 5000,
+      pullIntervalMs: 0,
+      retryBaseMs: 0,
+      retryMaxMs: 0,
+    });
+    await remote.start();
+    await remote.syncNow();
+    remote.dispose();
+    remoteStore.close();
+    await api.deleteOutline("gone");
+    saveOutline(storage, "gone", "Gone", "local row");
+    const removed: string[] = [];
+    const errors: string[] = [];
+    const synced: string[] = [];
+    const manager = new BackgroundSync({
+      storage,
+      api: () => api,
+      outlines: () => [{ id: "gone", title: "Gone" }],
+      openOutlineId: () => "other",
+      deviceId: () => "dev-bg",
+      stateStore: () => new MemoryStateStore(),
+      intervalMs: 0,
+      onRemoteDelete: (id) => removed.push(id),
+      onError: (id, error) => errors.push(`${id}:${error.message}`),
+      onSynced: (id) => synced.push(id),
+    });
+    cleanups.push(() => manager.dispose());
+    await manager.syncAllNow();
+    expect(removed).toEqual(["gone"]);
+    expect(errors).toEqual([]);
+    expect(synced).toEqual([]);
+  });
+
   it("syncs non-open outlines one by one and leaves the open outline to its live engine", async () => {
     const storage = new MemoryStorage();
     saveOutline(storage, "o1", "Open", "open row");

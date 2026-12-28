@@ -75,7 +75,6 @@ interface SettingsProps {
   onRevokeDevice: (url: string, id: string) => Promise<void>;
   encryptionEnabled: boolean;
   encryptionUnlocked: boolean;
-  hiddenRemoteIds?: string[];
   mcpAllowWrites: boolean;
   onSetMcpWrites: (enabled: boolean) => Promise<void>;
   onSave: (url: string, token: string) => Promise<void>;
@@ -83,7 +82,6 @@ interface SettingsProps {
   onCleanLocal?: () => Promise<string>;
   onCleanRemote?: () => Promise<string>;
   onDeleteRemote?: () => Promise<string>;
-  onUnhideRemote?: (id: string) => Promise<void>;
   onSetupEncryption: (passphrase: string) => Promise<string>;
   onUnlockEncryption: (passphrase: string) => Promise<void>;
   onUseRecoveryKey: (code: string, passphrase: string) => Promise<void>;
@@ -117,7 +115,6 @@ export function Settings({
   onRevokeDevice,
   encryptionEnabled,
   encryptionUnlocked,
-  hiddenRemoteIds = [],
   mcpAllowWrites,
   onSetMcpWrites,
   onSave,
@@ -125,7 +122,6 @@ export function Settings({
   onCleanLocal,
   onCleanRemote,
   onDeleteRemote,
-  onUnhideRemote,
   onSetupEncryption,
   onUnlockEncryption,
   onUseRecoveryKey,
@@ -295,7 +291,7 @@ export function Settings({
     }
   };
 
-  const runAccount = async (action: "delete-remote" | "unhide", id?: string) => {
+  const runAccount = async (action: "delete-remote") => {
     setBusy(true);
     setError(null);
     setMessage(null);
@@ -304,9 +300,6 @@ export function Settings({
         const result = await onDeleteRemote?.();
         setConfirmRemoteDelete(false);
         setMessage(result ?? "Remote outline deleted");
-      } else if (id) {
-        await onUnhideRemote?.(id);
-        setMessage("Remote outline restored");
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -1307,8 +1300,8 @@ export function Settings({
             <section className="settings-panel" aria-labelledby="settings-maintenance-title">
               <h2 id="settings-maintenance-title">Maintenance</h2>
               <p className="hint">
-                Clean up deleted rows, compact remote sync history with a fresh snapshot, restore
-                locally hidden synced outlines, or delete the open outline everywhere.
+                Clean up deleted rows, compact remote sync history with a fresh snapshot, or delete
+                the open outline everywhere.
               </p>
               {(onCleanLocal || onCleanRemote || onDeleteRemote) && (
                 <div className="maintenance-row">
@@ -1342,28 +1335,6 @@ export function Settings({
                     ))}
                 </div>
               )}
-              <section className="settings-subsection" aria-label="Hidden synced outlines">
-                <h3>Hidden synced outlines</h3>
-                <p className="hint">
-                  Outlines deleted locally stay hidden from remote discovery. Restore a remote copy
-                  to add it back.
-                </p>
-                {hiddenRemoteIds.length === 0 ? (
-                  <p className="hint">No hidden synced outlines.</p>
-                ) : (
-                  hiddenRemoteIds.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void runAccount("unhide", id)}
-                    >
-                      Restore {id}
-                    </button>
-                  ))
-                )}
-              </section>
             </section>
           )}
 

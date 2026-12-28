@@ -387,6 +387,39 @@ describe("OutlineSyncEngine (cursor feed)", () => {
     expect(lines(b.store)).toEqual(lines(a.store));
   });
 
+  it("notifies once when the live watcher sees a server tombstone", async () => {
+    const api = new MemorySyncApi();
+    const deleted: string[] = [];
+    const a = makeDevice(api, "dev-a", {
+      waitTimeoutMs: 100,
+      onRemoteDelete: () => deleted.push("deleted"),
+    });
+    await a.engine.start();
+    a.store.insertNode({ parentId: null, text: "row" });
+    await a.engine.syncNow();
+    await api.deleteOutline(OUTLINE);
+    await vi.waitFor(() => expect(deleted).toHaveLength(1), { timeout: 1500, interval: 10 });
+    await a.engine.syncNow();
+    expect(deleted).toEqual(["deleted"]);
+  });
+
+  it("notifies on a 410 pull without surfacing an offline error", async () => {
+    const api = new MemorySyncApi();
+    let deleted = 0;
+    const a = makeDevice(api, "dev-a", {
+      onRemoteDelete: () => {
+        deleted++;
+      },
+    });
+    await a.engine.start();
+    a.store.insertNode({ parentId: null, text: "row" });
+    await a.engine.syncNow();
+    await api.deleteOutline(OUTLINE);
+    await a.engine.syncNow();
+    expect(deleted).toBe(1);
+    expect(a.engine.status().error).toBeUndefined();
+  });
+
   it("reports status changes and compactNow snapshots at the applied cursor", async () => {
     const api = new MemorySyncApi();
     const statuses: SyncStatus[] = [];

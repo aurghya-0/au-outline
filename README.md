@@ -119,7 +119,7 @@ Click a triangle to collapse/expand; click a bullet to open a node page. Inline 
 Desktop app data lives in the OS app-data directory (Windows: `%APPDATA%\com.auoutline.app\`):
 
 ```text
-index.json                     outline list, last opened id, hidden remote ids
+index.json                     outline list, last opened id, pending remote deletions
 outlines/{id}/snap.loro        compacted Loro snapshot
 outlines/{id}/log.bin          append-only CRC-framed update records
 outlines/{id}/history.json     local checkpoints (max 50, not synced)
@@ -166,6 +166,7 @@ docker compose exec app au-outline-sync user role alice superadmin
 - **E2E encryption:** Settings → Encryption creates a wrapped master key (Argon2id) and encrypts new blobs with XChaCha20-Poly1305. Save the one-time recovery key; old unencrypted blobs stay readable and are not re-encrypted.
 - **Public exposure:** set `AU_OUTLINE_PUBLIC_URL`, a URL-safe `POSTGRES_PASSWORD`, and `AU_OUTLINE_SIGNUP=open|closed`. Use `docker compose --profile proxy up -d --build` for Caddy TLS, or configure `AU_OUTLINE_TLS_CERT`/`AU_OUTLINE_TLS_KEY` and `AU_OUTLINE_LISTEN` for direct HTTPS. Rate limits are in-process/single-node; keep `AU_OUTLINE_TRUST_PROXY=0` unless behind a trusted proxy.
 - **Sync model:** each outline is a Loro document; updates upload as opaque frames with `(deviceId, seq)` and a server cursor. Local edits push after a 250 ms debounce; online clients long-poll `GET /api/outlines/:id/wait` (in-process wake broker + 500 ms DB fallback), and snapshots prune covered updates. Offline edits wait; concurrent edits merge via CRDT with a “Before merging remote changes” history checkpoint, and a focused editor buffer three-way merges instead of overwriting remote text. Idle outlines sync every 10 s and on focus/online.
+- **Deletion sync:** deleting an outline locally removes the local copy and deletes it on the server (queued and retried if offline). A server-side delete/tombstone removes the local copy on other devices, including a currently open outline, which falls back to another outline.
 - **Web shell:** public ruled-page landing with header nav, sign-in/sign-up sheet, features and self-host section; responsive app shell with mobile outline drawer, compact toolbar, account/admin centre. Browser storage is owner-scoped; different accounts start clean and deleting an account clears local data.
 - **Test harness:** `scripts/sync-test-server.ts` / `pnpm sync:test` starts disposable Postgres + Go server with `AU_OUTLINE_TEST_MODE=1` (`tester` / `test-password`, `/__reset`, `/__dump`). Dev/E2E only.
 
@@ -207,9 +208,9 @@ docs/                    plan.md (architecture/milestones) and mcp.md
 
 | Suite | Coverage |
 |---|---|
-| `pnpm test` | **253 Vitest tests** (35 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/crypto/background/transport/auth client, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP |
+| `pnpm test` | **256 Vitest tests** (35 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP |
 | `pnpm test:go` | Go sync server tests: auth/roles, rate limits, blobs, admin APIs, accounts/sessions/password/delete, cursor sync, snapshots/tombstones, static/security; Postgres integration with `TEST_DATABASE_URL` |
-| `pnpm e2e` | **77 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, account settings, admin dashboard/roles, mobile layout, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, devices/revocation, E2E encryption, background sync, restore/delete, accessibility and responsive checks |
+| `pnpm e2e` | **77 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, account settings, admin dashboard/roles, mobile layout, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
 | `pnpm bench` | 100k-node gates: load ≤ 1.5 s, flatten ≤ 300 ms, collapse ≤ 5 ms, search ≤ 100 ms, RSS ≤ 500 MB (`bench:10k` in CI) |
 | `pnpm mcp:bench` | 100k MCP gates: first/second page ≤ 500 ms, warm search ≤ 100 ms |
 | Rust tests | **10 tests**: framed logs, shared MCP fixture parity, path/URL validation, keychain and settings/sync state |

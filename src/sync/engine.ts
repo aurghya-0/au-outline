@@ -110,6 +110,8 @@ export interface SyncEngineOptions {
   waitTimeoutMs?: number;
   /** Called before remote changes are merged over local pending edits; save a recovery checkpoint here. */
   onConflictMerge?: () => void | Promise<void>;
+  /** Called once when the server reports this outline deleted (tombstone, 410, or wait result). */
+  onRemoteDelete?: () => void;
 }
 
 function vvFromRecord(record: Record<string, number>): VersionVector {
@@ -148,6 +150,7 @@ export class OutlineSyncEngine {
   readonly #fallbackDeviceId: string;
   readonly #waitTimeoutMs: number;
   readonly #onConflictMerge: (() => void | Promise<void>) | undefined;
+  readonly #onRemoteDelete: (() => void) | undefined;
 
   #state: SyncState | null = null;
   #localChanges = 0;
@@ -166,6 +169,7 @@ export class OutlineSyncEngine {
   #lastStatus: SyncStatus | null = null;
   #waitError: string | undefined;
   #watching = false;
+  #remoteDeleted = false;
   #ownPushCursors = new Set<number>();
 
   constructor(opts: SyncEngineOptions) {
@@ -183,6 +187,7 @@ export class OutlineSyncEngine {
     this.#fallbackDeviceId = opts.deviceId;
     this.#waitTimeoutMs = opts.waitTimeoutMs ?? 0;
     this.#onConflictMerge = opts.onConflictMerge;
+    this.#onRemoteDelete = opts.onRemoteDelete;
   }
 
   /** Load persisted sync state, subscribe to local edits and start timers. */
@@ -270,7 +275,7 @@ export class OutlineSyncEngine {
     if (this.#watching || this.#waitTimeoutMs <= 0 || !this.#api.waitForChanges) return;
     this.#watching = true;
     void (async () => {
-      while (!this.#disposed && this.#state !== null) {
+      while (!this.#disposed && !this.#remoteDeleted && this.#state !== null) {
         const state = this.#state;
         try {
           const result: WaitResult = await this.#api.waitForChanges!(
@@ -283,7 +288,11 @@ export class OutlineSyncEngine {
             this.#waitError = undefined;
             this.#emitStatus();
           }
-          if (result.changed || result.cursor > state.cursor || result.deletedAt !== null) {
+          if (result.deletedAt !== null) {
+            this.#markRemoteDeleted();
+            return;
+          }
+          if (result.changed || result.cursor > state.cursor) {
             await this.pull();
           }
         } catch (error) {
@@ -327,8 +336,18 @@ export class OutlineSyncEngine {
     this.#onStatus?.(next);
   }
 
+  #markRemoteDeleted(): void {
+    if (this.#remoteDeleted) return;
+    this.#remoteDeleted = true;
+    clearTimeout(this.#pushTimer ?? undefined);
+    clearTimeout(this.#retryTimer ?? undefined);
+    this.#pushTimer = null;
+    this.#retryTimer = null;
+    this.#onRemoteDelete?.();
+  }
+
   #enqueue(task: () => Promise<void>): Promise<void> {
-    if (this.#disposed) return Promise.resolve();
+    if (this.#disposed || this.#remoteDeleted) return Promise.resolve();
     const run = this.#queue.then(async () => {
       if (this.#disposed) return;
       this.#inFlight++;
@@ -392,6 +411,7 @@ export class OutlineSyncEngine {
   }
 
   async #push(): Promise<number | null> {
+    if (this.#remoteDeleted) return null;
     const state = this.#stateOrThrow();
     const from = vvFromRecord(state.lastPushedVV);
     if (!this.#store.hasChangesSince(from)) return null;
@@ -402,7 +422,16 @@ export class OutlineSyncEngine {
     // the upload is in flight must stay pending for the next update.
     const exportedVV = recordFromVV(this.#store.versionVector());
     const blob = frameBlob(available);
-    const result = await this.#api.putUpdate(this.outlineId, state.deviceId, seq, blob);
+    let result;
+    try {
+      result = await this.#api.putUpdate(this.outlineId, state.deviceId, seq, blob);
+    } catch (error) {
+      if (error instanceof SyncApiError && error.status === 410) {
+        this.#markRemoteDeleted();
+        return null;
+      }
+      throw error;
+    }
     this.#ownPushCursors.add(result.cursor);
 
     // state.cursor intentionally does not jump to the returned cursor: another device
@@ -426,12 +455,21 @@ export class OutlineSyncEngine {
   }
 
   async #compact(): Promise<void> {
+    if (this.#remoteDeleted) return;
     const state = this.#stateOrThrow();
     const snapshot = frameBlob(this.#store.save());
     // The snapshot contains local state, but coversCursor must only cover updates this
     // client has applied from the server; own local updates beyond that are still on
     // the server as updates and are re-applied idempotently after a snapshot boot.
-    await this.#api.putSnapshot(this.outlineId, state.cursor, snapshot);
+    try {
+      await this.#api.putSnapshot(this.outlineId, state.cursor, snapshot);
+    } catch (error) {
+      if (error instanceof SyncApiError && error.status === 410) {
+        this.#markRemoteDeleted();
+        return;
+      }
+      throw error;
+    }
     state.updatesSinceSnapshot = 0;
     state.bytesSinceSnapshot = 0;
     await this.#saveState();
@@ -458,6 +496,7 @@ export class OutlineSyncEngine {
   }
 
   async #pull(localPending = false, ownCursor: number | null = null): Promise<void> {
+    if (this.#remoteDeleted) return;
     const state = this.#stateOrThrow();
     const mergeRisk = localPending || this.#ownPushCursors.size > 0;
     let conflictNotified = false;
@@ -466,7 +505,13 @@ export class OutlineSyncEngine {
       try {
         page = await this.#api.getChanges(this.outlineId, state.cursor, 200);
       } catch (error) {
-        if (error instanceof SyncApiError && error.status === 404) return;
+        if (error instanceof SyncApiError) {
+          if (error.status === 410) {
+            this.#markRemoteDeleted();
+            return;
+          }
+          if (error.status === 404) return;
+        }
         throw error;
       }
       let progressed = false;

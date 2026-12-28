@@ -106,6 +106,12 @@ import { WebShell } from "./ui/WebShell";
 type ExportFormat = "markdown" | "opml" | "json";
 type WebAuthState = "checking" | "anonymous" | "authenticated";
 
+interface LocalRemoveOptions {
+  commitActive?: boolean;
+  hidden?: string[];
+  addOutlines?: OutlineIndexFile["outlines"];
+}
+
 function systemTheme(): Theme {
   return typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches
@@ -224,6 +230,10 @@ export default function App() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const importModeRef = useRef<"new" | "append">("new");
   const bridgeCheckpointedRef = useRef(new Set<string>());
+  const removeOutlinesLocallyRef = useRef<(ids: string[], opts?: LocalRemoveOptions) => Promise<void>>(
+    async () => {},
+  );
+  const handleRemoteDeleteRef = useRef<(ids: string[]) => void>(() => {});
 
   const hasSyncAuth = useCallback(
     () => (isTauri ? tokenRef.current !== null && tokenRef.current.length > 0 : webUserRef.current !== null),
@@ -375,6 +385,7 @@ export default function App() {
         pushToast(`Sync: ${error.message}`);
       },
       onSynced: (id) => getGlobalSearch().invalidate(id),
+      onRemoteDelete: (id) => handleRemoteDeleteRef.current([id]),
     });
     backgroundSyncRef.current = manager;
     manager.start();
@@ -436,6 +447,7 @@ export default function App() {
       pushDebounceMs: 250,
       waitTimeoutMs: 12_000,
       onConflictMerge: reportMergeConflict,
+      onRemoteDelete: () => handleRemoteDeleteRef.current([current.id]),
       onStatus: (next) => {
         if (generation === syncGenerationRef.current) setSyncStatus(next);
       },
@@ -468,57 +480,39 @@ export default function App() {
     if (!currentSettings?.syncUrl || !hasSyncAuth()) return;
     try {
       const api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
-      const remote = await api.listOutlines();
       const idx = indexRef.current;
       if (!idx) return;
+      // hiddenRemoteIds is the pending-remote-delete queue for local deletes.
+      const hidden = new Set(idx.hiddenRemoteIds ?? []);
+      for (const id of [...hidden]) {
+        try {
+          await api.deleteOutline(id);
+          hidden.delete(id);
+        } catch {
+          // Offline or transient failure: keep queued and retry on the next discovery.
+        }
+      }
+      const remote = await api.listOutlines();
       const activeIds = new Set(remote.filter((o) => o.deletedAt === null).map((o) => o.id));
       const deletedIds = new Set(remote.filter((o) => o.deletedAt !== null).map((o) => o.id));
       const known = new Set(idx.outlines.map((o) => o.id));
-      const hidden = new Set(idx.hiddenRemoteIds ?? []);
-      const toRemove = idx.outlines
-        .filter((o) => deletedIds.has(o.id))
-        .map((o) => o.id)
-        .filter((id) => sessionRef.current?.id !== id);
-      for (const id of toRemove) {
-        await storageRef.current.remove(id).catch(() => {});
-      }
+      const toRemove = idx.outlines.filter((o) => deletedIds.has(o.id)).map((o) => o.id);
       const added = [...activeIds].filter(
         (id) => !known.has(id) && !hidden.has(id) && !deletedIds.has(id),
       );
-      const nextOutlines = idx.outlines.filter((o) => !toRemove.includes(o.id));
-      if (toRemove.length === 0 && added.length === 0) return;
-      const next: OutlineIndexFile = {
-        ...idx,
-        outlines: [
-          ...nextOutlines,
-          ...added.map((id) => ({ id, title: "Synced outline", updatedAt: Date.now() })),
-        ],
-        lastOpenedId:
-          idx.lastOpenedId && toRemove.includes(idx.lastOpenedId)
-            ? (nextOutlines[0]?.id ?? added[0] ?? null)
-            : idx.lastOpenedId,
-      };
-      writeIndexSoon(next);
+      const remainingHidden = [...hidden].filter((id) => !deletedIds.has(id));
+      const hiddenChanged = remainingHidden.length !== (idx.hiddenRemoteIds?.length ?? 0);
+      if (toRemove.length === 0 && added.length === 0 && !hiddenChanged) return;
+      await removeOutlinesLocallyRef.current(toRemove, {
+        commitActive: false,
+        hidden: remainingHidden,
+        addOutlines: added.map((id) => ({ id, title: "Synced outline", updatedAt: Date.now() })),
+      });
       if (added.length > 0) void backgroundSyncRef.current?.syncAllNow();
     } catch (e) {
       pushToast(`Sync: ${e instanceof Error ? e.message : String(e)}`);
     }
   }, [hasSyncAuth, pushToast, writeIndexSoon]);
-
-  const unhideRemote = useCallback(
-    async (id: string): Promise<void> => {
-      const cur = indexRef.current;
-      if (!cur) return;
-      const hidden = (cur.hiddenRemoteIds ?? []).filter((item) => item !== id);
-      const next: OutlineIndexFile = { ...cur };
-      if (hidden.length > 0) next.hiddenRemoteIds = hidden;
-      else delete next.hiddenRemoteIds;
-      writeIndexSoon(next);
-      await discoverOutlines();
-      pushToast("Remote outline restored");
-    },
-    [discoverOutlines, pushToast, writeIndexSoon],
-  );
 
   const activateEncryptionKey = useCallback(
     async (key: Uint8Array) => {
@@ -650,6 +644,89 @@ export default function App() {
       else releaseWebLock(prev.id);
     }
   }, [getGlobalSearch, releaseWebLock, stopSync]);
+
+  const removeOutlinesLocally = useCallback(
+    async (ids: string[], opts: LocalRemoveOptions = {}) => {
+      const idx = indexRef.current;
+      if (!idx) return;
+      const removeSet = new Set(ids);
+      const storage = storageRef.current;
+      const active = sessionRef.current;
+      const activeDeleted = active !== null && removeSet.has(active.id);
+      try {
+        if (activeDeleted) {
+          if (opts.commitActive) commitRef.current?.();
+          setSession(null);
+          await closeCurrent();
+        }
+        for (const id of ids) {
+          await storage.remove(id).catch(reportStorageError);
+          getGlobalSearch().invalidate(id);
+        }
+        const latest = indexRef.current ?? idx;
+        const outlines = latest.outlines.filter((o) => !removeSet.has(o.id));
+        for (const entry of opts.addOutlines ?? []) {
+          if (!outlines.some((o) => o.id === entry.id)) outlines.push(entry);
+        }
+        const hidden = opts.hidden
+          ? [...new Set(opts.hidden)]
+          : (latest.hiddenRemoteIds ?? []).filter((id) => !removeSet.has(id));
+        let next: OutlineIndexFile = {
+          ...latest,
+          outlines,
+          lastOpenedId:
+            latest.lastOpenedId && outlines.some((o) => o.id === latest.lastOpenedId)
+              ? latest.lastOpenedId
+              : null,
+        };
+        if (hidden.length > 0) next.hiddenRemoteIds = hidden;
+        else delete next.hiddenRemoteIds;
+        if (next.outlines.length === 0) {
+          const nid = newId();
+          const ntitle = "My outline";
+          await acquireWebLock(nid);
+          const created = await createOutline(nid, ntitle, storage, sessionOptions);
+          next = {
+            ...next,
+            outlines: [{ id: nid, title: ntitle, updatedAt: Date.now() }],
+            lastOpenedId: nid,
+          };
+          writeIndexSoon(next);
+          activate(created, next);
+          return;
+        }
+        const mustOpen = activeDeleted || !sessionRef.current;
+        if (mustOpen) {
+          const target = next.lastOpenedId ?? next.outlines[0]!.id;
+          next = { ...next, lastOpenedId: target };
+          writeIndexSoon(next);
+          await acquireWebLock(target);
+          const opened = await openOutline(target, storage, sessionOptions);
+          activate(opened, next);
+        } else {
+          writeIndexSoon(next);
+        }
+      } catch (e) {
+        reportStorageError(e);
+      }
+    },
+    [
+      acquireWebLock,
+      activate,
+      closeCurrent,
+      getGlobalSearch,
+      reportStorageError,
+      sessionOptions,
+      writeIndexSoon,
+    ],
+  );
+
+  useEffect(() => {
+    removeOutlinesLocallyRef.current = removeOutlinesLocally;
+    handleRemoteDeleteRef.current = (ids) => {
+      if (ids.length > 0) void removeOutlinesLocally(ids, { commitActive: false });
+    };
+  }, [removeOutlinesLocally]);
 
   useEffect(() => {
     if (isTauri) return;
@@ -1130,55 +1207,35 @@ export default function App() {
     async (id: string) => {
       const idx = indexRef.current;
       if (!idx) return;
-      const storage = storageRef.current;
-      if (sessionRef.current?.id === id) {
-        commitRef.current?.();
-        setSession(null);
-        await closeCurrent();
+      const currentSettings = settingsRef.current;
+      const canSync = Boolean(currentSettings?.syncUrl && hasSyncAuth());
+      const hidden = idx.hiddenRemoteIds ?? [];
+      await removeOutlinesLocally([id], {
+        commitActive: true,
+        hidden: hidden.includes(id) ? hidden : [...hidden, id],
+      });
+      if (!canSync) return;
+      let api;
+      try {
+        api = buildSyncApi(currentSettings!, tokenRef.current ?? "", syncKeyRef.current);
+      } catch {
+        return;
       }
       try {
-        await storage.remove(id);
-      } catch (e) {
-        reportStorageError(e);
-      }
-      getGlobalSearch().invalidate(id);
-      const latest = indexRef.current ?? idx;
-      const hidden = latest.hiddenRemoteIds ?? [];
-      let next: OutlineIndexFile = {
-        ...latest,
-        outlines: latest.outlines.filter((o) => o.id !== id),
-        lastOpenedId: latest.lastOpenedId === id ? null : latest.lastOpenedId,
-        hiddenRemoteIds: hidden.includes(id) ? hidden : [...hidden, id],
-      };
-      try {
-        if (next.outlines.length === 0) {
-          const nid = newId();
-          const ntitle = "My outline";
-          await acquireWebLock(nid);
-          const created = await createOutline(nid, ntitle, storage, sessionOptions);
-          next = {
-            version: 1,
-            hiddenRemoteIds: next.hiddenRemoteIds,
-            outlines: [{ id: nid, title: ntitle, updatedAt: Date.now() }],
-            lastOpenedId: nid,
-          };
-          writeIndexSoon(next);
-          activate(created, next);
-          return;
-        }
-        const target = next.lastOpenedId ?? next.outlines[0]!.id;
-        next = { ...next, lastOpenedId: target };
+        await api.deleteOutline(id);
+        const cur = indexRef.current;
+        if (!cur) return;
+        const remaining = (cur.hiddenRemoteIds ?? []).filter((item) => item !== id);
+        if (remaining.length === (cur.hiddenRemoteIds?.length ?? 0)) return;
+        const next: OutlineIndexFile = { ...cur };
+        if (remaining.length > 0) next.hiddenRemoteIds = remaining;
+        else delete next.hiddenRemoteIds;
         writeIndexSoon(next);
-        if (!sessionRef.current) {
-          await acquireWebLock(target);
-          const opened = await openOutline(target, storage, sessionOptions);
-          activate(opened, next);
-        }
-      } catch (e) {
-        reportStorageError(e);
+      } catch {
+        // Kept in hiddenRemoteIds; discovery retries the remote delete.
       }
     },
-    [acquireWebLock, activate, closeCurrent, getGlobalSearch, reportStorageError, sessionOptions, writeIndexSoon],
+    [hasSyncAuth, removeOutlinesLocally, writeIndexSoon],
   );
 
   const deleteEverywhere = useCallback(async (): Promise<string> => {
@@ -1189,13 +1246,14 @@ export default function App() {
     const api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
     const outlineId = current.id;
     const result = await api.deleteOutline(outlineId);
-    await deleteOutline(outlineId);
+    const hidden = (indexRef.current?.hiddenRemoteIds ?? []).filter((id) => id !== outlineId);
+    await removeOutlinesLocally([outlineId], { commitActive: true, hidden });
     const message = result.deleted
       ? "Deleted remote outline and local copy"
       : "Deleted local outline (not present on server)";
     pushToast(message);
     return message;
-  }, [deleteOutline, hasSyncAuth, pushToast]);
+  }, [hasSyncAuth, pushToast, removeOutlinesLocally]);
 
   const rename = useCallback((value: string) => {
     const current = sessionRef.current;
@@ -1433,6 +1491,7 @@ export default function App() {
               activate(opened, next);
             }
           }
+          void discoverOutlines();
           return {
             outlineId: id,
             tool: payload.operation,
@@ -1440,7 +1499,9 @@ export default function App() {
             trashedTo,
             version,
             changedNodeIds: [],
-            warnings: ["Remote outline is untouched; recover with the local trash or checkpoints"],
+            warnings: [
+              "Remote deletion queued for the next sync; recover locally with trash or checkpoints",
+            ],
           };
         }
 
@@ -1548,7 +1609,7 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
-  }, [activate, closeCurrent, sessionOptions, setIndex, writeIndexNow]);
+  }, [activate, closeCurrent, discoverOutlines, sessionOptions, setIndex, writeIndexNow]);
 
   const syncSettingsNow = useCallback(
     async (url: string, tokenInput: string) => {
@@ -1971,7 +2032,6 @@ export default function App() {
           onRevokeDevice={revokeWebDevice}
           encryptionEnabled={encryptionEnabled}
           encryptionUnlocked={encryptionUnlocked}
-          hiddenRemoteIds={index?.hiddenRemoteIds ?? []}
           mcpAllowWrites={settings.mcpAllowWrites === true}
           onSetMcpWrites={setMcpWrites}
           onSave={applySyncSettings}
@@ -1979,7 +2039,6 @@ export default function App() {
           onCleanLocal={cleanLocal}
           onCleanRemote={cleanRemote}
           onDeleteRemote={deleteEverywhere}
-          onUnhideRemote={unhideRemote}
           onSetupEncryption={setupEncryption}
           onUnlockEncryption={unlockEncryptionWithPassphrase}
           onUseRecoveryKey={useRecoveryKey}

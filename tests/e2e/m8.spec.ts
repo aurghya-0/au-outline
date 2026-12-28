@@ -215,7 +215,7 @@ test("background sync catches up idle outlines and updates discovered titles", a
   await contextB.close();
 });
 
-test("restores a locally hidden synced outline and deletes an outline everywhere", async ({
+test("deleting an outline locally or on the server removes it on other devices", async ({
   browser,
 }) => {
   await resetSyncServer();
@@ -229,43 +229,24 @@ test("restores a locally hidden synced outline and deletes an outline everywhere
   await a.getByLabel("Outline title").click();
   await configureSync(a);
   await expect(a.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
-  const indexA = await readStoredIndex(a);
-  const outlineId = indexA.outlines[0]!.id;
+  const outlineId = (await readStoredIndex(a)).outlines[0]!.id;
 
   const contextB = await browser.newContext();
   const b = await contextB.newPage();
   await openApp(b);
   await configureSync(b);
+  const sidebarA = a.getByRole("complementary", { name: "Outlines" });
   const sidebarB = b.getByRole("complementary", { name: "Outlines" });
   await expect(sidebarB.getByRole("button", { name: /KeepRemote|Synced outline/ }).first()).toBeVisible({
     timeout: 15_000,
   });
   await sidebarB.getByRole("button", { name: /KeepRemote|Synced outline/ }).first().click();
   await expect(b.getByLabel("Outline title")).toHaveValue("KeepRemote", { timeout: 15_000 });
+
+  // Local delete on B deletes the server outline; A’s live sync removes its open copy.
   await b.getByRole("button", { name: "Delete KeepRemote" }).click();
   await b.getByRole("button", { name: "Confirm delete KeepRemote" }).click();
   await expect(sidebarB).not.toContainText("KeepRemote");
-  await expect(sidebarB).not.toContainText("Synced outline");
-
-  // Un-hide via Settings restores it from the remote copy.
-  const dialogB = await openSettings(b);
-  await dialogB.getByRole("button", { name: "Maintenance", exact: true }).click();
-  await expect(dialogB.getByRole("button", { name: `Restore ${outlineId}`, exact: true })).toBeVisible();
-  await dialogB.getByRole("button", { name: `Restore ${outlineId}`, exact: true }).click();
-  await expect(dialogB.getByText("Remote outline restored")).toBeVisible({ timeout: 10_000 });
-  await dialogB.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(sidebarB.getByRole("button", { name: /KeepRemote|Synced outline/ }).first()).toBeVisible({
-    timeout: 10_000,
-  });
-
-  // Delete everywhere records a server tombstone and removes the local outline.
-  const dialogA = await openSettings(a);
-  await dialogA.getByRole("button", { name: "Maintenance", exact: true }).click();
-  await dialogA.getByRole("button", { name: "Delete open outline everywhere", exact: true }).click();
-  await dialogA.getByRole("button", { name: "Confirm delete open outline everywhere", exact: true }).click();
-  await expect(dialogA.getByText(/Deleted (remote outline and local copy|local outline)/)).toBeVisible({
-    timeout: 10_000,
-  });
   await expect
     .poll(async () => {
       const dump = await serverDump();
@@ -273,11 +254,43 @@ test("restores a locally hidden synced outline and deletes an outline everywhere
       return outline?.deletedAt !== null && outline?.deletedAt !== undefined;
     })
     .toBe(true);
-  await dialogA.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(sidebarA).not.toContainText("KeepRemote", { timeout: 15_000 });
 
-  // Another device observes the tombstone and removes its local copy.
+  // Server-side delete of an active outline on A also removes B’s open copy.
+  await a.getByRole("button", { name: "+ New outline" }).click();
+  const titleA = a.getByLabel("Outline title");
+  await expect(titleA).toHaveValue("Untitled outline");
+  await titleA.fill("DirectDelete");
+  await titleA.press("Enter");
+  await startEmptyOutline(a);
+  await a.keyboard.type("Server delete body");
+  await a.getByLabel("Outline title").click();
+  await a.getByRole("button", { name: "Sync now" }).click();
+  await expect(a.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
+  const directId = (await readStoredIndex(a)).outlines.find((o) => o.title === "DirectDelete")!.id;
+
   await b.getByRole("button", { name: "Sync now" }).click();
-  await expect(sidebarB).not.toContainText("KeepRemote", { timeout: 10_000 });
+  await expect(
+    sidebarB.getByRole("button", { name: /DirectDelete|Synced outline/ }).first(),
+  ).toBeVisible({ timeout: 15_000 });
+  await sidebarB.getByRole("button", { name: /DirectDelete|Synced outline/ }).first().click();
+  await expectLines(b, ["Server delete body"]);
+
+  const status = await a.evaluate(
+    async (id) => (await fetch(`/api/outlines/${id}`, { method: "DELETE" })).status,
+    directId,
+  );
+  expect(status).toBe(200);
+  await expect
+    .poll(async () => {
+      const dump = await serverDump();
+      const outline = dump.outlines.find((item) => item.id === directId);
+      return outline?.deletedAt !== null && outline?.deletedAt !== undefined;
+    })
+    .toBe(true);
+  await expect(sidebarA).not.toContainText("DirectDelete", { timeout: 15_000 });
+  await expect(sidebarB).not.toContainText("DirectDelete", { timeout: 15_000 });
+  await expect(sidebarB).not.toContainText("Synced outline", { timeout: 15_000 });
   await contextA.close();
   await contextB.close();
 });

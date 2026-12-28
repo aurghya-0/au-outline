@@ -401,25 +401,26 @@ outline open):
   without blocking the active engine. It pauses while the UI switches outlines and
   waits for an in-flight background job for the clicked outline before opening it,
   preventing a pull/persist race with the live engine.
-- Remote delete / hidden restore: Settings → "Delete open outline everywhere" calls
-  Worker `POST /v1/delete-outline` (fallback list+delete for test endpoints), removes
-  the local outline, and marks its id in `hiddenRemoteIds`; Settings also lists hidden
-  ids with Restore buttons that clear the hidden flag and re-discover. There is no
-  remote manifest/tombstone: another device that still holds the deleted outline
-  locally can re-upload it on its next sync, and deletion is immediate key removal.
+- Bidirectional outline deletion: local deletes (`deleteOutline` / MCP index edits)
+  remove the local copy, add the id to `hiddenRemoteIds` as the pending remote-delete
+  queue, and call `DELETE /api/outlines/:id` when sync is configured; failures stay
+  queued and `discoverOutlines` retries them on focus/online/manual sync/startup.
+  Server tombstones returned by `listOutlines` remove local copies (including the
+  open outline, which closes and opens/creates a fallback); the live `/wait` watcher
+  and `BackgroundSync` also catch server tombstones/410s via `onRemoteDelete`, so
+  another device’s delete propagates without manual sync. `hiddenRemoteIds` no longer
+  has a Restore UI.
 - Encryption + auth client modules: `src/sync/crypto.ts` (Argon2id key wrapping,
   XChaCha20-Poly1305 blob frames, encrypted endpoint wrapper, recovery code),
   `src/sync/endpoint.ts`, `src/sync/oauth.ts` (device login/poll/revoke via raw
   `sync_http` POST), Settings encryption/sign-in/revoke/delete controls. Rust
   `sync_http` now allows POST and optional auth/body content type; keychain adds
   `sync-e2e-key` commands; browser fallback mirrors them for Playwright.
-- Limits: hidden local deletion still leaves remote bytes untouched unless the
-  "everywhere" action is used; remote key deletion has no manifest versioning.
-  CORS is opt-in via `CORS_ORIGIN`; Worker still has no browser origin by default.
-  Periodic active pull + 20 s foreground sync + 30 s background all-outline sync;
-  failed outlines surface via toast/status and retry on next trigger. A process can
-  be killed mid-push; immutable shard names + index-last ordering keep prior state
-  readable. E2E encryption cannot be enabled retroactively without leaving old
+- Limits: pending remote deletes retry on the next discovery/sync and remain hidden
+  locally until confirmed; server tombstones purge after retention. Periodic active
+  pull/wait watcher + 10 s background all-outline sync; failed outlines surface via
+  toast/status and retry on next trigger. E2E encryption cannot be enabled
+  retroactively without leaving old
   plaintext objects in R2 (they remain readable; rotate by deleting/re-uploading).
 - Test seam: `scripts/sync-test-server.ts` wraps the real Worker handler over HTTP
   with in-memory R2 + D1 fakes, fake GitHub OAuth endpoints, and
@@ -1429,7 +1430,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.1 Go server + responsive web shell + admin dashboard + realtime sync): 253 Vitest tests in 35 files, 77
+**Current suite (v0.2.1 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 77
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
@@ -1582,7 +1583,7 @@ and include tests for the removed Cloudflare Worker where noted.
 | One lost/leaked sync/device token | Device token only in OS keychain, never in files/logs; hashed in Postgres; revoke from web Account → Desktop devices or `au-outline-sync devices revoke`; user scoping limits blast radius |
 | Sync snapshot pointer races | Content-addressed snapshots; any pointer is a valid starting base; reader verifies sha256. Snapshot import merges into the live doc (unpushed local edits survive); covered by a test replaying an older snapshot pointer |
 | Browser/CORS boundary | Web talks same-origin (no CORS) and desktop talks through Rust `sync_http`; the server rejects cross-origin mutations via Origin checks. A future cross-origin client needs explicit CORS/origin policy |
-| Outline sync scope limits | Only the open outline auto-syncs; other outlines pull on open, and discovery runs on startup/settings save/manual Sync now. Deleting locally does not delete the remote outline; `hiddenRemoteIds` keeps it hidden on this device (no un-hide UI in v1), while remote deletion/outline-list versioning is v1.1 |
+| Outline sync scope limits | Only the open outline has a live `/wait` watcher; idle outlines sync in `BackgroundSync` every 10 s and discovery runs on startup/settings save/focus/online/manual Sync now. Local deletes queue remote tombstones in `hiddenRemoteIds` and retry on discovery; server tombstones/410s remove local copies (active and idle) on other devices. |
 | Keychain/transport platform coverage | Windows keychain roundtrip and real Tauri reqwest smoke verified locally; Linux CI compiles with `linux-native` keyring + system OpenSSL (`libssl-dev`) but keychain/HTTP are not exercised there. `native-tls` chosen over `rustls` because rustls/ring failed to build on this Windows ARM machine (no clang) |
 | Duplicate device ids if app data is copied | `deviceId` lives in `settings.json`; cloning app-data between machines would have two writers on `dev/{sameId}`. Normal installs generate a fresh UUIDv7; copying profiles is unsupported |
 | Cold WebView2 init on first-ever launch slower than budget | Measured in M0/M2; budgets have separate cold numbers; skeleton paints before JS/wasm loads; wasm asset is ~1.05 MB gzip, so first `outline_ready` is the number to watch |
@@ -1606,13 +1607,13 @@ and include tests for the removed Cloudflare Worker where noted.
 | M7 history/GC boundaries | History checkpoints are local (not synced) and capped at 50; remote/tombstone GC is manual/bounded and history can still restore pre-GC states. Remote prune deletes old snapshots only after every discovered device index is covered by the current snapshot; a reader mid-download of an older snapshot file could race with deletion, so retain/grace policy remains a follow-up |
 | M7 worker split decision | No Web Worker introduced: measured load/search/memory remain inside gates on the main thread and a worker would need the same text cache plus structured-clone copies. Revisit if outlines grow substantially past 100k or cross-outline queries over many large outlines become slow |
 | MCP dual writers (app + sidecar) | M10 implemented per-outline `outline.lock` + authenticated loopback app bridge (Rust 127.0.0.1 ephemeral port, token, appVersion handshake, Tauri event to live store) and standalone writer when lock free; stale lock recovery by dead PID/30 s lease; bridge unavailable while app-locked returns `outline_in_use`. Native release smoke verified bridge write→UI→undo and killed-app lock recovery; 24 M10 tests cover lock/bridge/conflict. Reads still disk-snapshot based and can lag in-app autosave debounce briefly |
-| MCP write safety / agent mistakes | M10 implemented off-by-default `mcpAllowWrites` + `--read-only`, expectedVersion conflicts with currentVersion, idempotency cache (file capped), batch dry-run no writes, first-write checkpoints + `restore_checkpoint`, `delete_outline` local trash + hidden id, rotating metadata-only `mcp.log` (verified no note text/settings in tests), 200-edit/1 MiB/64 KiB/5000-node caps, opt-in resource subscriptions. `delete_outline` has no MCP restore tool (manual trash/checkpoint); remote sync data untouched; local files are not encrypted so no `outline_locked` state |
+| MCP write safety / agent mistakes | M10 implemented off-by-default `mcpAllowWrites` + `--read-only`, expectedVersion conflicts with currentVersion, idempotency cache (file capped), batch dry-run no writes, first-write checkpoints + `restore_checkpoint`, `delete_outline` local trash + hidden id, rotating metadata-only `mcp.log` (verified no note text/settings in tests), 200-edit/1 MiB/64 KiB/5000-node caps, opt-in resource subscriptions. `delete_outline` has no MCP restore tool (manual trash/checkpoint); its hidden id queues remote deletion on the next app sync; local files are not encrypted so no `outline_locked` state |
 | MCP sidecar packaging and schema drift | M10 ships the M9 Bun-compiled (~140–160 MB) sidecar through Tauri `externalBin` (`src-tauri/binaries/au-outline-mcp-<target-triple>` copied by `pnpm mcp:build --target=<rust-triple>`); release build places `au-outline-mcp(.exe)` next to app exe and Settings resolves that path. Version mismatch fails with `version_mismatch`. Windows NSIS/WiX hooks stop `au-outline-mcp.exe` before file replacement/uninstall so active MCP clients cannot block updates. GitHub release workflow builds Windows x64/ARM64 and Linux x64 sidecars/installers; local runtime verified on Windows arm64; macOS/Linux runtime/signing pending |
 | MCP client config drift | All listed clients use the same stdio server contract; config snippets generated by app and verified against current installed releases in `docs/mcp.md`; MCP Inspector plus per-client smoke matrix; no client-specific protocol forks. Remote/hosted MCP and OAuth are explicitly outside M9–M10 |
 | M8 E2E key recovery / lost passphrase | Master key is wrapped by Argon2id from the passphrase and stored unlocked in the OS keychain; setup displays a one-time recovery code (`aur1:...`) to import on another device. Losing both passphrase and recovery code makes remote ciphertext unrecoverable; no server-side escrow. `lock` drops only the keychain key, not remote data. Changing passphrase re-wraps the key without re-uploading blobs |
 | M8 migration from unencrypted remote data | Enabling encryption wraps new writes; legacy flags-0/raw-JSON objects remain readable and are not re-encrypted automatically, so old plaintext shards/snapshots remain in R2 until rotated/deleted. Wrapper preserves inner engine frames for compatibility (`decryptBlob` flags 0 passthrough) and tests cover both encrypted and plaintext shards |
 | M8 OAuth/D1 deployment config | OAuth requires D1 binding + `OAUTH_CLIENT_ID/SECRET/STATE_SECRET` + `PUBLIC_URL` and a GitHub callback `<PUBLIC_URL>/auth/callback`; missing config returns 503 and legacy static-token mode remains available without D1. Token revoke deletes credentials only after server 204; device polling rows expire after 10 min. Real Cloudflare/D1 deployment still pending credentials |
-| M8 remote deletion semantics | `POST /v1/delete-outline` removes all `o/{id}/` objects immediately; no manifest/tombstone means another device with a local copy can re-upload the outline on its next sync, and concurrent readers may see 404 mid-download. Local delete remains remote-preserving with `hiddenRemoteIds` and Settings Restore. Full versioned manifest/tombstones remains follow-up |
+| M8 remote deletion semantics | `DELETE /api/outlines/:id` writes a server tombstone (`deleted_at`/`purge_after`); `GET /api/outlines` exposes it, writes return 410 Gone, and `wait` wakes with `deletedAt`. Clients remove local copies on tombstone/410 and switch away from an active deleted outline; local deletes call DELETE and queue the id in `hiddenRemoteIds` until confirmed. Tombstones purge after retention, after which clients already removed their copies. |
 | M8 background sync race/persistence | BackgroundSync persists pulls through `OutlineSession` — including partially applied pulls in `finally` before disposing — and propagates engine errors; pauses during outline switches and App waits for an in-flight job before opening that outline. Sequential per-outline loading bounds memory (one doc at a time), but large idle outlines can make a background pass slow; failures retry on the next 10 s interval/manual/focus/online sync. The open outline additionally uses the live `/wait` watcher (in-process broker, 500 ms fallback); if the process or network is unavailable, edits queue and the existing retry/focus/online hooks recover. Concurrent offline/online edits use CRDT convergence plus a pre-merge local history checkpoint and toast, and focused RowEditor commits three-way merge remote text into dirty buffers (`mergeRemoteText`); no manual conflict picker |
 | M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage plus prebuilt Linux `au-outline-sync` tarballs (`v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.2.0`, `v0.2.1` with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, production two-device deploy/backup drill, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
 | Web/sync server: snapshot/prune and cutover safety | Server assigns per-outline cursors in Postgres; snapshot upload must be monotonic, blob fsynced before pointer/prune transaction, covered updates deleted only with a durable committed snapshot (tests cover monotonic rejection/prune/delta). Sync state v1/old Cloudflare remote objects are not migrated; local outlines are preserved and re-uploaded after server URL/account setup. |
