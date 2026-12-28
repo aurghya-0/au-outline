@@ -81,7 +81,7 @@ cargo test
 
 - `ci.yml` runs typecheck, Vitest, the 10k benchmark gate, builds, Playwright E2E, Docker image build, and Rust fmt/clippy/tests.
 - `release.yml` runs on `v*` tags (or manual dispatch with a matching tag), verifies app versions, builds the MCP sidecar and unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server tarballs (`amd64`/`arm64`), and publishes a GitHub Release with `SHA256SUMS.txt`.
-- Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.2.2`](https://github.com/aurghya-0/au-outline/releases/tag/v0.2.2).
+- Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.2.3`](https://github.com/aurghya-0/au-outline/releases/tag/v0.2.3).
 
 ---
 
@@ -210,7 +210,7 @@ docs/                    plan.md (architecture/milestones) and mcp.md
 |---|---|
 | `pnpm test` | **256 Vitest tests** (35 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP |
 | `pnpm test:go` | Go sync server tests: auth/roles, rate limits, blobs, admin APIs, accounts/sessions/password/delete, cursor sync, snapshots/tombstones, static/security; Postgres integration with `TEST_DATABASE_URL` |
-| `pnpm e2e` | **79 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, home screenshots, writing fonts, account settings, admin dashboard/roles, mobile layout, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
+| `pnpm e2e` | **80 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, home screenshots, writing fonts, account settings, admin dashboard/roles, mobile layout, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
 | `pnpm bench` | 100k-node gates: load ≤ 1.5 s, flatten ≤ 300 ms, collapse ≤ 5 ms, search ≤ 100 ms, RSS ≤ 500 MB (`bench:10k` in CI) |
 | `pnpm mcp:bench` | 100k MCP gates: first/second page ≤ 500 ms, warm search ≤ 100 ms |
 | Rust tests | **10 tests**: framed logs, shared MCP fixture parity, path/URL validation, keychain and settings/sync state |
