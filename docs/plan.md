@@ -859,15 +859,10 @@ M8 implementation status (code complete; external deployment/CI pending):
   `.github/workflows/release.yml` (added after M10) verifies tag/app versions,
   cross-builds the MCP sidecar and installers for Windows x64/ARM64
   (MSI/NSIS) and Linux x64 (`deb`/AppImage), and publishes a GitHub Release with
-  `SHA256SUMS.txt` on `v*` tags or manual dispatch. Unsigned. Tag releases
-  `v0.1.0` and `v0.1.1` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.1`,
-  theme switch + version bump) built all three targets and uploaded x64/arm64
-  MSI + NSIS, amd64 deb + AppImage and checksums. Windows installers include
-  sidecar shutdown hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/
-  preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/
-  component ref) so a running `au-outline-mcp.exe` cannot block upgrades or
-  uninstalls; local MSI table inspection confirmed `KillMcpSidecar` in
-  `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
+  `SHA256SUMS.txt` on `v*` tags or manual dispatch. Unsigned. Release history:
+  - `v0.1.0` — M10 MCP reads/writes foundation and first Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage artifacts with `SHA256SUMS.txt`.
+  - `v0.1.1` — light/dark theme switch (persisted `theme` setting, OS color-scheme default) plus CI/E2E stabilization; same asset matrix.
+  - `v0.1.2` (tag `v0.1.2`, commit `9f8b47f7`) — node pages with hash routes/deep links/browser back and editable breadcrumb/title headers, MathJax inline/display rendering, optional status placeholders revealed on row hover/focus, full-screen sectioned Settings (Sync, Encryption, MCP server, Maintenance), and Windows installer sidecar shutdown hooks; same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2`). The hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/component ref) stop a running `au-outline-mcp.exe` before file replacement/uninstall; local MSI table inspection confirmed `KillMcpSidecar` in `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -877,8 +872,8 @@ M8 implementation status (code complete; external deployment/CI pending):
   and real two-device smoke (no Cloudflare credentials/wrangler auth in this
   environment), automated Windows native smoke, macOS/Linux keychain/runtime
   validation, real installer install/launch, and the full OS IME/clipboard/a11y
-  matrix. GitHub Actions CI (web + Rust) is green and the `v0.1.0` / `v0.1.1`
-  tags published unsigned Windows x64/ARM64 and Linux x64 installers; the
+  matrix. GitHub Actions CI (web + Rust) is green and the `v0.1.0` / `v0.1.1` / `v0.1.2`
+  tags publish unsigned Windows x64/ARM64 and Linux x64 installers; the
   milestone remains unreleased until those remaining checks pass.
 
 #### M9 — Local MCP server: read-only foundation (stdio)
@@ -1212,4 +1207,4 @@ MCP server is local stdio only.
 | M8 OAuth/D1 deployment config | OAuth requires D1 binding + `OAUTH_CLIENT_ID/SECRET/STATE_SECRET` + `PUBLIC_URL` and a GitHub callback `<PUBLIC_URL>/auth/callback`; missing config returns 503 and legacy static-token mode remains available without D1. Token revoke deletes credentials only after server 204; device polling rows expire after 10 min. Real Cloudflare/D1 deployment still pending credentials |
 | M8 remote deletion semantics | `POST /v1/delete-outline` removes all `o/{id}/` objects immediately; no manifest/tombstone means another device with a local copy can re-upload the outline on its next sync, and concurrent readers may see 404 mid-download. Local delete remains remote-preserving with `hiddenRemoteIds` and Settings Restore. Full versioned manifest/tombstones remains follow-up |
 | M8 background sync race/persistence | BackgroundSync persists pulls through `OutlineSession` and propagates engine errors; pauses during outline switches and App waits for an in-flight job before opening that outline. Sequential per-outline loading bounds memory (one doc at a time), but large idle outlines can make a background pass slow; failures retry on the next 30 s interval/manual sync |
-| M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage (`v0.1.0`, `v0.1.1` published with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, real two-device Cloudflare smoke, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
+| M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage (`v0.1.0`, `v0.1.1`, `v0.1.2` with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, real two-device Cloudflare smoke, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
