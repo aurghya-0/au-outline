@@ -1,7 +1,7 @@
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { argon2id } from "@noble/hashes/argon2.js";
 import { base64ToBytes, bytesToBase64 } from "../ipc";
-import type { RemoteGetResult, SyncEndpoint } from "./transport";
+import type { SyncApi } from "./transport";
 
 const MAGIC = [0x41, 0x55, 0x4f, 0x31] as const;
 const HEADER = 5;
@@ -196,19 +196,23 @@ export function decryptBlob(blob: Uint8Array, key: Uint8Array): Uint8Array {
   }
 }
 
-export function wrapEncryptedEndpoint(endpoint: SyncEndpoint, key: Uint8Array): SyncEndpoint {
+export function wrapEncryptedApi(api: SyncApi, key: Uint8Array): SyncApi {
   if (key.length !== KEY_LEN) throw new Error("invalid encryption key");
   return {
-    list: (prefix) => endpoint.list(prefix),
-    async get(keyName, etag): Promise<RemoteGetResult> {
-      const res = await endpoint.get(keyName, etag);
-      if (res.status !== 200 || !res.body) return res;
-      if (res.body.length === 0) return res;
-      return { ...res, body: decryptBlob(res.body, key) };
+    listOutlines: () => api.listOutlines(),
+    getChanges: (outlineId, since, limit) => api.getChanges(outlineId, since, limit),
+    deleteOutline: (outlineId) => api.deleteOutline(outlineId),
+    putUpdate: (outlineId, deviceId, seq, bytes) =>
+      api.putUpdate(outlineId, deviceId, seq, encryptBlob(bytes, key)),
+    async getUpdate(outlineId, cursor, expectedSha256) {
+      const raw = await api.getUpdate(outlineId, cursor, expectedSha256);
+      return raw === null || raw.length === 0 ? raw : decryptBlob(raw, key);
     },
-    async put(keyName, bytes) {
-      return endpoint.put(keyName, encryptBlob(bytes, key));
+    putSnapshot: (outlineId, coversCursor, bytes) =>
+      api.putSnapshot(outlineId, coversCursor, encryptBlob(bytes, key)),
+    async getSnapshot(outlineId, expectedSha256) {
+      const raw = await api.getSnapshot(outlineId, expectedSha256);
+      return raw === null || raw.length === 0 ? raw : decryptBlob(raw, key);
     },
-    delete: (keyName) => endpoint.delete(keyName),
   };
 }

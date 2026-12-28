@@ -1,5 +1,27 @@
 import { expect } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+
+export const SYNC_API = "http://127.0.0.1:8787";
+export const TEST_USER = "tester";
+export const TEST_PASSWORD = "test-password";
+
+export interface ServerDump {
+  outlines: Array<{ id: string; userId: string; cursor: number; deletedAt: number | null }>;
+  updates: Array<{ outlineId: string; cursor: number; sha256: string; size: number }>;
+  snapshots: Array<{ outlineId: string; cursor: number; sha256: string; size: number }>;
+  blobs: Record<string, string>;
+}
+
+export async function resetSyncServer(): Promise<void> {
+  const res = await fetch(`${SYNC_API}/__reset`, { method: "POST" });
+  if (!res.ok) throw new Error(`sync reset failed: HTTP ${res.status}`);
+}
+
+export async function serverDump(): Promise<ServerDump> {
+  const res = await fetch(`${SYNC_API}/__dump`);
+  if (!res.ok) throw new Error(`sync dump failed: HTTP ${res.status}`);
+  return (await res.json()) as ServerDump;
+}
 
 export async function openApp(page: Page): Promise<void> {
   await page.goto("/");
@@ -30,10 +52,104 @@ export async function startEmptyOutline(page: Page): Promise<void> {
   await page.locator("textarea.row-textarea").waitFor();
 }
 
-export async function dispatchPaste(
-  page: Page,
-  data: Record<string, string>,
+export async function openSettings(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Settings" }).click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.waitFor();
+  return dialog;
+}
+
+export async function loginInDialog(
+  dialog: Locator,
+  username = TEST_USER,
+  password = TEST_PASSWORD,
 ): Promise<void> {
+  await dialog.getByLabel("Username").fill(username);
+  await dialog.getByLabel("Password").fill(password);
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(dialog.getByText(`Signed in as ${username}`, { exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+}
+
+/** Sign in through the web Settings panel and return to the outline. */
+export async function configureSync(page: Page): Promise<void> {
+  const dialog = await openSettings(page);
+  await loginInDialog(dialog);
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+}
+
+export async function readStoredIndex(
+  page: Page,
+): Promise<{ outlines: Array<{ id: string; title: string }>; lastOpenedId: string | null; hiddenRemoteIds?: string[] }> {
+  const raw = await page.evaluate(
+    () =>
+      new Promise<string | null>((resolve, reject) => {
+        const req = indexedDB.open("au-outline-web");
+        req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("meta", "readonly");
+          const get = tx.objectStore("meta").get("index");
+          get.onerror = () => reject(get.error ?? new Error("index read failed"));
+          get.onsuccess = () => {
+            resolve(typeof get.result === "string" ? get.result : null);
+            db.close();
+          };
+        };
+      }),
+  );
+  if (!raw) throw new Error("stored index not found");
+  return JSON.parse(raw) as {
+    outlines: Array<{ id: string; title: string }>;
+    lastOpenedId: string | null;
+    hiddenRemoteIds?: string[];
+  };
+}
+
+export async function countStoredRecords(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      new Promise<number>((resolve, reject) => {
+        const req = indexedDB.open("au-outline-web");
+        req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("records", "readonly");
+          const count = tx.objectStore("records").count();
+          count.onerror = () => reject(count.error ?? new Error("record count failed"));
+          count.onsuccess = () => {
+            resolve(count.result);
+            db.close();
+          };
+        };
+      }),
+  );
+}
+
+export async function readStoredSettings(page: Page): Promise<string> {
+  const raw = await page.evaluate(
+    () =>
+      new Promise<string | null>((resolve, reject) => {
+        const req = indexedDB.open("au-outline-web");
+        req.onerror = () => reject(req.error ?? new Error("indexedDB open failed"));
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("meta", "readonly");
+          const get = tx.objectStore("meta").get("settings");
+          get.onerror = () => reject(get.error ?? new Error("settings read failed"));
+          get.onsuccess = () => {
+            resolve(typeof get.result === "string" ? get.result : null);
+            db.close();
+          };
+        };
+      }),
+  );
+  return raw ?? "";
+}
+
+export async function dispatchPaste(page: Page, data: Record<string, string>): Promise<void> {
   await page.evaluate((payload) => {
     const el = document.querySelector("textarea.row-textarea");
     if (!el) throw new Error("no focused textarea");

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { expectLines, openApp, startEmptyOutline } from "./helpers";
+import { configureSync, expectLines, openApp, startEmptyOutline } from "./helpers";
 
 const searchInput = (page: Page) => page.getByRole("textbox", { name: "Search outline" });
 
@@ -93,12 +93,16 @@ test("F1 and the ? button open shortcut help; Escape and Tab stay in the dialog"
 
 test("sync failures show a dismissible toast without blocking editing", async ({ page }) => {
   await openApp(page);
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByLabel("Sync server URL").fill("http://127.0.0.1:9");
-  await dialog.getByLabel("Sync token").fill("test-token");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dialog).toHaveCount(0);
+  await configureSync(page);
+  await expect(page.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
+  await page.route("**/api/outlines/**", (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "service unavailable" }),
+    }),
+  );
+  await page.getByRole("button", { name: "Sync now" }).click();
 
   const toast = page.locator(".toast");
   await expect(toast).toContainText("Sync:", { timeout: 10_000 });
@@ -133,21 +137,6 @@ test("IME composition commits the composed text for Japanese, Chinese and Korean
   await expect(editor).toHaveValue("日本你好한글");
 
   await page.getByLabel("Outline title").click(); // blur commits + flushes
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const keys = Object.keys(localStorage).filter((k) => k.startsWith("au-outline:outline:"));
-        return keys.some((k) => {
-          try {
-            const data = JSON.parse(localStorage.getItem(k) ?? "{}") as { recordsB64?: unknown[] };
-            return Array.isArray(data.recordsB64) && data.recordsB64.length > 0;
-          } catch {
-            return false;
-          }
-        });
-      }),
-    )
-    .toBe(true);
   await page.reload();
   await expectLines(page, ["日本你好한글"]);
 });
@@ -166,7 +155,7 @@ test("controls have accessible names and dialogs trap keyboard focus", async ({ 
 
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await expect(dialog.getByLabel("Sync server URL")).toBeFocused();
+  await expect(dialog.getByLabel("Username")).toBeFocused();
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press("Tab");
     expect(

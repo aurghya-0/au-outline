@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-import { dispatchPaste, expectLines, openApp, outlineLines, startEmptyOutline } from "./helpers";
+import {
+  configureSync,
+  dispatchPaste,
+  expectLines,
+  openApp,
+  outlineLines,
+  resetSyncServer,
+  startEmptyOutline,
+} from "./helpers";
 
 test("uncommitted text survives immediate reload", async ({ page }) => {
   await openApp(page);
@@ -165,22 +172,11 @@ test("single-line paste at caret and multi-line paste with trailing newline", as
 });
 
 test("sync across multiple outlines and devices", async ({ browser }) => {
-  const SYNC_URL = "http://127.0.0.1:8787";
-  const SYNC_TOKEN = "test-token";
-  await fetch(`${SYNC_URL}/__reset`, { method: "POST" });
+  await resetSyncServer();
   const ctxA = await browser.newContext();
   const ctxB = await browser.newContext();
   const a = await ctxA.newPage();
   const b = await ctxB.newPage();
-
-  async function configure(page: Page): Promise<void> {
-    await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Settings" });
-    await dialog.getByLabel("Sync server URL").fill(SYNC_URL);
-    await dialog.getByLabel("Sync token").fill(SYNC_TOKEN);
-    await dialog.getByRole("button", { name: "Save", exact: true }).click();
-    await dialog.waitFor({ state: "hidden" });
-  }
 
   await openApp(a);
   await a.getByLabel("Outline title").fill("Work");
@@ -188,7 +184,7 @@ test("sync across multiple outlines and devices", async ({ browser }) => {
   await startEmptyOutline(a);
   await a.keyboard.type("Work item");
   await a.getByLabel("Outline title").click();
-  await configure(a);
+  await configureSync(a);
   await expect(a.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
 
   await a.getByRole("button", { name: "+ New outline" }).click();
@@ -201,7 +197,7 @@ test("sync across multiple outlines and devices", async ({ browser }) => {
 
   // Profile B sees both outlines.
   await openApp(b);
-  await configure(b);
+  await configureSync(b);
   const sidebarB = b.getByRole("complementary", { name: "Outlines" });
   await expect(sidebarB.getByRole("button", { name: "Work", exact: true })).toBeVisible({
     timeout: 15_000,

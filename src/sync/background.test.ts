@@ -1,57 +1,39 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { openStore } from "../persistence";
 import type { OpenOutlineData, OutlineStorage } from "../persistence";
 import { OutlineStore } from "../store/outlineStore";
 import { BackgroundSync } from "./background";
 import { OutlineSyncEngine } from "./engine";
 import type { SyncStateStore } from "./engine";
-import type { RemoteEntry, RemoteGetResult, SyncEndpoint } from "./transport";
+import { MemorySyncApi } from "./testApi";
 
 class MemoryStorage implements OutlineStorage {
   outlines = new Map<string, Uint8Array>();
+  records = new Map<string, Uint8Array[]>();
   async open(id: string): Promise<OpenOutlineData> {
     const snapshot = this.outlines.get(id);
-    return { snapshot: snapshot ? snapshot.slice() : null, records: [] };
+    return {
+      snapshot: snapshot ? snapshot.slice() : null,
+      records: (this.records.get(id) ?? []).map((record) => record.slice()),
+    };
   }
-  async append(): Promise<void> {}
+  async append(id: string, record: Uint8Array): Promise<void> {
+    const list = this.records.get(id) ?? [];
+    list.push(record.slice());
+    this.records.set(id, list);
+  }
   async compact(id: string, snapshot: Uint8Array): Promise<void> {
     this.outlines.set(id, snapshot.slice());
+    this.records.delete(id);
   }
   async remove(id: string): Promise<void> {
     this.outlines.delete(id);
+    this.records.delete(id);
   }
   async readIndex(): Promise<string | null> {
     return null;
   }
   async writeIndex(): Promise<void> {}
-}
-
-class MemoryEndpoint implements SyncEndpoint {
-  objects = new Map<string, Uint8Array>();
-  etags = new Map<string, string>();
-  #n = 0;
-  async list(prefix: string): Promise<RemoteEntry[]> {
-    return [...this.objects.entries()]
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([key, bytes]) => ({ key, size: bytes.length, etag: this.etags.get(key)! }))
-      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  }
-  async get(key: string, etag?: string): Promise<RemoteGetResult> {
-    const bytes = this.objects.get(key);
-    if (!bytes) return { status: 404, etag: null };
-    const current = this.etags.get(key)!;
-    if (etag && etag === current) return { status: 304, etag: current };
-    return { status: 200, body: bytes.slice(), etag: current };
-  }
-  async put(key: string, bytes: Uint8Array): Promise<{ etag: string | null }> {
-    this.objects.set(key, bytes.slice());
-    const etag = `e${++this.#n}`;
-    this.etags.set(key, etag);
-    return { etag };
-  }
-  async delete(key: string): Promise<void> {
-    this.objects.delete(key);
-    this.etags.delete(key);
-  }
 }
 
 class MemoryStateStore implements SyncStateStore {
@@ -83,13 +65,13 @@ describe("BackgroundSync", () => {
     saveOutline(storage, "o1", "Open", "open row");
     saveOutline(storage, "o2", "Idle", "idle row");
     saveOutline(storage, "o3", "Idle 2", "second row");
-    const endpoint = new MemoryEndpoint();
+    const api = new MemorySyncApi();
     const states = new Map<string, MemoryStateStore>();
     const titles: Array<[string, string]> = [];
-    let openId: string | null = "o1";
+    const openId: string | null = "o1";
     const manager = new BackgroundSync({
       storage,
-      endpoint: () => endpoint,
+      api: () => api,
       outlines: () => [
         { id: "o1", title: "Open" },
         { id: "o2", title: "Idle" },
@@ -111,23 +93,20 @@ describe("BackgroundSync", () => {
     cleanups.push(() => manager.dispose());
 
     await manager.syncAllNow();
-    const keys = [...endpoint.objects.keys()].sort();
-    expect(keys.some((k) => k.startsWith("o/o1/"))).toBe(false);
-    expect(keys.some((k) => k.startsWith("o/o2/dev/dev-bg/1.bin"))).toBe(true);
-    expect(keys.some((k) => k.startsWith("o/o3/dev/dev-bg/1.bin"))).toBe(true);
+    expect(api.outlines.has("o1")).toBe(false);
+    expect(api.outlines.get("o2")?.updates[0]).toMatchObject({ deviceId: "dev-bg", seq: 1 });
+    expect(api.outlines.get("o3")?.updates[0]).toMatchObject({ deviceId: "dev-bg", seq: 1 });
     expect(titles).toEqual([]);
 
-    // Editing an idle outline while another is open gets caught up on the next run.
     const pulled = OutlineStore.empty();
     pulled.setTitle("Remote title");
     pulled.insertNode({ parentId: null, text: "from remote" });
-    const state = new MemoryStateStore();
     const remote = new OutlineSyncEngine({
       outlineId: "o4",
       deviceId: "dev-remote",
       store: pulled,
-      endpoint,
-      stateStore: state,
+      api,
+      stateStore: new MemoryStateStore(),
       pushDebounceMs: 5000,
       pullIntervalMs: 0,
       retryBaseMs: 0,
@@ -144,10 +123,10 @@ describe("BackgroundSync", () => {
     let o4Title = "placeholder";
     const manager2 = new BackgroundSync({
       storage,
-      endpoint: () => endpoint,
+      api: () => api,
       outlines: () => [{ id: "o4", title: o4Title }],
       openOutlineId: () => "o1",
-      deviceId: () => "dev-bg",
+      deviceId: () => "dev-bg-2",
       stateStore: () => new MemoryStateStore(),
       intervalMs: 0,
       onTitle: (id, title) => {
@@ -163,17 +142,14 @@ describe("BackgroundSync", () => {
   it("reports per-outline errors without stopping the remaining outlines", async () => {
     const storage = new MemoryStorage();
     saveOutline(storage, "ok", "OK", "row");
-    const endpoint = new MemoryEndpoint();
-    const originalGet = endpoint.get.bind(endpoint);
-    endpoint.get = async (key, etag) => {
-      if (key.startsWith("o/bad/")) throw new Error("boom");
-      return originalGet(key, etag);
-    };
+    saveOutline(storage, "bad", "Bad", "row");
+    const api = new MemorySyncApi();
+    api.failPutUpdate = (id) => (id === "bad" ? new Error("boom") : null);
     const errors: Array<[string, string]> = [];
     const synced: string[] = [];
     const manager = new BackgroundSync({
       storage,
-      endpoint: () => endpoint,
+      api: () => api,
       outlines: () => [
         { id: "bad", title: "Bad" },
         { id: "ok", title: "OK" },
@@ -191,10 +167,80 @@ describe("BackgroundSync", () => {
     expect(synced).toEqual(["ok"]);
   });
 
-  it("skips cleanly when sync endpoint is unavailable", async () => {
+  it("flushes partially applied remote updates before reporting a failed pull", async () => {
+    const api = new MemorySyncApi();
+    const remoteStore = OutlineStore.empty();
+    const remote = new OutlineSyncEngine({
+      outlineId: "partial",
+      deviceId: "dev-remote",
+      store: remoteStore,
+      api,
+      stateStore: new MemoryStateStore(),
+      pushDebounceMs: 5000,
+      pullIntervalMs: 0,
+      retryBaseMs: 0,
+      retryMaxMs: 0,
+    });
+    await remote.start();
+    const node = remoteStore.insertNode({ parentId: null, text: "one" })!;
+    await remote.syncNow();
+    remoteStore.editText(node, 3, 0, "!");
+    await remote.syncNow();
+    remote.dispose();
+    remoteStore.close();
+
+    const storage = new MemoryStorage();
+    const states = new Map<string, MemoryStateStore>();
+    const stateFor = (id: string): MemoryStateStore => {
+      let state = states.get(id);
+      if (!state) {
+        state = new MemoryStateStore();
+        states.set(id, state);
+      }
+      return state;
+    };
+    const errors: Array<[string, string]> = [];
+    const manager = new BackgroundSync({
+      storage,
+      api: () => api,
+      outlines: () => [{ id: "partial", title: "Partial" }],
+      openOutlineId: () => null,
+      deviceId: () => "dev-bg",
+      stateStore: stateFor,
+      intervalMs: 0,
+      onError: (id, error) => errors.push([id, error.message]),
+    });
+    cleanups.push(() => manager.dispose());
+    api.failGetUpdate = (outlineId, cursor) =>
+      outlineId === "partial" && cursor === 2 ? new Error("network down") : null;
+    await manager.syncAllNow();
+    expect(errors).toEqual([["partial", "network down"]]);
+
+    const partialStore = await openStore("partial", storage);
+    expect(partialStore.rows().map((row) => partialStore.getText(row.id))).toEqual(["one"]);
+    partialStore.close();
+
+    api.failGetUpdate = null;
+    const manager2 = new BackgroundSync({
+      storage,
+      api: () => api,
+      outlines: () => [{ id: "partial", title: "Partial" }],
+      openOutlineId: () => null,
+      deviceId: () => "dev-bg",
+      stateStore: stateFor,
+      intervalMs: 0,
+    });
+    cleanups.push(() => manager2.dispose());
+    await manager2.syncAllNow();
+    const finalStore = await openStore("partial", storage);
+    expect(finalStore.rows().map((row) => finalStore.getText(row.id))).toEqual(["one!"]);
+    finalStore.close();
+  });
+
+  it("skips cleanly when the sync endpoint is unavailable", async () => {
     const manager = new BackgroundSync({
       storage: new MemoryStorage(),
-      endpoint: () => {
+      api: () => {
         throw new Error("sync encryption is locked");
       },
       outlines: () => [{ id: "o1", title: "One" }],

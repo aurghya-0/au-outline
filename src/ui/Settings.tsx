@@ -10,6 +10,7 @@ import type { McpClient } from "../mcp/clientConfig";
 import { invoke, isTauri } from "../ipc";
 import { THEME_PALETTES } from "../settings";
 import type { Theme, ThemePalette } from "../settings";
+import type { AuthUser, ServerDevice } from "../sync/auth";
 import { Icon } from "./Icon";
 
 interface BridgeStatus {
@@ -33,7 +34,14 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
 
 interface SettingsProps {
   syncUrl: string;
+  webMode: boolean;
+  webUser: AuthUser | null;
   tokenPresent: boolean;
+  devices: ServerDevice[];
+  onWebLogin: (url: string, username: string, password: string) => Promise<void>;
+  onWebLogout: (url: string) => Promise<void>;
+  onCreateDevice: (url: string, name: string) => Promise<{ device: ServerDevice; token: string }>;
+  onRevokeDevice: (url: string, id: string) => Promise<void>;
   encryptionEnabled: boolean;
   encryptionUnlocked: boolean;
   hiddenRemoteIds?: string[];
@@ -41,8 +49,6 @@ interface SettingsProps {
   onSetMcpWrites: (enabled: boolean) => Promise<void>;
   onSave: (url: string, token: string) => Promise<void>;
   onSyncNow: (url: string, token: string) => Promise<void>;
-  onSignIn: (url: string) => Promise<void>;
-  onRevokeToken: (url: string) => Promise<void>;
   onCleanLocal?: () => Promise<string>;
   onCleanRemote?: () => Promise<string>;
   onDeleteRemote?: () => Promise<string>;
@@ -61,7 +67,14 @@ interface SettingsProps {
 
 export function Settings({
   syncUrl,
+  webMode,
+  webUser,
   tokenPresent,
+  devices,
+  onWebLogin,
+  onWebLogout,
+  onCreateDevice,
+  onRevokeDevice,
   encryptionEnabled,
   encryptionUnlocked,
   hiddenRemoteIds = [],
@@ -69,8 +82,6 @@ export function Settings({
   onSetMcpWrites,
   onSave,
   onSyncNow,
-  onSignIn,
-  onRevokeToken,
   onCleanLocal,
   onCleanRemote,
   onDeleteRemote,
@@ -89,7 +100,12 @@ export function Settings({
   const [section, setSection] = useState<SettingsSection>("sync");
   const [url, setUrl] = useState(syncUrl);
   const [token, setToken] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [deviceName, setDeviceName] = useState("");
+  const [createdDeviceToken, setCreatedDeviceToken] = useState<string | null>(null);
   const [passphrase, setPassphrase] = useState("");
+  const sections = webMode ? SECTIONS.filter((item) => item.id !== "mcp") : SECTIONS;
   const [newPassphrase, setNewPassphrase] = useState("");
   const [recovery, setRecovery] = useState("");
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
@@ -118,7 +134,10 @@ export function Settings({
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    urlRef.current?.focus();
+    const initial =
+      urlRef.current ??
+      screenRef.current?.querySelector<HTMLElement>(".settings-content input, .settings-content button");
+    initial?.focus();
     if (isTauri) {
       void invoke<BridgeStatus>("mcp_bridge_status").then(setBridge).catch(() => setBridge(null));
       void invoke<string>("mcp_sidecar_path").then(setSidecarPath).catch(() => {});
@@ -217,18 +236,12 @@ export function Settings({
     }
   };
 
-  const runAccount = async (action: "signin" | "revoke" | "delete-remote" | "unhide", id?: string) => {
+  const runAccount = async (action: "delete-remote" | "unhide", id?: string) => {
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      if (action === "signin") {
-        await onSignIn(url);
-        setMessage("Signed in; token saved to the keychain");
-      } else if (action === "revoke") {
-        await onRevokeToken(url);
-        setMessage("Token revoked");
-      } else if (action === "delete-remote") {
+      if (action === "delete-remote") {
         const result = await onDeleteRemote?.();
         setConfirmRemoteDelete(false);
         setMessage(result ?? "Remote outline deleted");
@@ -236,6 +249,66 @@ export function Settings({
         await onUnhideRemote?.(id);
         setMessage("Remote outline restored");
       }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runWebLogin = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await onWebLogin(url || window.location.origin, username.trim(), password);
+      setPassword("");
+      setMessage(`Signed in as ${username.trim()}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runWebLogout = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await onWebLogout(url || window.location.origin);
+      setCreatedDeviceToken(null);
+      setMessage("Signed out");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCreateDevice = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const created = await onCreateDevice(url || window.location.origin, deviceName);
+      setCreatedDeviceToken(created.token);
+      setDeviceName("");
+      setMessage(`Created device token for ${created.device.name}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runRevokeDevice = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await onRevokeDevice(url || window.location.origin, id);
+      setMessage("Device revoked");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -309,7 +382,7 @@ export function Settings({
       </header>
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Settings sections">
-          {SECTIONS.map((item) => (
+          {sections.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -325,87 +398,205 @@ export function Settings({
           {section === "sync" && (
             <section className="settings-panel" aria-labelledby="settings-sync-title">
               <h2 id="settings-sync-title">Sync</h2>
-              <form
-                className="settings-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void run("save");
-                }}
-              >
-                <label className="field">
-                  <span>Server URL</span>
-                  <input
-                    ref={urlRef}
-                    type="url"
-                    name="syncUrl"
-                    aria-label="Sync server URL"
-                    placeholder="https://au-outline-sync.example.workers.dev"
-                    value={url}
-                    autoComplete="off"
-                    spellCheck={false}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setUrl(e.target.value);
-                      setError(null);
+              {webMode ? (
+                webUser ? (
+                  <>
+                    <p className="hint">
+                      Signed in as <strong>{webUser.username}</strong>. Sync uses a secure{" "}
+                      <code>HttpOnly</code> browser session cookie; no sync token is stored in page
+                      storage.
+                    </p>
+                    <div className="maintenance-row">
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void runWebLogout()}
+                      >
+                        Sign out
+                      </button>
+                      <button
+                        type="button"
+                        className="secondary"
+                        disabled={busy}
+                        onClick={() => void run("sync")}
+                      >
+                        Sync now
+                      </button>
+                    </div>
+                    <div className="settings-subsection">
+                      <h3>Devices</h3>
+                      <p className="hint">
+                        Create a token for the desktop app and paste it into Settings → Sync there.
+                        Tokens are shown once and can be revoked individually.
+                      </p>
+                      <form
+                        className="settings-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void runCreateDevice();
+                        }}
+                      >
+                        <label className="field">
+                          <span>Device name</span>
+                          <input
+                            type="text"
+                            name="deviceName"
+                            aria-label="Device name"
+                            placeholder="Laptop"
+                            value={deviceName}
+                            autoComplete="off"
+                            spellCheck={false}
+                            disabled={busy}
+                            onChange={(e) => {
+                              setDeviceName(e.target.value);
+                              setError(null);
+                            }}
+                          />
+                        </label>
+                        <button type="submit" className="secondary" disabled={busy}>
+                          Create device token
+                        </button>
+                      </form>
+                      {createdDeviceToken && (
+                        <p className="hint">
+                          Device token (copy it now):{" "}
+                          <code data-testid="device-token">{createdDeviceToken}</code>
+                        </p>
+                      )}
+                      <div className="device-list" aria-label="Devices">
+                        {devices.length === 0 && <p className="hint">No devices yet.</p>}
+                        {devices.map((device) => (
+                          <div className="device-row" key={device.id}>
+                            <span>
+                              {device.name}
+                              {device.revokedAt ? " (revoked)" : ""}
+                            </span>
+                            {!device.revokedAt && (
+                              <button
+                                type="button"
+                                className="secondary"
+                                disabled={busy}
+                                onClick={() => void runRevokeDevice(device.id)}
+                              >
+                                Revoke {device.name}
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <form
+                    className="settings-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void runWebLogin();
                     }}
-                  />
-                </label>
-                <label className="field">
-                  <span>Access token</span>
-                  <input
-                    type="password"
-                    name="token"
-                    aria-label="Sync token"
-                    placeholder={tokenPresent ? "Saved in keychain — leave blank to keep" : "Worker AUTH_TOKEN"}
-                    value={token}
-                    autoComplete="off"
-                    spellCheck={false}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setToken(e.target.value);
-                      setError(null);
-                    }}
-                  />
-                </label>
-                <p className="hint">
-                  Use an https:// URL (http:// is allowed only for localhost). The token goes into
-                  the operating system keychain, never into settings files. Leave the URL empty to
-                  turn sync off. {tokenPresent ? "A token is saved." : "No token saved yet."}
-                </p>
-                <div className="maintenance-row">
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void runAccount("signin")}
                   >
-                    Sign in with GitHub
-                  </button>
-                  {tokenPresent && (
+                    <p className="hint">Server: {syncUrl || window.location.origin}</p>
+                    <label className="field">
+                      <span>Username</span>
+                      <input
+                        type="text"
+                        name="username"
+                        aria-label="Username"
+                        autoComplete="username"
+                        spellCheck={false}
+                        disabled={busy}
+                        value={username}
+                        onChange={(e) => {
+                          setUsername(e.target.value);
+                          setError(null);
+                        }}
+                      />
+                    </label>
+                    <label className="field">
+                      <span>Password</span>
+                      <input
+                        type="password"
+                        name="password"
+                        aria-label="Password"
+                        autoComplete="current-password"
+                        disabled={busy}
+                        value={password}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          setError(null);
+                        }}
+                      />
+                    </label>
+                    <div className="settings-form-actions">
+                      <button type="submit" className="primary" disabled={busy}>
+                        Sign in
+                      </button>
+                    </div>
+                  </form>
+                )
+              ) : (
+                <form
+                  className="settings-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void run("save");
+                  }}
+                >
+                  <label className="field">
+                    <span>Server URL</span>
+                    <input
+                      ref={urlRef}
+                      type="url"
+                      name="syncUrl"
+                      aria-label="Sync server URL"
+                      placeholder="https://notes.example.com"
+                      value={url}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setUrl(e.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Device token</span>
+                    <input
+                      type="password"
+                      name="token"
+                      aria-label="Device token"
+                      placeholder={tokenPresent ? "Saved in keychain — leave blank to keep" : "Paste token from web Settings → Devices"}
+                      value={token}
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy}
+                      onChange={(e) => {
+                        setToken(e.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <p className="hint">
+                    Use an https:// URL (http:// is allowed only for localhost). The device token is
+                    stored in the operating system keychain, never in settings files. Leave the URL
+                    empty to turn sync off. {tokenPresent ? "A device token is saved." : "No token saved yet."}
+                  </p>
+                  <div className="settings-form-actions">
                     <button
                       type="button"
                       className="secondary"
                       disabled={busy}
-                      onClick={() => void runAccount("revoke")}
+                      onClick={() => void run("sync")}
                     >
-                      Revoke token
+                      Sync now
                     </button>
-                  )}
-                </div>
-                <div className="settings-form-actions">
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() => void run("sync")}
-                  >
-                    Sync now
-                  </button>
-                  <button type="submit" className="primary" disabled={busy}>
-                    Save
-                  </button>
-                </div>
-              </form>
+                    <button type="submit" className="primary" disabled={busy}>
+                      Save
+                    </button>
+                  </div>
+                </form>
+              )}
             </section>
           )}
 
@@ -658,8 +849,8 @@ export function Settings({
             <section className="settings-panel" aria-labelledby="settings-maintenance-title">
               <h2 id="settings-maintenance-title">Maintenance</h2>
               <p className="hint">
-                Clean up deleted rows and remote snapshots, restore locally hidden synced outlines,
-                or delete the open outline everywhere.
+                Clean up deleted rows, compact remote sync history with a fresh snapshot, restore
+                locally hidden synced outlines, or delete the open outline everywhere.
               </p>
               {(onCleanLocal || onCleanRemote || onDeleteRemote) && (
                 <div className="maintenance-row">
@@ -670,7 +861,7 @@ export function Settings({
                   )}
                   {onCleanRemote && (
                     <button type="button" disabled={busy} onClick={() => void runCleanup("remote")}>
-                      Clean remote storage
+                      Compact remote storage
                     </button>
                   )}
                   {onDeleteRemote &&

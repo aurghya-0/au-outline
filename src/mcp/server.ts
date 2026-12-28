@@ -225,7 +225,7 @@ export function createOutlineMcpServer(service: OutlineService, options: McpServ
       {
         name: "delete_outline",
         title: "Delete outline (trash)",
-        description: "Move a local outline to the recoverable local trash directory and remove it from the index. R2 remote objects are never deleted. Supports expectedVersion.",
+        description: "Move a local outline to the recoverable local trash directory and remove it from the index. Remote sync data is never deleted. Supports expectedVersion.",
         inputSchema: { outlineId: z.string(), expectedVersion },
         annotations: DESTRUCTIVE_ANNOTATIONS,
       },

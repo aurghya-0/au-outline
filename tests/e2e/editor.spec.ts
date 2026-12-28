@@ -2,42 +2,25 @@ import fs from "node:fs";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import {
+  countStoredRecords,
   dispatchClipboardCopy,
   dispatchPaste,
   expectLines,
   focusRowByText,
   openApp,
   outlineLines,
+  readStoredIndex,
   startEmptyOutline,
 } from "./helpers";
 
 async function waitForIndexTitle(page: Page, title: string): Promise<void> {
   await expect
-    .poll(() =>
-      page.evaluate((expected) => {
-        const raw = localStorage.getItem("au-outline:index") ?? "";
-        return raw.includes(JSON.stringify(expected));
-      }, title),
-    )
+    .poll(async () => (await readStoredIndex(page)).outlines.some((outline) => outline.title === title))
     .toBe(true);
 }
 
 async function waitForSavedRecord(page: Page): Promise<void> {
-  await expect
-    .poll(() =>
-      page.evaluate(() => {
-        const keys = Object.keys(localStorage).filter((k) => k.startsWith("au-outline:outline:"));
-        return keys.some((k) => {
-          try {
-            const data = JSON.parse(localStorage.getItem(k) ?? "{}") as { recordsB64?: unknown[] };
-            return Array.isArray(data.recordsB64) && data.recordsB64.length > 0;
-          } catch {
-            return false;
-          }
-        });
-      }),
-    )
-    .toBe(true);
+  await expect.poll(() => countStoredRecords(page)).toBeGreaterThan(0);
 }
 
 test("typing, split, indent, outdent, collapse and undo/redo", async ({ page }) => {

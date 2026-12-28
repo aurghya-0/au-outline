@@ -1020,11 +1020,19 @@ export function OutlineView({
     }
     const isPage = store.zoomRootId !== null && store.zoomChildrenOnly;
     if (isPage && focusedId === null) return;
+    if (
+      focusedId === null &&
+      reveal &&
+      reveal.outlineId === outlineId &&
+      currentRows.some((row) => row.id === reveal.nodeId)
+    ) {
+      return;
+    }
     if (focusedId === null || !currentRows.some((r) => r.id === focusedId)) {
       const target = currentRows[0];
       focusNode(target.id, { offset: store.getText(target.id).length });
     }
-  }, [structVersion, focusedId, store, focusNode, syncHash]);
+  }, [structVersion, focusedId, store, focusNode, syncHash, reveal, outlineId]);
 
   const createFirstNode = () => {
     if (store.zoomRootId !== null && !store.state.isLive(store.zoomRootId)) store.setZoom(null);

@@ -1,5 +1,6 @@
-import { invoke } from "./ipc";
+import { invoke, isTauri } from "./ipc";
 import { newId } from "./model/id";
+import { webStorage } from "./webStorage";
 import type { SyncEncryptionMeta } from "./sync/crypto";
 
 export type Theme = "light" | "dark";
@@ -59,7 +60,9 @@ export function parseEncryptionMeta(value: unknown): SyncEncryptionMeta | undefi
 }
 
 export async function loadSettings(): Promise<AppSettings> {
-  const raw = await invoke<string | null>("settings_read");
+  const raw = isTauri
+    ? await invoke<string | null>("settings_read")
+    : await webStorage.readSettings();
   if (raw === null) {
     const fresh: AppSettings = { version: 1, syncUrl: "", deviceId: newId() };
     await saveSettings(fresh);
@@ -90,29 +93,36 @@ export async function loadSettings(): Promise<AppSettings> {
 }
 
 export async function saveSettings(settings: AppSettings): Promise<void> {
-  await invoke("settings_write", { json: JSON.stringify(settings) });
+  if (isTauri) await invoke("settings_write", { json: JSON.stringify(settings) });
+  else await webStorage.writeSettings(JSON.stringify(settings));
 }
 
 export async function readSyncToken(): Promise<string | null> {
+  if (!isTauri) return null;
   return invoke<string | null>("sync_token_read");
 }
 
 export async function writeSyncToken(token: string): Promise<void> {
+  if (!isTauri) return;
   await invoke("sync_token_write", { token });
 }
 
 export async function deleteSyncToken(): Promise<void> {
+  if (!isTauri) return;
   await invoke("sync_token_delete");
 }
 
 export async function readE2eKey(): Promise<string | null> {
+  if (!isTauri) return null;
   return invoke<string | null>("sync_e2e_key_read");
 }
 
 export async function writeE2eKey(key: string): Promise<void> {
+  if (!isTauri) return;
   await invoke("sync_e2e_key_write", { key });
 }
 
 export async function deleteE2eKey(): Promise<void> {
+  if (!isTauri) return;
   await invoke("sync_e2e_key_delete");
 }

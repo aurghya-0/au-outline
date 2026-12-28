@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OutlineStore } from "../store/outlineStore";
-import { frameBlob, sha256Hex, unframeBlob } from "./blob";
+import { frameBlob, unframeBlob } from "./blob";
 import {
   changePassphrase,
   createEncryption,
@@ -9,45 +9,13 @@ import {
   importRecoveryCode,
   recoveryCodeFromKey,
   unlockEncryption,
-  wrapEncryptedEndpoint,
+  wrapEncryptedApi,
 } from "./crypto";
 import type { KdfParams } from "./crypto";
 import { OutlineSyncEngine } from "./engine";
-import type { RemoteGetResult, SyncEndpoint } from "./transport";
+import { MemorySyncApi } from "./testApi";
 
 const FAST_KDF: KdfParams = { algorithm: "argon2id", m: 256, t: 1, p: 1 };
-
-function memoryEndpoint(): SyncEndpoint & { objects: Map<string, Uint8Array> } {
-  const objects = new Map<string, Uint8Array>();
-  const etags = new Map<string, string>();
-  let n = 0;
-  return {
-    objects,
-    async list(prefix) {
-      return [...objects.entries()]
-        .filter(([key]) => key.startsWith(prefix))
-        .map(([key, bytes]) => ({ key, size: bytes.length, etag: etags.get(key)! }))
-        .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-    },
-    async get(key, etag): Promise<RemoteGetResult> {
-      const bytes = objects.get(key);
-      if (!bytes) return { status: 404, etag: null };
-      const current = etags.get(key)!;
-      if (etag && etag === current) return { status: 304, etag: current };
-      return { status: 200, body: bytes.slice(), etag: current };
-    },
-    async put(key, bytes) {
-      objects.set(key, bytes.slice());
-      const etag = `e${++n}`;
-      etags.set(key, etag);
-      return { etag };
-    },
-    async delete(key) {
-      objects.delete(key);
-      etags.delete(key);
-    },
-  };
-}
 
 class State {
   raw: string | null = null;
@@ -89,7 +57,7 @@ describe("sync encryption", () => {
     const changed = changePassphrase(created.meta, "old passphrase", "new passphrase");
     expect(changed.key).toEqual(created.key);
     expect(() => unlockEncryption(changed.meta, "old passphrase")).toThrow(/wrong passphrase/);
-    expect(unlockEncryption(changed.meta, "new passphrase")).toEqual(created.key);
+    expect(unlockEncryption(changed.meta, "new passphrase")).toEqual(changed.key);
   });
 
   it("imports a recovery code onto a second device and gets the same key", () => {
@@ -101,29 +69,28 @@ describe("sync encryption", () => {
     expect(() => importRecoveryCode("bad", "device two pass", FAST_KDF)).toThrow(/recovery key/);
   });
 
-  it("two devices converge through encrypted endpoint wrappers and remote blobs stay opaque", async () => {
-    const raw = memoryEndpoint();
+  it("two devices converge through encrypted API wrappers and remote blobs stay opaque", async () => {
+    const raw = new MemorySyncApi();
     const key = createEncryption("shared vault", FAST_KDF).key;
-    const aEndpoint = wrapEncryptedEndpoint(raw, key);
-    const bEndpoint = wrapEncryptedEndpoint(raw, key);
     const aStore = OutlineStore.empty();
     const bStore = OutlineStore.empty();
     const a = new OutlineSyncEngine({
       outlineId: "enc-outline",
       deviceId: "dev-a",
       store: aStore,
-      endpoint: aEndpoint,
+      api: wrapEncryptedApi(raw, key),
       stateStore: new State(),
       pushDebounceMs: 5000,
       pullIntervalMs: 0,
       retryBaseMs: 0,
       retryMaxMs: 0,
+      snapshotUpdates: 1,
     });
     const b = new OutlineSyncEngine({
       outlineId: "enc-outline",
       deviceId: "dev-b",
       store: bStore,
-      endpoint: bEndpoint,
+      api: wrapEncryptedApi(raw, key),
       stateStore: new State(),
       pushDebounceMs: 5000,
       pullIntervalMs: 0,
@@ -136,20 +103,22 @@ describe("sync encryption", () => {
     await a.syncNow();
     await b.syncNow();
     expect(bStore.rows().map((r) => bStore.getText(r.id))).toEqual(["Encrypted note"]);
-    for (const [keyName, bytes] of raw.objects) {
-      expect(new TextDecoder().decode(bytes)).not.toContain("Encrypted note");
-      if (keyName.endsWith(".bin") || keyName.endsWith(".json")) {
-        expect(bytes[4]).toBe(0x01);
-      }
+    const outline = raw.outlines.get("enc-outline")!;
+    for (const update of outline.updates) {
+      expect(new TextDecoder().decode(update.bytes)).not.toContain("Encrypted note");
+      expect(update.bytes[4]).toBe(0x01);
     }
-    // A fresh wrong-key reader fails loudly instead of importing garbage.
+    expect(outline.snapshot).not.toBeNull();
+    expect(outline.snapshot!.bytes[4]).toBe(0x01);
+    expect(new TextDecoder().decode(outline.snapshot!.bytes)).not.toContain("Encrypted note");
+
     const wrongKey = createEncryption("other vault", FAST_KDF).key;
     const wrongStore = OutlineStore.empty();
     const wrong = new OutlineSyncEngine({
       outlineId: "enc-outline",
       deviceId: "dev-c",
       store: wrongStore,
-      endpoint: wrapEncryptedEndpoint(raw, wrongKey),
+      api: wrapEncryptedApi(raw, wrongKey),
       stateStore: new State(),
       pushDebounceMs: 5000,
       pullIntervalMs: 0,
@@ -161,13 +130,10 @@ describe("sync encryption", () => {
     expect(wrong.status().phase).toBe("offline");
     expect(wrong.status().error).toMatch(/decryption failed/);
     expect(wrongStore.rows()).toHaveLength(0);
-    // Snapshot content still verifies its plaintext hash after decryption.
-    const snapKey = [...raw.objects.keys()].find((key) => key.includes("/snap/"));
-    if (snapKey) {
-      const decrypted = decryptBlob(raw.objects.get(snapKey)!, key);
-      expect(unframeBlob(decrypted).length).toBeGreaterThan(0);
-      expect(await sha256Hex(decrypted)).toBe(snapKey.split("/").pop()!.slice(0, -4));
-    }
+
+    const decrypted = decryptBlob(outline.snapshot!.bytes, key);
+    expect(unframeBlob(decrypted).length).toBeGreaterThan(0);
+
     wrong.dispose();
     wrongStore.close();
     a.dispose();

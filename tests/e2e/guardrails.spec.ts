@@ -1,38 +1,30 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-import { expectLines, openApp, startEmptyOutline } from "./helpers";
+import {
+  configureSync,
+  expectLines,
+  openApp,
+  resetSyncServer,
+  startEmptyOutline,
+} from "./helpers";
 
-const SYNC_URL = "http://127.0.0.1:8787";
-const SYNC_TOKEN = "test-token";
-
-async function configureSync(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByLabel("Sync server URL").fill(SYNC_URL);
-  await dialog.getByLabel("Sync token").fill(SYNC_TOKEN);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
-}
-
-test("invalid sync URL is rejected in the modal without saving", async ({ page }) => {
+test("failed web sign-in shows an error without storing any sync token", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByLabel("Sync server URL").fill("http://example.com");
-  await dialog.getByLabel("Sync token").fill("secret");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("https");
+  await dialog.getByLabel("Username").fill("tester");
+  await dialog.getByLabel("Password").fill("wrong-password");
+  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("invalid username or password");
   await expect(dialog).toBeVisible();
-  expect(await page.evaluate(() => localStorage.getItem("au-outline:settings"))).not.toContain(
-    "example.com",
-  );
   expect(await page.evaluate(() => localStorage.getItem("au-outline:token"))).toBeNull();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(page.getByTestId("sync-status")).toHaveText(/Sign in required/);
 });
 
 test("deleting a synced outline hides it locally and Sync now does not re-add it", async ({
   browser,
 }) => {
-  await fetch(`${SYNC_URL}/__reset`, { method: "POST" });
+  await resetSyncServer();
   const ctxA = await browser.newContext();
   const ctxB = await browser.newContext();
   const a = await ctxA.newPage();

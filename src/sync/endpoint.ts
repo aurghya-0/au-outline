@@ -1,19 +1,19 @@
-import { wrapEncryptedEndpoint } from "./crypto";
-import type { SyncEndpoint } from "./transport";
-import { createHttpEndpoint } from "./transport";
+import { wrapEncryptedApi } from "./crypto";
+import type { SyncApi } from "./transport";
+import { createHttpSyncApi } from "./transport";
 
 export interface SyncEndpointConfig {
   syncUrl: string;
   encryption?: unknown;
 }
 
-export function buildSyncEndpoint(
+export function buildSyncApi(
   settings: SyncEndpointConfig,
   token: string,
   key: Uint8Array | null,
-): SyncEndpoint {
-  const endpoint = createHttpEndpoint(settings.syncUrl, token);
-  if (!settings.encryption) return endpoint;
+): SyncApi {
+  const api = createHttpSyncApi(settings.syncUrl, token);
+  if (!settings.encryption) return api;
   if (!key) throw new Error("sync encryption is locked — unlock it in Settings");
-  return wrapEncryptedEndpoint(endpoint, key);
+  return wrapEncryptedApi(api, key);
 }

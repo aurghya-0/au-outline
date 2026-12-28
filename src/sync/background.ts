@@ -1,13 +1,13 @@
 import { OutlineSession, openStore } from "../persistence";
 import type { OutlineStorage } from "../persistence";
 import { OutlineSyncEngine } from "./engine";
-import type { SyncEndpoint } from "./transport";
+import type { SyncApi } from "./transport";
 import type { SyncStateStore } from "./engine";
 import { IpcSyncStateStore } from "./stateStorage";
 
 export interface BackgroundSyncOptions {
   storage: OutlineStorage;
-  endpoint: () => SyncEndpoint | null;
+  api: () => SyncApi | null;
   outlines: () => Array<{ id: string; title: string }>;
   openOutlineId: () => string | null;
   deviceId: () => string;
@@ -86,14 +86,14 @@ export class BackgroundSync {
   }
 
   async #syncOnce(): Promise<void> {
-    let endpoint: SyncEndpoint | null;
+    let api: SyncApi | null;
     try {
-      endpoint = this.#opts.endpoint();
+      api = this.#opts.api();
     } catch (error) {
       this.#opts.onError?.("", error instanceof Error ? error : new Error(String(error)));
       return;
     }
-    if (!endpoint) return;
+    if (!api) return;
     const outlines = this.#opts.outlines();
     for (const outline of outlines) {
       if (this.#disposed) return;
@@ -114,7 +114,7 @@ export class BackgroundSync {
           outlineId: outline.id,
           deviceId: this.#opts.deviceId(),
           store,
-          endpoint,
+          api,
           stateStore,
           pushDebounceMs: 5000,
           pullIntervalMs: 0,
@@ -132,8 +132,14 @@ export class BackgroundSync {
           this.#opts.onSynced?.(outline.id);
         } finally {
           engine.dispose();
-          session.dispose();
-          store.close();
+          try {
+            // Even a partially applied pull advanced the sync cursor; persist imported
+            // updates before closing so the next sync does not skip them.
+            await session.flush();
+          } finally {
+            session.dispose();
+            store.close();
+          }
         }
       } catch (error) {
         this.#opts.onError?.(outline.id, error instanceof Error ? error : new Error(String(error)));

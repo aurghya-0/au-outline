@@ -297,7 +297,7 @@ export class OutlineWriter {
         trashedTo,
         version,
         changedNodeIds: [],
-        warnings: ["R2 objects are untouched; recover the outline from the local trash directory if needed"],
+        warnings: ["Remote sync data is untouched; recover the outline from the local trash directory if needed"],
       };
     } finally {
       store?.close();

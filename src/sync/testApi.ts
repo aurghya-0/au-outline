@@ -1,0 +1,172 @@
+import { sha256Hex } from "./blob";
+import { SyncApiError } from "./transport";
+import type {
+  ChangesPage,
+  DeleteResult,
+  PutResult,
+  RemoteOutline,
+  RemoteSnapshot,
+  RemoteUpdate,
+  SyncApi,
+} from "./transport";
+
+interface StoredUpdate {
+  cursor: number;
+  deviceId: string;
+  seq: number;
+  sha256: string;
+  bytes: Uint8Array;
+}
+
+interface StoredSnapshot {
+  cursor: number;
+  sha256: string;
+  bytes: Uint8Array;
+}
+
+interface OutlineRecord {
+  cursor: number;
+  deletedAt: number | null;
+  updates: StoredUpdate[];
+  snapshot: StoredSnapshot | null;
+}
+
+export interface ApiCall {
+  method: string;
+  outlineId: string;
+  detail?: string;
+}
+
+/** In-memory implementation of the cursor sync API for engine unit tests. */
+export class MemorySyncApi implements SyncApi {
+  outlines = new Map<string, OutlineRecord>();
+  calls: ApiCall[] = [];
+  failPutUpdate: ((outlineId: string, deviceId: string, seq: number) => Error | null) | null = null;
+  failPutSnapshot: ((outlineId: string) => Error | null) | null = null;
+  failGetChanges: ((outlineId: string) => Error | null) | null = null;
+  failGetUpdate: ((outlineId: string, cursor: number) => Error | null) | null = null;
+
+  #outline(id: string): OutlineRecord {
+    let outline = this.outlines.get(id);
+    if (!outline) {
+      outline = { cursor: 0, deletedAt: null, updates: [], snapshot: null };
+      this.outlines.set(id, outline);
+    }
+    return outline;
+  }
+
+  #existing(id: string): OutlineRecord {
+    const outline = this.outlines.get(id);
+    if (!outline) throw new SyncApiError(404, "outline not found");
+    if (outline.deletedAt !== null) throw new SyncApiError(410, "outline deleted");
+    return outline;
+  }
+
+  clearCalls(): void {
+    this.calls = [];
+  }
+
+  async listOutlines(): Promise<RemoteOutline[]> {
+    this.calls.push({ method: "listOutlines", outlineId: "" });
+    return [...this.outlines.entries()]
+      .map(([id, outline]) => ({
+        id,
+        cursor: outline.cursor,
+        updatedAt: 0,
+        deletedAt: outline.deletedAt,
+      }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  async putUpdate(outlineId: string, deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult> {
+    this.calls.push({ method: "putUpdate", outlineId, detail: `${deviceId}/${seq}` });
+    const failure = this.failPutUpdate?.(outlineId, deviceId, seq);
+    if (failure) throw failure;
+    const outline = this.#outline(outlineId);
+    if (outline.deletedAt !== null) throw new SyncApiError(410, "outline deleted");
+    const sha256 = await sha256Hex(bytes);
+    const existing = outline.updates.find((u) => u.deviceId === deviceId && u.seq === seq);
+    if (existing) {
+      if (existing.sha256 !== sha256) throw new SyncApiError(409, "sequence conflict");
+      return { cursor: existing.cursor, sha256, size: bytes.length };
+    }
+    const cursor = outline.cursor + 1;
+    outline.cursor = cursor;
+    outline.updates.push({ cursor, deviceId, seq, sha256, bytes: new Uint8Array(bytes) });
+    return { cursor, sha256, size: bytes.length };
+  }
+
+  async getChanges(outlineId: string, since: number, limit = 200): Promise<ChangesPage> {
+    this.calls.push({ method: "getChanges", outlineId, detail: `since=${since}` });
+    const failure = this.failGetChanges?.(outlineId);
+    if (failure) throw failure;
+    const outline = this.#existing(outlineId);
+    if (since > outline.cursor) throw new SyncApiError(409, "cursor ahead of server");
+    const snap = outline.snapshot;
+    const includeSnapshot = snap !== null && snap.cursor > since;
+    const base = includeSnapshot ? snap.cursor : since;
+    const page = outline.updates
+      .filter((update) => update.cursor > base)
+      .sort((a, b) => a.cursor - b.cursor)
+      .slice(0, limit);
+    const updates: RemoteUpdate[] = page.map((u) => ({
+      cursor: u.cursor,
+      sha256: u.sha256,
+      size: u.bytes.length,
+    }));
+    const snapshot: RemoteSnapshot | null = includeSnapshot
+      ? { cursor: snap.cursor, sha256: snap.sha256, size: snap.bytes.length }
+      : null;
+    const nextCursor = updates.length > 0 ? updates[updates.length - 1]!.cursor : base;
+    return { cursor: outline.cursor, snapshot, updates, nextCursor };
+  }
+
+  async getUpdate(outlineId: string, cursor: number, expectedSha256: string): Promise<Uint8Array | null> {
+    this.calls.push({ method: "getUpdate", outlineId, detail: String(cursor) });
+    const failure = this.failGetUpdate?.(outlineId, cursor);
+    if (failure) throw failure;
+    const outline = this.outlines.get(outlineId);
+    const update = outline?.updates.find((u) => u.cursor === cursor);
+    if (!update) return null;
+    if (update.sha256 !== expectedSha256) throw new Error("update hash mismatch");
+    if ((await sha256Hex(update.bytes)) !== expectedSha256) throw new Error("update hash mismatch");
+    return new Uint8Array(update.bytes);
+  }
+
+  async getSnapshot(outlineId: string, expectedSha256: string): Promise<Uint8Array | null> {
+    this.calls.push({ method: "getSnapshot", outlineId });
+    const snapshot = this.outlines.get(outlineId)?.snapshot;
+    if (!snapshot) return null;
+    if ((await sha256Hex(snapshot.bytes)) !== expectedSha256) {
+      throw new Error("snapshot hash mismatch");
+    }
+    return new Uint8Array(snapshot.bytes);
+  }
+
+  async putSnapshot(outlineId: string, coversCursor: number, bytes: Uint8Array): Promise<PutResult> {
+    this.calls.push({ method: "putSnapshot", outlineId, detail: `covers=${coversCursor}` });
+    const failure = this.failPutSnapshot?.(outlineId);
+    if (failure) throw failure;
+    const outline = this.#existing(outlineId);
+    if (coversCursor > outline.cursor) throw new SyncApiError(400, "coversCursor exceeds server cursor");
+    const sha256 = await sha256Hex(bytes);
+    if (outline.snapshot && outline.snapshot.cursor >= coversCursor) {
+      return {
+        cursor: outline.snapshot.cursor,
+        sha256: outline.snapshot.sha256,
+        size: outline.snapshot.bytes.length,
+      };
+    }
+    outline.snapshot = { cursor: coversCursor, sha256, bytes: new Uint8Array(bytes) };
+    outline.updates = outline.updates.filter((update) => update.cursor > coversCursor);
+    return { cursor: coversCursor, sha256, size: bytes.length };
+  }
+
+  async deleteOutline(outlineId: string): Promise<DeleteResult> {
+    this.calls.push({ method: "deleteOutline", outlineId });
+    const outline = this.outlines.get(outlineId);
+    if (!outline) return { deleted: false, deletedAt: null };
+    if (outline.deletedAt === null) outline.deletedAt = Date.now();
+    return { deleted: true, deletedAt: outline.deletedAt };
+  }
+}

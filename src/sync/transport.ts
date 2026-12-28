@@ -1,24 +1,52 @@
+import { z } from "zod";
 import { base64ToBytes, bytesToBase64, invoke, isTauri } from "../ipc";
+import { sha256Hex } from "./blob";
 
-export interface RemoteEntry {
-  key: string;
+export interface RemoteOutline {
+  id: string;
+  cursor: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface RemoteUpdate {
+  cursor: number;
+  sha256: string;
   size: number;
-  etag: string;
 }
 
-export interface RemoteGetResult {
-  status: 200 | 304 | 404;
-  body?: Uint8Array;
-  etag?: string | null;
+export interface RemoteSnapshot {
+  cursor: number;
+  sha256: string;
+  size: number;
 }
 
-export interface SyncEndpoint {
-  list(prefix: string): Promise<RemoteEntry[]>;
-  get(key: string, etag?: string): Promise<RemoteGetResult>;
-  put(key: string, bytes: Uint8Array): Promise<{ etag: string | null }>;
-  delete(key: string): Promise<void>;
-  /** Delete all stored objects for an outline id (optional for simple test doubles). */
-  deleteOutline?(outlineId: string): Promise<number>;
+export interface ChangesPage {
+  cursor: number;
+  snapshot: RemoteSnapshot | null;
+  updates: RemoteUpdate[];
+  nextCursor: number;
+}
+
+export interface PutResult {
+  cursor: number;
+  sha256: string;
+  size: number;
+}
+
+export interface DeleteResult {
+  deleted: boolean;
+  deletedAt: number | null;
+}
+
+export interface SyncApi {
+  listOutlines(): Promise<RemoteOutline[]>;
+  putUpdate(outlineId: string, deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult>;
+  getChanges(outlineId: string, since: number, limit?: number): Promise<ChangesPage>;
+  getUpdate(outlineId: string, cursor: number, expectedSha256: string): Promise<Uint8Array | null>;
+  getSnapshot(outlineId: string, expectedSha256: string): Promise<Uint8Array | null>;
+  putSnapshot(outlineId: string, coversCursor: number, bytes: Uint8Array): Promise<PutResult>;
+  deleteOutline(outlineId: string): Promise<DeleteResult>;
 }
 
 export interface SyncHttpRequest {
@@ -44,6 +72,15 @@ interface TauriHttpResponse {
   bodyB64?: string | null;
 }
 
+export class SyncApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 async function tauriHttp(request: SyncHttpRequest): Promise<SyncHttpResponse> {
   const res = await invoke<TauriHttpResponse>("sync_http", {
     method: request.method,
@@ -65,15 +102,19 @@ async function browserHttp(request: SyncHttpRequest): Promise<SyncHttpResponse> 
   if (request.token) headers.Authorization = `Bearer ${request.token}`;
   if (request.ifNoneMatch) headers["If-None-Match"] = request.ifNoneMatch;
   if (request.body) headers["Content-Type"] = request.contentType ?? "application/octet-stream";
+  const requestBody = request.body ? new Uint8Array(request.body).buffer : undefined;
   const res = await fetch(request.url, {
     method: request.method,
     headers,
-    body: request.body as BodyInit | undefined,
+    credentials: "include",
+    body: requestBody,
   });
   const etag = res.headers.get("etag");
-  if (res.status === 304 || res.status === 404) return { status: res.status, etag, body: null };
-  const body = new Uint8Array(await res.arrayBuffer());
-  return { status: res.status, etag, body };
+  if (res.status === 304 || res.status === 404 || res.status === 204) {
+    return { status: res.status, etag, body: null };
+  }
+  const responseBody = new Uint8Array(await res.arrayBuffer());
+  return { status: res.status, etag, body: responseBody };
 }
 
 /** Validate and normalise a sync server base URL (blank = sync off). */
@@ -101,129 +142,157 @@ export function normalizeSyncUrl(raw: string): string {
   return trimmed;
 }
 
-/** Raw sync HTTP request routed through Rust in Tauri or fetch in the browser. */
+/** Raw sync HTTP request routed through Rust in Tauri or fetch (with cookie) in web. */
 export const defaultSyncHttp: SyncHttpFn = (request) =>
   isTauri ? tauriHttp(request) : browserHttp(request);
 
-/** HTTP transport against the sync Worker. Tauri goes through Rust (reqwest). */
-export function createHttpEndpoint(
+const OutlineSchema = z.object({
+  id: z.string(),
+  cursor: z.number().int().nonnegative(),
+  updatedAt: z.number(),
+  deletedAt: z.number().nullable(),
+});
+const OutlineListSchema = z.object({ outlines: z.array(OutlineSchema) });
+const UpdateSchema = z.object({
+  cursor: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  size: z.number().int().nonnegative(),
+});
+const SnapshotSchema = UpdateSchema;
+const ChangesSchema = z.object({
+  cursor: z.number().int().nonnegative(),
+  snapshot: SnapshotSchema.nullable(),
+  updates: z.array(UpdateSchema),
+  nextCursor: z.number().int().nonnegative(),
+});
+const PutSchema = z.object({
+  cursor: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  size: z.number().int().nonnegative(),
+});
+const DeleteSchema = z.object({
+  deleted: z.boolean(),
+  deletedAt: z.number().nullable(),
+});
+
+function decodeJson(body: Uint8Array | null | undefined): unknown {
+  if (!body || body.length === 0) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return null;
+  }
+}
+
+function errorDetail(body: Uint8Array | null | undefined): string {
+  const parsed = decodeJson(body);
+  if (typeof parsed === "object" && parsed !== null && "error" in parsed && typeof parsed.error === "string") {
+    return `: ${parsed.error}`;
+  }
+  return "";
+}
+
+/** HTTP client for the first-party cursor sync API. Empty token = browser cookie auth. */
+export function createHttpSyncApi(
   baseUrl: string,
-  token: string,
+  token = "",
   http: SyncHttpFn = defaultSyncHttp,
-): SyncEndpoint {
+): SyncApi {
   const base = normalizeSyncUrl(baseUrl);
   if (!base) throw new Error("sync server URL is empty");
-  if (!token) throw new Error("sync token is empty");
+  const encode = (value: string) => encodeURIComponent(value);
 
-  const encodeKey = (key: string) => key.split("/").map(encodeURIComponent).join("/");
+  async function request(
+    method: SyncHttpRequest["method"],
+    path: string,
+    init: { body?: Uint8Array; contentType?: string } = {},
+  ): Promise<SyncHttpResponse> {
+    return http({
+      method,
+      url: `${base}${path}`,
+      token,
+      body: init.body,
+      contentType: init.contentType,
+    });
+  }
 
-  const check = (res: SyncHttpResponse, what: string): void => {
+  function assertOk(res: SyncHttpResponse, what: string): void {
     if (res.status < 200 || res.status >= 300) {
-      let detail = "";
-      if (res.body) {
-        try {
-          const parsed = JSON.parse(new TextDecoder().decode(res.body)) as { error?: unknown };
-          if (typeof parsed.error === "string") detail = `: ${parsed.error}`;
-        } catch {
-          // non-JSON error body; keep the status alone
-        }
-      }
-      throw new Error(`${what} failed (HTTP ${res.status})${detail}`);
+      throw new SyncApiError(res.status, `${what} failed (HTTP ${res.status})${errorDetail(res.body)}`);
     }
-  };
+  }
+
+  async function fetchVerified(
+    path: string,
+    expectedSha256: string,
+    what: string,
+  ): Promise<Uint8Array | null> {
+    const res = await request("GET", path);
+    if (res.status === 404) return null;
+    assertOk(res, what);
+    const body = res.body ?? new Uint8Array(0);
+    if ((await sha256Hex(body)) !== expectedSha256) {
+      throw new SyncApiError(502, `${what} failed: hash mismatch`);
+    }
+    return body;
+  }
 
   return {
-    async list(prefix) {
-      const res = await http({
-        method: "GET",
-        url: `${base}/v1/list?prefix=${encodeURIComponent(prefix)}`,
-        token,
-      });
-      check(res, "list");
-      if (!res.body) return [];
-      const data = JSON.parse(new TextDecoder().decode(res.body)) as unknown;
-      if (!Array.isArray(data)) throw new Error("list response is not an array");
-      const entries: RemoteEntry[] = [];
-      for (const item of data) {
-        if (
-          typeof item === "object" &&
-          item !== null &&
-          typeof (item as RemoteEntry).key === "string" &&
-          typeof (item as RemoteEntry).size === "number" &&
-          typeof (item as RemoteEntry).etag === "string"
-        ) {
-          entries.push({
-            key: (item as RemoteEntry).key,
-            size: (item as RemoteEntry).size,
-            etag: (item as RemoteEntry).etag,
-          });
-        }
-      }
-      return entries;
+    async listOutlines() {
+      const res = await request("GET", "/api/outlines");
+      assertOk(res, "list outlines");
+      return OutlineListSchema.parse(decodeJson(res.body)).outlines;
     },
 
-    async get(key, etag) {
-      const res = await http({
-        method: "GET",
-        url: `${base}/v1/obj/${encodeKey(key)}`,
-        token,
-        ifNoneMatch: etag,
-      });
-      if (res.status === 304) return { status: 304, etag: res.etag ?? etag ?? null };
-      if (res.status === 404) return { status: 404, etag: null };
-      check(res, "get");
-      return {
-        status: 200,
-        body: res.body ?? new Uint8Array(0),
-        etag: res.etag ?? null,
-      };
+    async putUpdate(outlineId, deviceId, seq, payload) {
+      const res = await request(
+        "PUT",
+        `/api/outlines/${encode(outlineId)}/updates/${encode(deviceId)}/${seq}`,
+        { body: payload, contentType: "application/octet-stream" },
+      );
+      assertOk(res, "upload update");
+      return PutSchema.parse(decodeJson(res.body));
     },
 
-    async put(key, bytes) {
-      const res = await http({
-        method: "PUT",
-        url: `${base}/v1/obj/${encodeKey(key)}`,
-        token,
-        body: bytes,
-      });
-      check(res, "put");
-      let etag: string | null = null;
-      if (res.body) {
-        try {
-          const parsed = JSON.parse(new TextDecoder().decode(res.body)) as { etag?: unknown };
-          if (typeof parsed.etag === "string") etag = parsed.etag;
-        } catch {
-          // body isn't JSON; the caller doesn't need the etag
-        }
-      }
-      return { etag };
+    async getChanges(outlineId, since, limit = 200) {
+      const res = await request(
+        "GET",
+        `/api/outlines/${encode(outlineId)}/changes?since=${since}&limit=${limit}`,
+      );
+      assertOk(res, "fetch changes");
+      return ChangesSchema.parse(decodeJson(res.body));
     },
 
-    async delete(key) {
-      const res = await http({
-        method: "DELETE",
-        url: `${base}/v1/obj/${encodeKey(key)}`,
-        token,
-      });
-      check(res, "delete");
+    async getUpdate(outlineId, cursor, expectedSha256) {
+      return fetchVerified(
+        `/api/outlines/${encode(outlineId)}/updates/${cursor}`,
+        expectedSha256,
+        "download update",
+      );
+    },
+
+    async getSnapshot(outlineId, expectedSha256) {
+      return fetchVerified(
+        `/api/outlines/${encode(outlineId)}/snapshot`,
+        expectedSha256,
+        "download snapshot",
+      );
+    },
+
+    async putSnapshot(outlineId, coversCursor, payload) {
+      const res = await request(
+        "PUT",
+        `/api/outlines/${encode(outlineId)}/snapshot?coversCursor=${coversCursor}`,
+        { body: payload, contentType: "application/octet-stream" },
+      );
+      assertOk(res, "upload snapshot");
+      return PutSchema.parse(decodeJson(res.body));
     },
 
     async deleteOutline(outlineId) {
-      const res = await http({
-        method: "POST",
-        url: `${base}/v1/delete-outline`,
-        token,
-        body: new TextEncoder().encode(JSON.stringify({ outlineId })),
-        contentType: "application/json",
-      });
-      check(res, "delete outline");
-      if (!res.body) return 0;
-      try {
-        const parsed = JSON.parse(new TextDecoder().decode(res.body)) as { deleted?: unknown };
-        return typeof parsed.deleted === "number" ? parsed.deleted : 0;
-      } catch {
-        return 0;
-      }
+      const res = await request("DELETE", `/api/outlines/${encode(outlineId)}`);
+      assertOk(res, "delete outline");
+      return DeleteSchema.parse(decodeJson(res.body));
     },
   };
 }

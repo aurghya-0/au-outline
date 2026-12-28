@@ -1,6 +1,3 @@
-import { open, save } from "@tauri-apps/plugin-dialog";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { initCrdt } from "./crdt";
 import { invoke, isTauri } from "./ipc";
@@ -31,11 +28,16 @@ import {
   writeIndex,
   writeTextFile,
 } from "./persistence";
-import type { OpenedOutline, OutlineIndexFile, SessionOptions, SaveStatus } from "./persistence";
+import type {
+  OpenedOutline,
+  OutlineIndexFile,
+  OutlineStorage,
+  SessionOptions,
+  SaveStatus,
+} from "./persistence";
 import { outlineHash, parseRoute } from "./routing";
 import {
   deleteE2eKey,
-  deleteSyncToken,
   loadSettings,
   readE2eKey,
   readSyncToken,
@@ -49,9 +51,18 @@ import { markInteractive, markStartup } from "./startup";
 import { GlobalSearchIndex } from "./search/globalSearch";
 import type { GlobalSearchHit } from "./search/globalSearch";
 import { BackgroundSync } from "./sync/background";
-import { OutlineSyncEngine, deleteRemoteOutline, listRemoteOutlineIds } from "./sync/engine";
+import { OutlineSyncEngine } from "./sync/engine";
 import type { SyncStatus } from "./sync/engine";
 import { IpcSyncStateStore } from "./sync/stateStorage";
+import {
+  createDevice as createServerDevice,
+  fetchCurrentUser,
+  listDevices as listServerDevices,
+  loginWithPassword,
+  logoutAccount,
+  revokeDevice as revokeServerDevice,
+} from "./sync/auth";
+import type { AuthUser, ServerDevice } from "./sync/auth";
 import {
   changePassphrase,
   createEncryption,
@@ -61,10 +72,10 @@ import {
   unlockEncryption as unlockEncryptionKey,
 } from "./sync/crypto";
 import type { SyncEncryptionMeta } from "./sync/crypto";
-import { buildSyncEndpoint } from "./sync/endpoint";
-import { revokeToken, startDeviceLogin, waitForDeviceLogin } from "./sync/oauth";
+import { buildSyncApi } from "./sync/endpoint";
 import { normalizeSyncUrl } from "./sync/transport";
-import { openExternalUrl } from "./openUrl";
+import { webStorage, acquireOutlineLock } from "./webStorage";
+import type { OutlineLease } from "./webStorage";
 import { GlobalSearch } from "./ui/GlobalSearch";
 import { HistoryModal } from "./ui/HistoryModal";
 import { Icon } from "./ui/Icon";
@@ -115,6 +126,8 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => systemTheme());
   const [palette, setPalette] = useState<ThemePalette>("red");
   const [tokenPresent, setTokenPresent] = useState(false);
+  const [webUser, setWebUser] = useState<AuthUser | null>(null);
+  const [webDevices, setWebDevices] = useState<ServerDevice[]>([]);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
   const [encryptionUnlocked, setEncryptionUnlocked] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -157,7 +170,7 @@ export default function App() {
     [pushToast],
   );
 
-  const storageRef = useRef(new IpcStorage());
+  const storageRef = useRef<OutlineStorage>(isTauri ? new IpcStorage() : webStorage);
   const globalSearchRef = useRef<GlobalSearchIndex | null>(null);
   const getGlobalSearch = useCallback(() => {
     if (!globalSearchRef.current) {
@@ -173,12 +186,15 @@ export default function App() {
   const commitRef = useRef<(() => void) | null>(null);
   const focusRef = useRef<(() => void) | null>(null);
   const openTokenRef = useRef(0);
+  const switchQueueRef = useRef<Promise<void>>(Promise.resolve());
   const indexTimerRef = useRef<number | null>(null);
   const indexWriteRef = useRef<Promise<void> | null>(null);
   const titleUnsubRef = useRef<(() => void) | null>(null);
   const readyMarkedRef = useRef(false);
   const settingsRef = useRef<AppSettings | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const webUserRef = useRef<AuthUser | null>(null);
+  const webLockRef = useRef<{ id: string; lease: OutlineLease } | null>(null);
   const syncKeyRef = useRef<Uint8Array | null>(null);
   const engineRef = useRef<OutlineSyncEngine | null>(null);
   const backgroundSyncRef = useRef<BackgroundSync | null>(null);
@@ -187,6 +203,34 @@ export default function App() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const importModeRef = useRef<"new" | "append">("new");
   const bridgeCheckpointedRef = useRef(new Set<string>());
+
+  const hasSyncAuth = useCallback(
+    () => (isTauri ? tokenRef.current !== null && tokenRef.current.length > 0 : webUserRef.current !== null),
+    [],
+  );
+
+  const baseSyncUrl = useCallback(() => {
+    const configured = settingsRef.current?.syncUrl.trim() ?? "";
+    if (configured) return normalizeSyncUrl(configured);
+    if (!isTauri && typeof window !== "undefined") return normalizeSyncUrl(window.location.origin);
+    return "";
+  }, []);
+
+  const releaseWebLock = useCallback((id?: string) => {
+    const held = webLockRef.current;
+    if (!held) return;
+    if (id && held.id !== id) return;
+    held.lease.release();
+    webLockRef.current = null;
+  }, []);
+
+  const acquireWebLock = useCallback(async (id: string): Promise<void> => {
+    if (isTauri) return;
+    releaseWebLock();
+    const lease = await acquireOutlineLock(id);
+    if (!lease) throw new Error("this outline is open in another tab");
+    webLockRef.current = { id, lease };
+  }, [releaseWebLock]);
 
   const sessionOptions = useRef<SessionOptions>({
     onStatus: (s) => {
@@ -274,11 +318,10 @@ export default function App() {
   useEffect(() => {
     const manager = new BackgroundSync({
       storage: storageRef.current,
-      endpoint: () => {
+      api: () => {
         const currentSettings = settingsRef.current;
-        const token = tokenRef.current;
-        if (!currentSettings?.syncUrl || !token) return null;
-        return buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
+        if (!currentSettings?.syncUrl || !hasSyncAuth()) return null;
+        return buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
       },
       outlines: () => indexRef.current?.outlines ?? [],
       openOutlineId: () => sessionRef.current?.id ?? null,
@@ -309,7 +352,7 @@ export default function App() {
       manager.dispose();
       backgroundSyncRef.current = null;
     };
-  }, [getGlobalSearch, pushToast, writeIndexSoon]);
+  }, [getGlobalSearch, hasSyncAuth, pushToast, writeIndexSoon]);
 
   const flushIndexNow = useCallback(() => {
     if (indexTimerRef.current === null || !indexRef.current) return Promise.resolve();
@@ -329,15 +372,14 @@ export default function App() {
     const generation = syncGenerationRef.current;
     const current = sessionRef.current;
     const currentSettings = settingsRef.current;
-    const token = tokenRef.current;
-    if (!current || !currentSettings?.syncUrl || !token) {
+    if (!current || !currentSettings?.syncUrl || !hasSyncAuth()) {
       setSyncStatus(null);
       void backgroundSyncRef.current?.syncAllNow();
       return;
     }
-    let endpoint;
+    let api;
     try {
-      endpoint = buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
+      api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
     } catch (e) {
       setSyncStatus({
         phase: "offline",
@@ -350,7 +392,7 @@ export default function App() {
       outlineId: current.id,
       deviceId: currentSettings.deviceId,
       store: current.store,
-      endpoint,
+      api,
       stateStore: new IpcSyncStateStore(current.id),
       onStatus: (next) => {
         if (generation === syncGenerationRef.current) setSyncStatus(next);
@@ -377,34 +419,49 @@ export default function App() {
     }
     void engine.syncNow();
     void backgroundSyncRef.current?.syncAllNow();
-  }, [stopSync]);
+  }, [hasSyncAuth, stopSync]);
 
   const discoverOutlines = useCallback(async () => {
     const currentSettings = settingsRef.current;
-    const token = tokenRef.current;
-    if (!currentSettings?.syncUrl || !token) return;
+    if (!currentSettings?.syncUrl || !hasSyncAuth()) return;
     try {
-      const endpoint = buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
-      const remoteIds = await listRemoteOutlineIds(endpoint);
+      const api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
+      const remote = await api.listOutlines();
       const idx = indexRef.current;
       if (!idx) return;
+      const activeIds = new Set(remote.filter((o) => o.deletedAt === null).map((o) => o.id));
+      const deletedIds = new Set(remote.filter((o) => o.deletedAt !== null).map((o) => o.id));
       const known = new Set(idx.outlines.map((o) => o.id));
       const hidden = new Set(idx.hiddenRemoteIds ?? []);
-      const added = remoteIds.filter((id) => !known.has(id) && !hidden.has(id));
-      if (added.length === 0) return;
+      const toRemove = idx.outlines
+        .filter((o) => deletedIds.has(o.id))
+        .map((o) => o.id)
+        .filter((id) => sessionRef.current?.id !== id);
+      for (const id of toRemove) {
+        await storageRef.current.remove(id).catch(() => {});
+      }
+      const added = [...activeIds].filter(
+        (id) => !known.has(id) && !hidden.has(id) && !deletedIds.has(id),
+      );
+      const nextOutlines = idx.outlines.filter((o) => !toRemove.includes(o.id));
+      if (toRemove.length === 0 && added.length === 0) return;
       const next: OutlineIndexFile = {
         ...idx,
         outlines: [
-          ...idx.outlines,
+          ...nextOutlines,
           ...added.map((id) => ({ id, title: "Synced outline", updatedAt: Date.now() })),
         ],
+        lastOpenedId:
+          idx.lastOpenedId && toRemove.includes(idx.lastOpenedId)
+            ? (nextOutlines[0]?.id ?? added[0] ?? null)
+            : idx.lastOpenedId,
       };
       writeIndexSoon(next);
-      void backgroundSyncRef.current?.syncAllNow();
+      if (added.length > 0) void backgroundSyncRef.current?.syncAllNow();
     } catch (e) {
       pushToast(`Sync: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [pushToast, writeIndexSoon]);
+  }, [hasSyncAuth, pushToast, writeIndexSoon]);
 
   const unhideRemote = useCallback(
     async (id: string): Promise<void> => {
@@ -427,9 +484,12 @@ export default function App() {
       syncKeyRef.current = key;
       setEncryptionUnlocked(true);
       await refreshSync();
-      if (settingsRef.current?.syncUrl && tokenRef.current) await discoverOutlines();
+      if (settingsRef.current?.syncUrl && hasSyncAuth()) {
+        await discoverOutlines();
+        void backgroundSyncRef.current?.syncAllNow();
+      }
     },
-    [discoverOutlines, refreshSync],
+    [discoverOutlines, hasSyncAuth, refreshSync],
   );
 
   const persistEncryption = useCallback(
@@ -545,8 +605,9 @@ export default function App() {
       prev.dispose();
       prev.store.close();
       if (isTauri) await invoke("outline_lock_release", { id: prev.id }).catch(() => {});
+      else releaseWebLock(prev.id);
     }
-  }, [getGlobalSearch, stopSync]);
+  }, [getGlobalSearch, releaseWebLock, stopSync]);
 
   useEffect(() => {
     let cancelled = false;
@@ -554,8 +615,23 @@ export default function App() {
       const storage = storageRef.current;
       try {
         await initCrdt();
-        const loadedSettings = await loadSettings();
-        const token = await readSyncToken();
+        if (!isTauri && typeof navigator !== "undefined" && navigator.storage?.persist) {
+          void navigator.storage.persist().catch(() => {});
+        }
+        let loadedSettings = await loadSettings();
+        if (!isTauri && !loadedSettings.syncUrl && typeof window !== "undefined") {
+          loadedSettings = { ...loadedSettings, syncUrl: window.location.origin };
+          await saveSettings(loadedSettings);
+        }
+        const token = isTauri ? await readSyncToken() : null;
+        let currentWebUser: AuthUser | null = null;
+        if (!isTauri && loadedSettings.syncUrl) {
+          try {
+            currentWebUser = await fetchCurrentUser(loadedSettings.syncUrl);
+          } catch {
+            currentWebUser = null;
+          }
+        }
         let syncKey: Uint8Array | null = null;
         if (loadedSettings.encryption) {
           const rawKey = await readE2eKey();
@@ -570,17 +646,32 @@ export default function App() {
         syncKeyRef.current = syncKey;
         settingsRef.current = loadedSettings;
         tokenRef.current = token;
+        webUserRef.current = currentWebUser;
+        setWebUser(currentWebUser);
         setSettings(loadedSettings);
         setTheme(loadedSettings.theme ?? systemTheme());
         setPalette(loadedSettings.palette ?? "red");
         setTokenPresent(token !== null && token.length > 0);
         setEncryptionEnabled(Boolean(loadedSettings.encryption));
         setEncryptionUnlocked(syncKey !== null);
+        if (!isTauri && currentWebUser && loadedSettings.syncUrl) {
+          void listServerDevices(loadedSettings.syncUrl)
+            .then((devices) => {
+              if (!cancelled) setWebDevices(devices);
+            })
+            .catch(() => {});
+        }
 
+        if (cancelled) return;
         let idx = await readIndex(storage);
         if (idx.outlines.length === 0) {
           const id = newId();
           const outlineTitle = "My outline";
+          await acquireWebLock(id);
+          if (cancelled) {
+            releaseWebLock(id);
+            return;
+          }
           const created = await createOutline(id, outlineTitle, storage, sessionOptions);
           idx = {
             version: 1,
@@ -603,6 +694,11 @@ export default function App() {
             (idx.lastOpenedId && idx.outlines.some((o) => o.id === idx.lastOpenedId)
               ? idx.lastOpenedId
               : idx.outlines[0]!.id);
+          await acquireWebLock(targetId);
+          if (cancelled) {
+            releaseWebLock(targetId);
+            return;
+          }
           const opened = await openOutline(targetId, storage, sessionOptions);
           if (cancelled) {
             opened.session.dispose();
@@ -611,19 +707,26 @@ export default function App() {
           }
           activate(opened, { ...idx, lastOpenedId: targetId });
         }
-        if (loadedSettings.syncUrl && token) void discoverOutlines();
+        if (loadedSettings.syncUrl && hasSyncAuth()) void discoverOutlines();
       } catch (e) {
         if (!cancelled) {
-          reportStorageError(e);
+          const message = e instanceof Error ? e.message : String(e);
+          if (message.includes("open in another tab")) {
+            setStorageError(message);
+            pushToast(message);
+          } else {
+            reportStorageError(e);
+          }
           setIndex(emptyIndex());
         }
       }
     })();
     return () => {
       cancelled = true;
+      releaseWebLock();
       void closeCurrent();
     };
-  }, [activate, closeCurrent, discoverOutlines, reportStorageError, sessionOptions]);
+  }, [acquireWebLock, activate, closeCurrent, discoverOutlines, hasSyncAuth, pushToast, releaseWebLock, reportStorageError, sessionOptions]);
 
   useEffect(() => {
     if (!session) return;
@@ -633,7 +736,10 @@ export default function App() {
   }, [session]);
 
   useEffect(() => {
-    const flush = () => flushLocal();
+    const onUnload = () => {
+      flushLocal();
+      releaseWebLock();
+    };
     const onHide = () => {
       if (document.visibilityState === "hidden") flushLocal();
       else void engineRef.current?.syncNow();
@@ -644,20 +750,20 @@ export default function App() {
     const onOnline = () => {
       void engineRef.current?.syncNow();
     };
-    window.addEventListener("beforeunload", flush);
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("beforeunload", onUnload);
+    window.addEventListener("pagehide", onUnload);
     window.addEventListener("focus", onFocus);
     window.addEventListener("online", onOnline);
     document.addEventListener("visibilitychange", onHide);
     return () => {
-      window.removeEventListener("beforeunload", flush);
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("beforeunload", onUnload);
+      window.removeEventListener("pagehide", onUnload);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onHide);
       clearTimeout(indexTimerRef.current ?? undefined);
     };
-  }, [flushLocal]);
+  }, [flushLocal, releaseWebLock]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -672,27 +778,31 @@ export default function App() {
     if (!isTauri) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
-    let closing = false;
-    const win = getCurrentWindow();
-    void win
-      .onCloseRequested(async (event) => {
-        // Flush the active row buffer, outline bytes and index before destroying.
-        event.preventDefault();
-        if (closing) return;
-        closing = true;
-        commitRef.current?.();
-        try {
-          await Promise.all([flushIndexNow(), sessionRef.current?.flush()]);
-          const current = sessionRef.current;
-          if (current) await invoke("outline_lock_release", { id: current.id }).catch(() => {});
-        } finally {
-          if (!disposed) await win.destroy().catch(() => {});
-        }
-      })
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      });
+    // Tauri-only module: static import would pull native shell code into the web bundle.
+    void import("@tauri-apps/api/window").then(({ getCurrentWindow }) => {
+      if (disposed) return;
+      let closing = false;
+      const win = getCurrentWindow();
+      void win
+        .onCloseRequested(async (event) => {
+          // Flush the active row buffer, outline bytes and index before destroying.
+          event.preventDefault();
+          if (closing) return;
+          closing = true;
+          commitRef.current?.();
+          try {
+            await Promise.all([flushIndexNow(), sessionRef.current?.flush()]);
+            const current = sessionRef.current;
+            if (current) await invoke("outline_lock_release", { id: current.id }).catch(() => {});
+          } finally {
+            if (!disposed) await win.destroy().catch(() => {});
+          }
+        })
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisten = fn;
+        });
+    });
     return () => {
       disposed = true;
       unlisten?.();
@@ -710,46 +820,61 @@ export default function App() {
         }
         return;
       }
-      const previousId = sessionRef.current?.id ?? null;
       const token = ++openTokenRef.current;
-      commitRef.current?.();
-      openingIdRef.current = id;
-      await backgroundSyncRef.current?.waitForOutline(id);
-      setSession(null);
-      await closeCurrent();
-      let opened: OpenedOutline;
+      const prior = switchQueueRef.current;
+      const gate = Promise.withResolvers<void>();
+      switchQueueRef.current = gate.promise;
+      await prior;
       try {
-        opened = await openOutline(id, storageRef.current, sessionOptions);
-      } catch (e) {
-        openingIdRef.current = null;
-        reportStorageError(e);
-        if (token === openTokenRef.current && previousId) {
-          try {
-            const fallback = await openOutline(previousId, storageRef.current, sessionOptions);
-            if (token === openTokenRef.current) {
-              activate(fallback, { ...(indexRef.current ?? idx), lastOpenedId: previousId });
-            } else {
-              fallback.session.dispose();
-              fallback.store.close();
+        if (token !== openTokenRef.current) return;
+        const previousId = sessionRef.current?.id ?? null;
+        commitRef.current?.();
+        openingIdRef.current = id;
+        await backgroundSyncRef.current?.waitForOutline(id);
+        if (token !== openTokenRef.current) return;
+        setSession(null);
+        await closeCurrent();
+        if (token !== openTokenRef.current) return;
+        let opened: OpenedOutline;
+        try {
+          await acquireWebLock(id);
+          opened = await openOutline(id, storageRef.current, sessionOptions);
+        } catch (e) {
+          openingIdRef.current = null;
+          reportStorageError(e);
+          if (token === openTokenRef.current && previousId) {
+            try {
+              await acquireWebLock(previousId);
+              const fallback = await openOutline(previousId, storageRef.current, sessionOptions);
+              if (token === openTokenRef.current) {
+                activate(fallback, { ...(indexRef.current ?? idx), lastOpenedId: previousId });
+              } else {
+                fallback.session.dispose();
+                fallback.store.close();
+                releaseWebLock(previousId);
+              }
+            } catch {
+              // Leave the loading state; the storage error toast already explains it.
             }
-          } catch {
-            // Leave the loading state; the storage error toast already explains it.
           }
+          return;
         }
-        return;
-      }
-      if (token !== openTokenRef.current) {
+        if (token !== openTokenRef.current) {
+          openingIdRef.current = null;
+          opened.session.dispose();
+          opened.store.close();
+          releaseWebLock(id);
+          return;
+        }
+        const next = { ...(indexRef.current ?? idx), lastOpenedId: id };
+        writeIndexSoon(next);
         openingIdRef.current = null;
-        opened.session.dispose();
-        opened.store.close();
-        return;
+        activate(opened, next);
+      } finally {
+        gate.resolve();
       }
-      const next = { ...(indexRef.current ?? idx), lastOpenedId: id };
-      writeIndexSoon(next);
-      openingIdRef.current = null;
-      activate(opened, next);
     },
-    [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon],
+    [acquireWebLock, activate, closeCurrent, releaseWebLock, reportStorageError, sessionOptions, writeIndexSoon],
   );
 
   useEffect(() => {
@@ -808,11 +933,8 @@ export default function App() {
   const cleanRemote = useCallback(async (): Promise<string> => {
     const engine = engineRef.current;
     if (!engine) throw new Error("sync is not configured or not ready");
-    const result = await engine.pruneRemote();
-    if (result.blockedBy) {
-      throw new Error(`Remote cleanup blocked: device ${result.blockedBy} is ahead of the snapshot`);
-    }
-    const message = `Removed ${result.deletedShards} shards and ${result.deletedSnapshots} old snapshots`;
+    await engine.compactNow();
+    const message = "Uploaded a snapshot; covered remote updates were pruned";
     pushToast(message);
     return message;
   }, [pushToast]);
@@ -838,6 +960,7 @@ export default function App() {
     setSession(null);
     await closeCurrent();
     try {
+      await acquireWebLock(id);
       const created = await createOutline(id, outlineTitle, storage, sessionOptions);
       if (token !== openTokenRef.current) {
         created.session.dispose();
@@ -856,7 +979,7 @@ export default function App() {
     } catch (e) {
       reportStorageError(e);
     }
-  }, [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon]);
+  }, [acquireWebLock, activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon]);
 
   const deleteOutline = useCallback(
     async (id: string) => {
@@ -886,6 +1009,7 @@ export default function App() {
         if (next.outlines.length === 0) {
           const nid = newId();
           const ntitle = "My outline";
+          await acquireWebLock(nid);
           const created = await createOutline(nid, ntitle, storage, sessionOptions);
           next = {
             version: 1,
@@ -901,6 +1025,7 @@ export default function App() {
         next = { ...next, lastOpenedId: target };
         writeIndexSoon(next);
         if (!sessionRef.current) {
+          await acquireWebLock(target);
           const opened = await openOutline(target, storage, sessionOptions);
           activate(opened, next);
         }
@@ -908,23 +1033,24 @@ export default function App() {
         reportStorageError(e);
       }
     },
-    [activate, closeCurrent, getGlobalSearch, reportStorageError, sessionOptions, writeIndexSoon],
+    [acquireWebLock, activate, closeCurrent, getGlobalSearch, reportStorageError, sessionOptions, writeIndexSoon],
   );
 
   const deleteEverywhere = useCallback(async (): Promise<string> => {
     const current = sessionRef.current;
     if (!current) throw new Error("no outline is open");
     const currentSettings = settingsRef.current;
-    const token = tokenRef.current;
-    if (!currentSettings?.syncUrl || !token) throw new Error("sync is not configured");
-    const endpoint = buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
+    if (!currentSettings?.syncUrl || !hasSyncAuth()) throw new Error("sync is not configured");
+    const api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
     const outlineId = current.id;
-    const deleted = await deleteRemoteOutline(endpoint, outlineId);
+    const result = await api.deleteOutline(outlineId);
     await deleteOutline(outlineId);
-    const message = `Deleted ${deleted} remote object${deleted === 1 ? "" : "s"} and the local outline`;
+    const message = result.deleted
+      ? "Deleted remote outline and local copy"
+      : "Deleted local outline (not present on server)";
     pushToast(message);
     return message;
-  }, [deleteOutline, pushToast]);
+  }, [deleteOutline, hasSyncAuth, pushToast]);
 
   const rename = useCallback((value: string) => {
     const current = sessionRef.current;
@@ -937,21 +1063,24 @@ export default function App() {
     async (url: string, tokenInput: string) => {
       const current = settingsRef.current;
       if (!current) throw new Error("settings are not ready yet");
-      const trimmedUrl = normalizeSyncUrl(url);
-      const trimmedToken = tokenInput.trim();
-      if (trimmedToken.length > 0) {
-        await writeSyncToken(trimmedToken);
-        tokenRef.current = trimmedToken;
-        setTokenPresent(true);
+      const trimmedUrl = normalizeSyncUrl(url || (!isTauri ? window.location.origin : ""));
+      if (!trimmedUrl) throw new Error("enter a sync server URL");
+      if (isTauri) {
+        const trimmedToken = tokenInput.trim();
+        if (trimmedToken.length > 0) {
+          await writeSyncToken(trimmedToken);
+          tokenRef.current = trimmedToken;
+          setTokenPresent(true);
+        }
       }
       const next: AppSettings = { ...current, syncUrl: trimmedUrl };
       await saveSettings(next);
       settingsRef.current = next;
       setSettings(next);
       await refreshSync();
-      if (trimmedUrl && tokenRef.current) await discoverOutlines();
+      if (hasSyncAuth()) await discoverOutlines();
     },
-    [discoverOutlines, refreshSync],
+    [discoverOutlines, hasSyncAuth, refreshSync],
   );
 
   const setMcpWrites = useCallback(async (enabled: boolean): Promise<void> => {
@@ -1160,7 +1289,7 @@ export default function App() {
             trashedTo,
             version,
             changedNodeIds: [],
-            warnings: ["R2 objects are untouched; recover with the local trash or checkpoints"],
+            warnings: ["Remote outline is untouched; recover with the local trash or checkpoints"],
           };
         }
 
@@ -1251,13 +1380,19 @@ export default function App() {
         responseJson: JSON.stringify(response),
       }).catch(() => {});
     };
-    void listen<{ id: string; operation: string; args?: Record<string, unknown> }>(
-      "mcp_bridge_request",
-      (event) => void handleBridgeRequest(event.payload),
-    ).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
-    });
+    // Tauri-only module: static import would pull native shell code into the web bundle.
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<{ id: string; operation: string; args?: Record<string, unknown> }>(
+          "mcp_bridge_request",
+          (event) => void handleBridgeRequest(event.payload),
+        ),
+      )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       unlisten?.();
@@ -1273,35 +1408,65 @@ export default function App() {
     [applySyncSettings],
   );
 
-  const signInWithSync = useCallback(
-    async (urlInput: string): Promise<void> => {
-      const serverUrl = normalizeSyncUrl(urlInput);
+  const refreshWebDevices = useCallback(async (urlInput?: string): Promise<void> => {
+    const serverUrl = normalizeSyncUrl(urlInput || baseSyncUrl());
+    if (!serverUrl || !webUserRef.current) {
+      setWebDevices([]);
+      return;
+    }
+    setWebDevices(await listServerDevices(serverUrl));
+  }, [baseSyncUrl]);
+
+  const webLogin = useCallback(
+    async (urlInput: string, username: string, password: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(urlInput || window.location.origin);
       if (!serverUrl) throw new Error("enter a sync server URL first");
-      const start = await startDeviceLogin(serverUrl);
-      await openExternalUrl(start.authUrl);
-      const result = await waitForDeviceLogin(serverUrl, start.deviceCode, {
-        intervalMs: 1000,
-        timeoutMs: Math.max(30_000, start.expiresIn * 1000),
-      });
-      await applySyncSettings(serverUrl, result.token);
+      const user = await loginWithPassword(serverUrl, username, password);
+      const current = settingsRef.current;
+      if (current && current.syncUrl !== serverUrl) {
+        const next = { ...current, syncUrl: serverUrl };
+        await saveSettings(next);
+        settingsRef.current = next;
+        setSettings(next);
+      }
+      webUserRef.current = user;
+      setWebUser(user);
+      await refreshSync();
+      await discoverOutlines();
+      await refreshWebDevices(serverUrl);
     },
-    [applySyncSettings],
+    [discoverOutlines, refreshSync, refreshWebDevices],
   );
 
-  const revokeSyncToken = useCallback(
-    async (urlInput: string): Promise<void> => {
-      const serverUrl = normalizeSyncUrl(urlInput);
-      const token = tokenRef.current;
-      if (!serverUrl) throw new Error("enter a sync server URL first");
-      if (!token) throw new Error("no sync token is saved");
-      await revokeToken(serverUrl, token);
-      await deleteSyncToken();
-      tokenRef.current = null;
-      setTokenPresent(false);
-      stopSync();
-      await refreshSync();
+  const webLogout = useCallback(async (urlInput: string): Promise<void> => {
+    const serverUrl = normalizeSyncUrl(urlInput || baseSyncUrl());
+    if (serverUrl) await logoutAccount(serverUrl).catch(() => {});
+    webUserRef.current = null;
+    setWebUser(null);
+    setWebDevices([]);
+    stopSync();
+    setSyncStatus(null);
+  }, [baseSyncUrl, stopSync]);
+
+  const createWebDevice = useCallback(
+    async (urlInput: string, name: string): Promise<{ device: ServerDevice; token: string }> => {
+      const serverUrl = normalizeSyncUrl(urlInput || baseSyncUrl());
+      if (!serverUrl) throw new Error("sync server URL is missing");
+      const created = await createServerDevice(serverUrl, name);
+      await refreshWebDevices(serverUrl);
+      return created;
     },
-    [refreshSync, stopSync],
+    [baseSyncUrl, refreshWebDevices],
+  );
+
+  const revokeWebDevice = useCallback(
+    async (urlInput: string, id: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(urlInput || baseSyncUrl());
+      if (!serverUrl) throw new Error("sync server URL is missing");
+      await revokeServerDevice(serverUrl, id);
+      await refreshWebDevices(serverUrl);
+    },
+    [baseSyncUrl, refreshWebDevices],
   );
 
   const manualSyncNow = useCallback(async () => {
@@ -1347,6 +1512,7 @@ export default function App() {
         setSession(null);
         await closeCurrent();
         const storage = storageRef.current;
+        await acquireWebLock(id);
         const created = await createOutline(id, outlineTitle, storage, sessionOptions);
         if (token !== openTokenRef.current) {
           created.session.dispose();
@@ -1375,7 +1541,7 @@ export default function App() {
         pushToast(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
       }
     },
-    [activate, closeCurrent, pushToast, sessionOptions, writeIndexSoon],
+    [acquireWebLock, activate, closeCurrent, pushToast, sessionOptions, writeIndexSoon],
   );
 
   const importFile = useCallback(
@@ -1406,6 +1572,8 @@ export default function App() {
         return;
       }
       try {
+        // Tauri-only module: static import would pull native shell code into the web bundle.
+        const { open } = await import("@tauri-apps/plugin-dialog");
         const path = await open({
           multiple: false,
           filters: [{ name: "Outline", extensions: ["md", "markdown", "opml", "xml"] }],
@@ -1452,6 +1620,8 @@ export default function App() {
     const fileName = `${safeTitle}.${ext}`;
     if (isTauri) {
       try {
+        // Tauri-only module: static import would pull native shell code into the web bundle.
+        const { save } = await import("@tauri-apps/plugin-dialog");
         const path = await save({
           defaultPath: fileName,
           filters: [{ name: label, extensions: [ext] }],
@@ -1475,10 +1645,11 @@ export default function App() {
     }
   }, [pushToast]);
 
-  const syncConfigured = Boolean(settings?.syncUrl && tokenPresent);
+  const syncAuth = isTauri ? tokenPresent : webUser !== null;
+  const syncConfigured = Boolean(settings?.syncUrl && syncAuth);
   let syncText: string;
   if (!settings?.syncUrl) syncText = "Local only";
-  else if (!tokenPresent) syncText = "Sync token missing";
+  else if (!syncAuth) syncText = isTauri ? "Sync token missing" : "Sign in required";
   else if (encryptionEnabled && !encryptionUnlocked) syncText = "Sync locked";
   else if (!syncStatus) syncText = "Sync starting…";
   else if (syncStatus.phase === "syncing") syncText = "Syncing…";
@@ -1663,7 +1834,14 @@ export default function App() {
       {settingsOpen && settings && (
         <Settings
           syncUrl={settings.syncUrl}
+          webMode={!isTauri}
+          webUser={webUser}
           tokenPresent={tokenPresent}
+          devices={webDevices}
+          onWebLogin={webLogin}
+          onWebLogout={webLogout}
+          onCreateDevice={createWebDevice}
+          onRevokeDevice={revokeWebDevice}
           encryptionEnabled={encryptionEnabled}
           encryptionUnlocked={encryptionUnlocked}
           hiddenRemoteIds={index?.hiddenRemoteIds ?? []}
@@ -1671,8 +1849,6 @@ export default function App() {
           onSetMcpWrites={setMcpWrites}
           onSave={applySyncSettings}
           onSyncNow={syncSettingsNow}
-          onSignIn={signInWithSync}
-          onRevokeToken={revokeSyncToken}
           onCleanLocal={cleanLocal}
           onCleanRemote={cleanRemote}
           onDeleteRemote={deleteEverywhere}

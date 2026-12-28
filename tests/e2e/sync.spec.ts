@@ -1,24 +1,17 @@
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
-import { expectLines, openApp, outlineLines, startEmptyOutline } from "./helpers";
+import {
+  configureSync,
+  expectLines,
+  openApp,
+  outlineLines,
+  resetSyncServer,
+  startEmptyOutline,
+} from "./helpers";
 
-const SYNC_URL = "http://127.0.0.1:8787";
-const SYNC_TOKEN = "test-token";
-
-async function configureSync(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.waitFor();
-  await dialog.getByLabel("Sync server URL").fill(SYNC_URL);
-  await dialog.getByLabel("Sync token").fill(SYNC_TOKEN);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
-}
-
-test("two app profiles converge in both directions through the sync Worker API", async ({
+test("two app profiles converge in both directions through the first-party sync server", async ({
   browser,
 }) => {
-  await fetch(`${SYNC_URL}/__reset`, { method: "POST" });
+  await resetSyncServer();
   const contextA = await browser.newContext();
   const contextB = await browser.newContext();
   const a = await contextA.newPage();
@@ -62,15 +55,14 @@ test("two app profiles converge in both directions through the sync Worker API",
 
   expect(await outlineLines(b)).toEqual(await outlineLines(a));
 
-  // Settings survive a reload; token stays hidden in the password field.
+  // Session survives reload via HttpOnly cookie; no sync token is stored in page JS.
   await a.reload();
   await a.getByLabel("Outline title").waitFor();
   await expectLines(a, ["From A + B"]);
   await a.getByRole("button", { name: "Settings" }).click();
   const dialog = a.getByRole("dialog", { name: "Settings" });
-  await expect(dialog.getByLabel("Sync server URL")).toHaveValue(SYNC_URL);
-  await expect(dialog.getByLabel("Sync token")).toHaveValue("");
-  await expect(dialog).toContainText("A token is saved");
+  await expect(dialog.getByText("Signed in as tester")).toBeVisible({ timeout: 10_000 });
+  expect(await a.evaluate(() => localStorage.getItem("au-outline:token"))).toBeNull();
 
   await contextA.close();
   await contextB.close();
