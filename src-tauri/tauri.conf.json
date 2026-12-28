@@ -28,7 +28,22 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "externalBin": ["binaries/au-outline-mcp"],
+    "externalBin": [
+      "binaries/au-outline-mcp"
+    ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "./windows/hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": [
+          "./windows/kill-sidecar.wxs"
+        ],
+        "componentRefs": [
+          "KillMcpSidecarHookComponent"
+        ]
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

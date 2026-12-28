@@ -7,7 +7,7 @@ const SYNC_TOKEN = "test-token";
 
 async function configureSync(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor();
   await dialog.getByLabel("Sync server URL").fill(SYNC_URL);
   await dialog.getByLabel("Sync token").fill(SYNC_TOKEN);
@@ -67,7 +67,7 @@ test("two app profiles converge in both directions through the sync Worker API",
   await a.getByLabel("Outline title").waitFor();
   await expectLines(a, ["From A + B"]);
   await a.getByRole("button", { name: "Settings" }).click();
-  const dialog = a.getByRole("dialog", { name: "Sync settings" });
+  const dialog = a.getByRole("dialog", { name: "Settings" });
   await expect(dialog.getByLabel("Sync server URL")).toHaveValue(SYNC_URL);
   await expect(dialog.getByLabel("Sync token")).toHaveValue("");
   await expect(dialog).toContainText("A token is saved");

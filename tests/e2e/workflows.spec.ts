@@ -175,7 +175,7 @@ test("sync across multiple outlines and devices", async ({ browser }) => {
 
   async function configure(page: Page): Promise<void> {
     await page.getByRole("button", { name: "Settings" }).click();
-    const dialog = page.getByRole("dialog", { name: "Sync settings" });
+    const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.getByLabel("Sync server URL").fill(SYNC_URL);
     await dialog.getByLabel("Sync token").fill(SYNC_TOKEN);
     await dialog.getByRole("button", { name: "Save", exact: true }).click();

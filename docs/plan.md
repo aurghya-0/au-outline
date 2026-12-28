@@ -44,6 +44,8 @@ the blob format reserves room for it; no app name beyond the repo name.
 | Virtualized rows | `@tanstack/react-virtual` with dynamic measurement (auto-growing textarea) | Handles variable row heights, overscan, scroll-to-index out of the box | Hand-rolled variable-height windowing |
 | Editor | One focused `<textarea>` per outline (auto-grow, local buffer, commit after 300 ms idle / blur / action); other rows plain text | One place for caret/IME/clipboard logic; a typing burst becomes one splice commit and one undo step | contentEditable every row |
 | Node pages | Store zoom extended with `zoomChildrenOnly` (page root shown as title header; rows are its children at depth 0), hash routes `#/outline/{id}/node/{nodeId}`, breadcrumb/title header and browser history/popstate sync | Reuses the existing zoom/row-cache/keymap path; deep links, reload and back work; large nested lists focus on one subtree without ancestor indentation | Separate CRDT page documents (duplication/drift), in-memory-only zoom |
+| Settings | Full-screen sectioned view (`Sync`, `Encryption`, `MCP server`, `Maintenance`) with left nav; only the active panel is mounted/scrollable; Back/Esc and focus trap preserve prior behavior | Avoids an endlessly scrolling modal; each task has its own focused screen; responsive horizontal nav on narrow windows | Stacked scrolling modal, multiple modal pages |
+| Windows installer lifecycle | NSIS `installerHooks` (`NSIS_HOOK_PREINSTALL`/`PREUNINSTALL`) and WiX fragment custom action (`KillMcpSidecar` before `InstallValidate`) stop `au-outline-mcp.exe` before replacing/removing files | MCP clients can keep the stdio sidecar alive independently of the desktop app, locking the exe; killing it makes updates/uninstalls reliable | Renaming locked binaries, requiring clients to close MCP sessions manually |
 | Math rendering | MathJax 3 (`mathjax-full` source modules, `liteAdaptor`, TeX→SVG, `html` package excluded + SVG sanitization), lazy dynamic import and cache | Self-contained offline SVG under the Tauri CSP with no network/font fetch; lazy chunk keeps startup unaffected | KaTeX/remote CDN (user asked MathJax; offline requirement) |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
 | Export dialog | `tauri-plugin-dialog` save dialog + `write_text_file`; browser fallback uses a Blob download | Native save path with filters; same button works in Playwright | Hard-coded Downloads path |
@@ -419,6 +421,9 @@ outline open):
 - **Theme switch**: topbar button toggles light/dark, overrides the OS color scheme,
   and persists `theme: "light" | "dark"` in `settings.json`; absent setting follows
   the OS with live `prefers-color-scheme` updates.
+- **Settings screen**: full-screen view with left navigation for Sync, Encryption,
+  MCP server and Maintenance; one active panel at a time (no long scrolling modal),
+  Back/Escape focus restoration and a narrow-layout horizontal nav.
 
 Implemented in M2:
 
@@ -615,7 +620,7 @@ src/
     StatusButton.tsx       structured status cycle control
     TokenEditor.tsx        date/time/reminder click-to-edit dialog
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
-    Settings.tsx           sync settings modal (URL, token, Save, Sync now), maintenance cleanup buttons, focus trap/restore
+    Settings.tsx           full-screen sectioned settings (Sync, Encryption, MCP server, Maintenance), focus trap/restore
     GlobalSearch.tsx       cross-outline search modal (outline title, breadcrumb, match highlight, keyboard navigation)
     HistoryModal.tsx       local checkpoint list, read-only preview, undoable restore
     ShortcutHelp.tsx       F1 keyboard shortcut modal, focus trap/restore
@@ -636,6 +641,7 @@ scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + 
 sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, src/fake-d1.ts, schema.sql, wrangler.toml
 src/mcp/                   stdio MCP sidecar: fsStorage, service, server, operations, writer, lock, bridgeClient, audit, codes, config/cli
 src-tauri/src/bridge.rs    authenticated loopback bridge, app outline lock, sidecar path command
+src-tauri/windows/         NSIS installer hooks (stop sidecar on install/uninstall) + WiX fragment custom action
 docs/mcp.md                MCP tools/resources/writes/bridge/locks reference, client matrix, packaging, performance and limits
 scripts/build-mcp.ts       esbuild + Bun compile self-contained au-outline-mcp executable + Tauri binaries copy
 scripts/mcp-bench.ts       100k MCP sidecar measurements/gates (initialize/list/pages/search)
@@ -856,7 +862,12 @@ M8 implementation status (code complete; external deployment/CI pending):
   `SHA256SUMS.txt` on `v*` tags or manual dispatch. Unsigned. Tag releases
   `v0.1.0` and `v0.1.1` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.1`,
   theme switch + version bump) built all three targets and uploaded x64/arm64
-  MSI + NSIS, amd64 deb + AppImage and checksums.
+  MSI + NSIS, amd64 deb + AppImage and checksums. Windows installers include
+  sidecar shutdown hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/
+  preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/
+  component ref) so a running `au-outline-mcp.exe` cannot block upgrades or
+  uninstalls; local MSI table inspection confirmed `KillMcpSidecar` in
+  `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1125,7 +1136,8 @@ MCP server is local stdio only.
   overrides a dark OS preference, persists across reload and toggles back
   (font-independent row click in the highlighting spec); MathJax inline/display SVG
   rendering on blurred rows and page titles with raw focused TeX; node pages with
-  breadcrumb/title editing, deep-link reload and browser back. Workflows/interactions/
+  breadcrumb/title editing, deep-link reload and browser back; full-screen Settings
+  navigation tabs and section-specific actions. Workflows/interactions/
   guardrails specs add: immediate reload persistence, empty-state Enter, title Enter,
   empty-indent Enter, multi-outline switch/delete/rename/rapid switch, search across
   switches and pending edits, paste/trailing newlines/empty-row subtree fill + undo,
@@ -1193,7 +1205,7 @@ MCP server is local stdio only.
 | M7 worker split decision | No Web Worker introduced: measured load/search/memory remain inside gates on the main thread and a worker would need the same text cache plus structured-clone copies. Revisit if outlines grow substantially past 100k or cross-outline queries over many large outlines become slow |
 | MCP dual writers (app + sidecar) | M10 implemented per-outline `outline.lock` + authenticated loopback app bridge (Rust 127.0.0.1 ephemeral port, token, appVersion handshake, Tauri event to live store) and standalone writer when lock free; stale lock recovery by dead PID/30 s lease; bridge unavailable while app-locked returns `outline_in_use`. Native release smoke verified bridge write→UI→undo and killed-app lock recovery; 24 M10 tests cover lock/bridge/conflict. Reads still disk-snapshot based and can lag in-app autosave debounce briefly |
 | MCP write safety / agent mistakes | M10 implemented off-by-default `mcpAllowWrites` + `--read-only`, expectedVersion conflicts with currentVersion, idempotency cache (file capped), batch dry-run no writes, first-write checkpoints + `restore_checkpoint`, `delete_outline` local trash + hidden id, rotating metadata-only `mcp.log` (verified no note text/settings in tests), 200-edit/1 MiB/64 KiB/5000-node caps, opt-in resource subscriptions. `delete_outline` has no MCP restore tool (manual trash/checkpoint); R2 untouched; local files are not encrypted so no `outline_locked` state |
-| MCP sidecar packaging and schema drift | M10 ships the M9 Bun-compiled (~140–160 MB) sidecar through Tauri `externalBin` (`src-tauri/binaries/au-outline-mcp-<target-triple>` copied by `pnpm mcp:build --target=<rust-triple>`); release build places `au-outline-mcp(.exe)` next to app exe and Settings resolves that path. Version mismatch fails with `version_mismatch`. GitHub release workflow builds Windows x64/ARM64 and Linux x64 sidecars/installers; local runtime verified on Windows arm64; macOS/Linux runtime/signing pending |
+| MCP sidecar packaging and schema drift | M10 ships the M9 Bun-compiled (~140–160 MB) sidecar through Tauri `externalBin` (`src-tauri/binaries/au-outline-mcp-<target-triple>` copied by `pnpm mcp:build --target=<rust-triple>`); release build places `au-outline-mcp(.exe)` next to app exe and Settings resolves that path. Version mismatch fails with `version_mismatch`. Windows NSIS/WiX hooks stop `au-outline-mcp.exe` before file replacement/uninstall so active MCP clients cannot block updates. GitHub release workflow builds Windows x64/ARM64 and Linux x64 sidecars/installers; local runtime verified on Windows arm64; macOS/Linux runtime/signing pending |
 | MCP client config drift | All listed clients use the same stdio server contract; config snippets generated by app and verified against current installed releases in `docs/mcp.md`; MCP Inspector plus per-client smoke matrix; no client-specific protocol forks. Remote/hosted MCP and OAuth are explicitly outside M9–M10 |
 | M8 E2E key recovery / lost passphrase | Master key is wrapped by Argon2id from the passphrase and stored unlocked in the OS keychain; setup displays a one-time recovery code (`aur1:...`) to import on another device. Losing both passphrase and recovery code makes remote ciphertext unrecoverable; no server-side escrow. `lock` drops only the keychain key, not remote data. Changing passphrase re-wraps the key without re-uploading blobs |
 | M8 migration from unencrypted remote data | Enabling encryption wraps new writes; legacy flags-0/raw-JSON objects remain readable and are not re-encrypted automatically, so old plaintext shards/snapshots remain in R2 until rotated/deleted. Wrapper preserves inner engine frames for compatibility (`decryptBlob` flags 0 passthrough) and tests cover both encrypted and plaintext shards |

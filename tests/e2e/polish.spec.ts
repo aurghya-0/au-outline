@@ -94,7 +94,7 @@ test("F1 and the ? button open shortcut help; Escape and Tab stay in the dialog"
 test("sync failures show a dismissible toast without blocking editing", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByLabel("Sync server URL").fill("http://127.0.0.1:9");
   await dialog.getByLabel("Sync token").fill("test-token");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -165,7 +165,7 @@ test("controls have accessible names and dialogs trap keyboard focus", async ({ 
   expect(unnamed).toEqual([]);
 
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog.getByLabel("Sync server URL")).toBeFocused();
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press("Tab");

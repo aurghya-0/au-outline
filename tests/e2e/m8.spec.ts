@@ -17,17 +17,23 @@ async function serverDump(): Promise<string[]> {
 
 async function configureSync(page: Page, token = SYNC_TOKEN): Promise<void> {
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByLabel("Sync server URL").fill(SYNC_URL);
   await dialog.getByLabel("Sync token").fill(token);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
 }
 
-async function openSettings(page: Page) {
+async function openSettings(
+  page: Page,
+  section: "Sync" | "Encryption" | "MCP server" | "Maintenance" = "Sync",
+) {
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor();
+  if (section !== "Sync") {
+    await dialog.getByRole("button", { name: section, exact: true }).click();
+  }
   return dialog;
 }
 
@@ -42,13 +48,13 @@ test("end-to-end encryption locks, unlocks, survives reload and decrypts on a se
   await expect(a.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
   const before = new Set(await serverDump());
 
-  const dialog = await openSettings(a);
+  const dialog = await openSettings(a, "Encryption");
   await dialog.getByLabel("Encryption passphrase").fill("correct horse battery");
   await dialog.getByRole("button", { name: "Enable encryption", exact: true }).click();
   const recoveryCode = (await dialog.getByTestId("recovery-code").textContent({ timeout: 15_000 }))?.trim() ?? "";
   expect(recoveryCode).toMatch(/^aur1:/);
   await expect(dialog.getByText("Encryption enabled")).toBeVisible();
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
 
   await a.getByLabel("Outline title").fill("Secret");
   await a.getByLabel("Outline title").press("Tab");
@@ -81,23 +87,23 @@ test("end-to-end encryption locks, unlocks, survives reload and decrypts on a se
   await expect(a.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
 
   // Lock drops the key; sync stops and wrong passphrase is rejected.
-  const lockDialog = await openSettings(a);
+  const lockDialog = await openSettings(a, "Encryption");
   await lockDialog.getByRole("button", { name: "Lock", exact: true }).click();
   await expect(lockDialog.getByText("Encryption locked")).toBeVisible();
-  await lockDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await lockDialog.getByRole("button", { name: "Back", exact: true }).click();
   await expect(a.getByTestId("sync-status")).toHaveText(/Sync locked/);
   await a.reload();
   await a.getByLabel("Outline title").waitFor();
   await expect(a.getByTestId("sync-status")).toHaveText(/Sync locked/);
 
-  const unlockDialog = await openSettings(a);
+  const unlockDialog = await openSettings(a, "Encryption");
   await unlockDialog.getByLabel("Encryption passphrase").fill("wrong passphrase");
   await unlockDialog.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(unlockDialog.getByRole("alert")).toContainText("wrong passphrase");
   await unlockDialog.getByLabel("Encryption passphrase").fill("correct horse battery");
   await unlockDialog.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(unlockDialog.getByText("Encryption unlocked")).toBeVisible();
-  await unlockDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await unlockDialog.getByRole("button", { name: "Back", exact: true }).click();
   await expect(a.getByTestId("sync-status")).toHaveText(/Synced/, { timeout: 10_000 });
 
   // Second device: import recovery key, then discover and decrypt A's outline.
@@ -107,10 +113,12 @@ test("end-to-end encryption locks, unlocks, survives reload and decrypts on a se
   const dialogB = await openSettings(b);
   await dialogB.getByLabel("Sync server URL").fill(SYNC_URL);
   await dialogB.getByLabel("Sync token").fill(SYNC_TOKEN);
+  await dialogB.getByRole("button", { name: "Encryption", exact: true }).click();
   await dialogB.getByLabel("Encryption passphrase").fill("second device passphrase");
   await dialogB.getByLabel("Recovery key").fill(recoveryCode);
   await dialogB.getByRole("button", { name: "Use recovery key", exact: true }).click();
   await expect(dialogB.getByText("Recovery key imported")).toBeVisible({ timeout: 15_000 });
+  await dialogB.getByRole("button", { name: "Sync", exact: true }).click();
   await dialogB.getByRole("button", { name: "Save", exact: true }).click();
   await dialogB.waitFor({ state: "hidden" });
   const sidebarB = b.getByRole("complementary", { name: "Outlines" });
@@ -142,7 +150,7 @@ test("GitHub OAuth device sign-in stores a D1 token and revoke invalidates it", 
   });
   const token = await page.evaluate(() => localStorage.getItem("au-outline:token"));
   expect(token).toMatch(/^[0-9a-f]{64}$/);
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
   await popup.close();
 
   await page.getByLabel("Outline title").fill("OAuth outline");
@@ -159,7 +167,7 @@ test("GitHub OAuth device sign-in stores a D1 token and revoke invalidates it", 
   const revokeDialog = await openSettings(page);
   await revokeDialog.getByRole("button", { name: "Revoke token", exact: true }).click();
   await expect(revokeDialog.getByText("Token revoked")).toBeVisible({ timeout: 10_000 });
-  await revokeDialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await revokeDialog.getByRole("button", { name: "Back", exact: true }).click();
   expect(await page.evaluate(() => localStorage.getItem("au-outline:token"))).toBeNull();
   await expect(page.getByTestId("sync-status")).toHaveText(/Sync token missing/);
   const list = await fetch(`${SYNC_URL}/v1/list?prefix=o/`, {
@@ -259,18 +267,18 @@ test("restores a locally hidden synced outline and deletes an outline everywhere
   await expect(sidebarB).not.toContainText("Synced outline");
 
   // Un-hide via Settings restores it from the remote copy.
-  let dialogB = await openSettings(b);
+  let dialogB = await openSettings(b, "Maintenance");
   await expect(dialogB.getByRole("button", { name: `Restore ${outlineId}`, exact: true })).toBeVisible();
   await dialogB.getByRole("button", { name: `Restore ${outlineId}`, exact: true }).click();
   await expect(dialogB.getByText("Remote outline restored")).toBeVisible({ timeout: 10_000 });
-  await dialogB.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialogB.getByRole("button", { name: "Back", exact: true }).click();
   await expect(sidebarB.getByRole("button", { name: /KeepRemote|Synced outline/ }).first()).toBeVisible({
     timeout: 10_000,
   });
   await contextB.close();
 
   // Delete everywhere removes the remote objects and the local outline.
-  let dialogA = await openSettings(a);
+  let dialogA = await openSettings(a, "Maintenance");
   await dialogA.getByRole("button", { name: "Delete open outline everywhere", exact: true }).click();
   await dialogA.getByRole("button", { name: "Confirm delete open outline everywhere", exact: true }).click();
   await expect(dialogA.getByText(/Deleted \d+ remote objects? and the local outline/)).toBeVisible({
@@ -280,6 +288,6 @@ test("restores a locally hidden synced outline and deletes an outline everywhere
     false,
   );
   await expect(dialogA.getByRole("button", { name: `Restore ${outlineId}`, exact: true })).toBeVisible();
-  await dialogA.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialogA.getByRole("button", { name: "Back", exact: true }).click();
   await contextA.close();
 });

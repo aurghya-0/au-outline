@@ -7,7 +7,7 @@ const SYNC_TOKEN = "test-token";
 
 async function configureSync(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByLabel("Sync server URL").fill(SYNC_URL);
   await dialog.getByLabel("Sync token").fill(SYNC_TOKEN);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -17,7 +17,7 @@ async function configureSync(page: Page): Promise<void> {
 test("invalid sync URL is rejected in the modal without saving", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByLabel("Sync server URL").fill("http://example.com");
   await dialog.getByLabel("Sync token").fill("secret");
   await dialog.getByRole("button", { name: "Save", exact: true }).click();

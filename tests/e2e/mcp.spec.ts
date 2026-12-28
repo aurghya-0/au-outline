@@ -4,7 +4,8 @@ import { openApp } from "./helpers";
 test("Settings shows copyable MCP config per agent client", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "MCP server", exact: true }).click();
   const snippet = dialog.getByTestId("mcp-snippet");
   await expect(snippet).toContainText("Claude Code");
   await expect(snippet).toContainText("claude mcp add --scope user au-outline");
@@ -19,7 +20,8 @@ test("Settings shows copyable MCP config per agent client", async ({ page }) => 
 test("MCP writes are opt-in and the toggle persists in settings", async ({ page }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Settings" }).click();
-  let dialog = page.getByRole("dialog", { name: "Sync settings" });
+  let dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "MCP server", exact: true }).click();
   const checkbox = dialog.getByLabel("Allow MCP writes");
   await expect(checkbox).not.toBeChecked();
   await expect(dialog.getByTestId("mcp-bridge-status")).toContainText("desktop app");
@@ -28,9 +30,10 @@ test("MCP writes are opt-in and the toggle persists in settings", async ({ page 
   await expect.poll(() => page.evaluate(() => localStorage.getItem("au-outline:settings") ?? "")).toContain(
     '"mcpAllowWrites":true',
   );
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
   await page.reload();
   await page.getByRole("button", { name: "Settings" }).click();
-  dialog = page.getByRole("dialog", { name: "Sync settings" });
+  dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "MCP server", exact: true }).click();
   await expect(dialog.getByLabel("Allow MCP writes")).toBeChecked();
 });

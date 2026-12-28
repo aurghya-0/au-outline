@@ -18,6 +18,15 @@ interface BridgeStatus {
   version: string;
 }
 
+type SettingsSection = "sync" | "encryption" | "mcp" | "maintenance";
+
+const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
+  { id: "sync", label: "Sync" },
+  { id: "encryption", label: "Encryption" },
+  { id: "mcp", label: "MCP server" },
+  { id: "maintenance", label: "Maintenance" },
+];
+
 interface SettingsProps {
   syncUrl: string;
   tokenPresent: boolean;
@@ -65,6 +74,7 @@ export function Settings({
   onLockEncryption,
   onClose,
 }: SettingsProps) {
+  const [section, setSection] = useState<SettingsSection>("sync");
   const [url, setUrl] = useState(syncUrl);
   const [token, setToken] = useState("");
   const [passphrase, setPassphrase] = useState("");
@@ -91,7 +101,7 @@ export function Settings({
     "Config snippet:",
     mcpConfig.snippet,
   ].join("\n");
-  const formRef = useRef<HTMLFormElement | null>(null);
+  const screenRef = useRef<HTMLDivElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -132,14 +142,14 @@ export function Settings({
     }
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();
       return;
     }
     if (e.key !== "Tab") return;
-    const focusables = formRef.current?.querySelectorAll<HTMLElement>(
+    const focusables = screenRef.current?.querySelectorAll<HTMLElement>(
       "input, select, textarea, button, [href]",
     );
     if (!focusables || focusables.length === 0) return;
@@ -262,365 +272,406 @@ export function Settings({
     }
   };
 
+  const selectSection = (next: SettingsSection) => {
+    setSection(next);
+    setError(null);
+    setMessage(null);
+    setConfirmRemoteDelete(false);
+  };
+
   return (
     <div
-      className="modal-backdrop"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      ref={screenRef}
+      className="settings-screen"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-title"
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
     >
-      <form
-        ref={formRef}
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Sync settings"
-        onKeyDown={onKeyDown}
-        onSubmit={(e) => {
-          e.preventDefault();
-          void run("save");
-        }}
-      >
-        <h2>Sync settings</h2>
-        <label className="field">
-          <span>Server URL</span>
-          <input
-            ref={urlRef}
-            type="url"
-            name="syncUrl"
-            aria-label="Sync server URL"
-            placeholder="https://au-outline-sync.example.workers.dev"
-            value={url}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={busy}
-            onChange={(e) => {
-              setUrl(e.target.value);
-              setError(null);
-            }}
-          />
-        </label>
-        <label className="field">
-          <span>Access token</span>
-          <input
-            type="password"
-            name="token"
-            aria-label="Sync token"
-            placeholder={tokenPresent ? "Saved in keychain — leave blank to keep" : "Worker AUTH_TOKEN"}
-            value={token}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={busy}
-            onChange={(e) => {
-              setToken(e.target.value);
-              setError(null);
-            }}
-          />
-        </label>
-        <p className="hint">
-          Use an https:// URL (http:// is allowed only for localhost). The token goes into the
-          operating system keychain, never into settings files. Leave the URL empty to turn sync
-          off. {tokenPresent ? "A token is saved." : "No token saved yet."}
-        </p>
-        <div className="maintenance-row">
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() => void runAccount("signin")}
-          >
-            Sign in with GitHub
-          </button>
-          {tokenPresent && (
+      <header className="settings-header">
+        <button type="button" className="settings-back" onClick={onClose} disabled={busy}>
+          Back
+        </button>
+        <h1 id="settings-title">Settings</h1>
+      </header>
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label="Settings sections">
+          {SECTIONS.map((item) => (
             <button
+              key={item.id}
               type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => void runAccount("revoke")}
+              className={`settings-nav-item${section === item.id ? " active" : ""}`}
+              aria-current={section === item.id ? "page" : undefined}
+              onClick={() => selectSection(item.id)}
             >
-              Revoke token
+              {item.label}
             </button>
-          )}
-        </div>
-        <section className="encryption-section" aria-label="Sync encryption">
-          <h3>Encryption</h3>
-          <p className="hint">
-            {encryptionEnabled
-              ? encryptionUnlocked
-                ? "End-to-end encryption is enabled and unlocked. Remote blobs are encrypted with your key."
-                : "End-to-end encryption is enabled but locked. Unlock it to sync."
-              : "Optional end-to-end encryption for remote sync blobs. Enable it before syncing; existing unencrypted remote blobs stay readable until rewritten."}
-          </p>
-          {!encryptionEnabled && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => void runEncryption("setup")}
-            >
-              Enable encryption
-            </button>
-          )}
-          {encryptionEnabled && encryptionUnlocked && (
-            <div className="maintenance-row">
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => void runEncryption("change")}
-              >
-                Change passphrase
-              </button>
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => void runEncryption("lock")}
-              >
-                Lock
-              </button>
-            </div>
-          )}
-          {encryptionEnabled && !encryptionUnlocked && (
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              onClick={() => void runEncryption("unlock")}
-            >
-              Unlock
-            </button>
-          )}
-          <label className="field">
-            <span>
-              {encryptionEnabled && encryptionUnlocked ? "Current passphrase" : "Encryption passphrase"}
-            </span>
-            <input
-              type="password"
-              name="encryptionPassphrase"
-              aria-label="Encryption passphrase"
-              placeholder="At least 8 characters"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy}
-              value={passphrase}
-              onChange={(e) => {
-                setPassphrase(e.target.value);
-                setError(null);
-              }}
-            />
-          </label>
-          {encryptionEnabled && encryptionUnlocked && (
-            <label className="field">
-              <span>New passphrase</span>
-              <input
-                type="password"
-                name="newPassphrase"
-                aria-label="New passphrase"
-                autoComplete="off"
-                spellCheck={false}
-                disabled={busy}
-                value={newPassphrase}
-                onChange={(e) => {
-                  setNewPassphrase(e.target.value);
-                  setError(null);
+          ))}
+        </nav>
+        <main className="settings-content">
+          {section === "sync" && (
+            <section className="settings-panel" aria-labelledby="settings-sync-title">
+              <h2 id="settings-sync-title">Sync</h2>
+              <form
+                className="settings-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run("save");
                 }}
-              />
-            </label>
+              >
+                <label className="field">
+                  <span>Server URL</span>
+                  <input
+                    ref={urlRef}
+                    type="url"
+                    name="syncUrl"
+                    aria-label="Sync server URL"
+                    placeholder="https://au-outline-sync.example.workers.dev"
+                    value={url}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setUrl(e.target.value);
+                      setError(null);
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span>Access token</span>
+                  <input
+                    type="password"
+                    name="token"
+                    aria-label="Sync token"
+                    placeholder={tokenPresent ? "Saved in keychain — leave blank to keep" : "Worker AUTH_TOKEN"}
+                    value={token}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setToken(e.target.value);
+                      setError(null);
+                    }}
+                  />
+                </label>
+                <p className="hint">
+                  Use an https:// URL (http:// is allowed only for localhost). The token goes into
+                  the operating system keychain, never into settings files. Leave the URL empty to
+                  turn sync off. {tokenPresent ? "A token is saved." : "No token saved yet."}
+                </p>
+                <div className="maintenance-row">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void runAccount("signin")}
+                  >
+                    Sign in with GitHub
+                  </button>
+                  {tokenPresent && (
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void runAccount("revoke")}
+                    >
+                      Revoke token
+                    </button>
+                  )}
+                </div>
+                <div className="settings-form-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void run("sync")}
+                  >
+                    Sync now
+                  </button>
+                  <button type="submit" className="primary" disabled={busy}>
+                    Save
+                  </button>
+                </div>
+              </form>
+            </section>
           )}
-          {(!encryptionEnabled || !encryptionUnlocked) && (
-            <>
+
+          {section === "encryption" && (
+            <section className="settings-panel" aria-labelledby="settings-encryption-title">
+              <h2 id="settings-encryption-title">Encryption</h2>
+              <p className="hint">
+                {encryptionEnabled
+                  ? encryptionUnlocked
+                    ? "End-to-end encryption is enabled and unlocked. Remote blobs are encrypted with your key."
+                    : "End-to-end encryption is enabled but locked. Unlock it to sync."
+                  : "Optional end-to-end encryption for remote sync blobs. Enable it before syncing; existing unencrypted remote blobs stay readable until rewritten."}
+              </p>
+              {!encryptionEnabled && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void runEncryption("setup")}
+                >
+                  Enable encryption
+                </button>
+              )}
+              {encryptionEnabled && encryptionUnlocked && (
+                <div className="maintenance-row">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void runEncryption("change")}
+                  >
+                    Change passphrase
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void runEncryption("lock")}
+                  >
+                    Lock
+                  </button>
+                </div>
+              )}
+              {encryptionEnabled && !encryptionUnlocked && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={busy}
+                  onClick={() => void runEncryption("unlock")}
+                >
+                  Unlock
+                </button>
+              )}
               <label className="field">
-                <span>Recovery key</span>
+                <span>
+                  {encryptionEnabled && encryptionUnlocked ? "Current passphrase" : "Encryption passphrase"}
+                </span>
                 <input
                   type="password"
-                  name="recoveryKey"
-                  aria-label="Recovery key"
-                  placeholder="aur1:… from another device"
+                  name="encryptionPassphrase"
+                  aria-label="Encryption passphrase"
+                  placeholder="At least 8 characters"
                   autoComplete="off"
                   spellCheck={false}
                   disabled={busy}
-                  value={recovery}
+                  value={passphrase}
                   onChange={(e) => {
-                    setRecovery(e.target.value);
+                    setPassphrase(e.target.value);
                     setError(null);
                   }}
                 />
               </label>
-              <button
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => void runEncryption("recovery")}
-              >
-                Use recovery key
-              </button>
-            </>
+              {encryptionEnabled && encryptionUnlocked && (
+                <label className="field">
+                  <span>New passphrase</span>
+                  <input
+                    type="password"
+                    name="newPassphrase"
+                    aria-label="New passphrase"
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={busy}
+                    value={newPassphrase}
+                    onChange={(e) => {
+                      setNewPassphrase(e.target.value);
+                      setError(null);
+                    }}
+                  />
+                </label>
+              )}
+              {(!encryptionEnabled || !encryptionUnlocked) && (
+                <>
+                  <label className="field">
+                    <span>Recovery key</span>
+                    <input
+                      type="password"
+                      name="recoveryKey"
+                      aria-label="Recovery key"
+                      placeholder="aur1:… from another device"
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={busy}
+                      value={recovery}
+                      onChange={(e) => {
+                        setRecovery(e.target.value);
+                        setError(null);
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() => void runEncryption("recovery")}
+                  >
+                    Use recovery key
+                  </button>
+                </>
+              )}
+              {recoveryCode && (
+                <p className="hint">
+                  Recovery key (copy it now): <code data-testid="recovery-code">{recoveryCode}</code>
+                </p>
+              )}
+            </section>
           )}
-          {recoveryCode && (
-            <p className="hint">
-              Recovery key (copy it now): <code data-testid="recovery-code">{recoveryCode}</code>
-            </p>
-          )}
-        </section>
-        {(onCleanLocal || onCleanRemote || onDeleteRemote) && (
-          <div className="maintenance-row">
-            {onCleanLocal && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void runCleanup("local")}
-              >
-                Clean deleted rows locally
-              </button>
-            )}
-            {onCleanRemote && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void runCleanup("remote")}
-              >
-                Clean remote storage
-              </button>
-            )}
-            {onDeleteRemote &&
-              (confirmRemoteDelete ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void runAccount("delete-remote")}
-                >
-                  Confirm delete open outline everywhere
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setConfirmRemoteDelete(true)}
-                >
-                  Delete open outline everywhere
-                </button>
-              ))}
-          </div>
-        )}
-        {hiddenRemoteIds.length > 0 && (
-          <section className="encryption-section" aria-label="Hidden synced outlines">
-            <h3>Hidden synced outlines</h3>
-            <p className="hint">
-              These outlines were deleted locally. Restore a remote copy to add it back.
-            </p>
-            {hiddenRemoteIds.map((id) => (
-              <button
-                key={id}
-                type="button"
-                className="secondary"
-                disabled={busy}
-                onClick={() => void runAccount("unhide", id)}
-              >
-                Restore {id}
-              </button>
-            ))}
-          </section>
-        )}
-        <section className="encryption-section" aria-label="MCP server">
-          <h3>MCP server</h3>
-          <p className="hint">
-            Coding agents can read all local outlines over stdio with{" "}
-            <code>au-outline-mcp</code> (tools: list_outlines, get_outline, get_node,
-            search_outlines, export_outline; resources: outline://…). Writes are opt-in and
-            off by default; the sidecar never sees sync tokens or keychain entries.
-          </p>
-          <label className="inline-check">
-            <input
-              type="checkbox"
-              name="mcpAllowWrites"
-              aria-label="Allow MCP writes"
-              checked={mcpAllowWrites}
-              disabled={writesBusy}
-              onChange={(e) => void toggleWrites(e.target.checked)}
-            />
-            Allow MCP writes (mutating tools + live app bridge)
-          </label>
-          {isTauri && bridge && (
-            <div className="mcp-bridge">
-              <p className="hint" data-testid="mcp-bridge-status">
-                Bridge: {bridge.enabled ? "running" : "stopped"} · 127.0.0.1:{bridge.port} ·{" "}
-                <code>{bridge.path}</code>
+
+          {section === "mcp" && (
+            <section className="settings-panel" aria-labelledby="settings-mcp-title">
+              <h2 id="settings-mcp-title">MCP server</h2>
+              <p className="hint">
+                Coding agents can read all local outlines over stdio with{" "}
+                <code>au-outline-mcp</code> (tools: list_outlines, get_outline, get_node,
+                search_outlines, export_outline; resources: outline://…). Writes are opt-in and
+                off by default; the sidecar never sees sync tokens or keychain entries.
               </p>
-              <div className="maintenance-row">
-                <button
-                  type="button"
-                  className="secondary"
+              <label className="inline-check">
+                <input
+                  type="checkbox"
+                  name="mcpAllowWrites"
+                  aria-label="Allow MCP writes"
+                  checked={mcpAllowWrites}
                   disabled={writesBusy}
-                  onClick={() => void toggleBridge()}
+                  onChange={(e) => void toggleWrites(e.target.checked)}
+                />
+                Allow MCP writes (mutating tools + live app bridge)
+              </label>
+              {isTauri && bridge && (
+                <div className="mcp-bridge">
+                  <p className="hint" data-testid="mcp-bridge-status">
+                    Bridge: {bridge.enabled ? "running" : "stopped"} · 127.0.0.1:{bridge.port} ·{" "}
+                    <code>{bridge.path}</code>
+                  </p>
+                  <div className="maintenance-row">
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={writesBusy}
+                      onClick={() => void toggleBridge()}
+                    >
+                      {bridge.enabled ? "Stop MCP bridge" : "Start MCP bridge"}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!isTauri && (
+                <p className="hint" data-testid="mcp-bridge-status">
+                  App bridge is available in the desktop app; this browser view can read/write local
+                  storage only.
+                </p>
+              )}
+              <label className="field">
+                <span>Agent client</span>
+                <select
+                  name="mcpClient"
+                  aria-label="MCP client"
+                  value={mcpClient}
+                  onChange={(e) => {
+                    setMcpClient(parseClient(e.target.value));
+                    setMcpCopied(false);
+                  }}
                 >
-                  {bridge.enabled ? "Stop MCP bridge" : "Start MCP bridge"}
+                  {MCP_CLIENTS.map((client) => (
+                    <option key={client} value={client}>
+                      {generateMcpConfig(client, { command: sidecarPath, args: [] }).label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="hint" data-testid="mcp-sidecar-path">
+                Sidecar path: <code>{sidecarPath}</code>
+              </p>
+              <pre className="mcp-snippet" data-testid="mcp-snippet">{mcpText}</pre>
+              <div className="maintenance-row">
+                <button type="button" className="secondary" onClick={() => void copyMcpConfig()}>
+                  {mcpCopied ? "Copied" : "Copy MCP config"}
                 </button>
               </div>
-            </div>
+              <p className="hint">{clientNote(mcpClient)}</p>
+            </section>
           )}
-          {!isTauri && (
-            <p className="hint" data-testid="mcp-bridge-status">
-              App bridge is available in the desktop app; this browser view can read/write local
-              storage only.
+
+          {section === "maintenance" && (
+            <section className="settings-panel" aria-labelledby="settings-maintenance-title">
+              <h2 id="settings-maintenance-title">Maintenance</h2>
+              <p className="hint">
+                Clean up deleted rows and remote snapshots, restore locally hidden synced outlines,
+                or delete the open outline everywhere.
+              </p>
+              {(onCleanLocal || onCleanRemote || onDeleteRemote) && (
+                <div className="maintenance-row">
+                  {onCleanLocal && (
+                    <button type="button" disabled={busy} onClick={() => void runCleanup("local")}>
+                      Clean deleted rows locally
+                    </button>
+                  )}
+                  {onCleanRemote && (
+                    <button type="button" disabled={busy} onClick={() => void runCleanup("remote")}>
+                      Clean remote storage
+                    </button>
+                  )}
+                  {onDeleteRemote &&
+                    (confirmRemoteDelete ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void runAccount("delete-remote")}
+                      >
+                        Confirm delete open outline everywhere
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setConfirmRemoteDelete(true)}
+                      >
+                        Delete open outline everywhere
+                      </button>
+                    ))}
+                </div>
+              )}
+              <section className="settings-subsection" aria-label="Hidden synced outlines">
+                <h3>Hidden synced outlines</h3>
+                <p className="hint">
+                  Outlines deleted locally stay hidden from remote discovery. Restore a remote copy
+                  to add it back.
+                </p>
+                {hiddenRemoteIds.length === 0 ? (
+                  <p className="hint">No hidden synced outlines.</p>
+                ) : (
+                  hiddenRemoteIds.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void runAccount("unhide", id)}
+                    >
+                      Restore {id}
+                    </button>
+                  ))
+                )}
+              </section>
+            </section>
+          )}
+
+          {message && (
+            <p className="settings-message" role="status">
+              {message}
             </p>
           )}
-          <label className="field">
-            <span>Agent client</span>
-            <select
-              name="mcpClient"
-              aria-label="MCP client"
-              value={mcpClient}
-              onChange={(e) => {
-                setMcpClient(parseClient(e.target.value));
-                setMcpCopied(false);
-              }}
-            >
-              {MCP_CLIENTS.map((client) => (
-                <option key={client} value={client}>
-                  {generateMcpConfig(client, { command: sidecarPath, args: [] }).label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="hint" data-testid="mcp-sidecar-path">
-            Sidecar path: <code>{sidecarPath}</code>
-          </p>
-          <pre className="mcp-snippet" data-testid="mcp-snippet">{mcpText}</pre>
-          <div className="maintenance-row">
-            <button type="button" className="secondary" onClick={() => void copyMcpConfig()}>
-              {mcpCopied ? "Copied" : "Copy MCP config"}
-            </button>
-          </div>
-          <p className="hint">{clientNote(mcpClient)}</p>
-        </section>
-        {message && (
-          <p className="hint" role="status">
-            {message}
-          </p>
-        )}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="modal-actions">
-          <button
-            type="button"
-            className="secondary"
-            disabled={busy}
-            onClick={() => void run("sync")}
-          >
-            Sync now
-          </button>
-          <button type="button" className="secondary" disabled={busy} onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={busy}>
-            Save
-          </button>
-        </div>
-      </form>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+        </main>
+      </div>
     </div>
   );
 }
