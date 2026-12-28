@@ -50,6 +50,7 @@ const OUTLINE_KEY = "au-outline:outline:";
 const INDEX_KEY = "au-outline:index";
 const SETTINGS_KEY = "au-outline:settings";
 const TOKEN_KEY = "au-outline:token";
+const E2E_KEY = "au-outline:e2e-key";
 const SYNC_KEY = "au-outline:sync:";
 const HISTORY_KEY = "au-outline:history:";
 
@@ -58,14 +59,19 @@ async function browserSyncHttp(args: Record<string, unknown>): Promise<{
   etag: string | null;
   bodyB64: string | null;
 }> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${String(args.token)}` };
+  const token = typeof args.token === "string" ? args.token : "";
+  const headers: Record<string, string> = {};
+  if (token.length > 0) headers.Authorization = `Bearer ${token}`;
   if (typeof args.etag === "string" && args.etag.length > 0) {
     headers["If-None-Match"] = args.etag;
   }
   let body: BodyInit | undefined;
   if (typeof args.bodyB64 === "string") {
     body = base64ToBytes(args.bodyB64) as unknown as BodyInit;
-    headers["Content-Type"] = "application/octet-stream";
+    headers["Content-Type"] =
+      typeof args.contentType === "string" && args.contentType.length > 0
+        ? args.contentType
+        : "application/octet-stream";
   }
   const res = await fetch(String(args.url), {
     method: String(args.method),
@@ -151,6 +157,17 @@ function browserFallback(cmd: string, args: Record<string, unknown>): unknown {
     }
     case "sync_token_delete":
       localStorage.removeItem(TOKEN_KEY);
+      return null;
+    case "sync_e2e_key_read":
+      return localStorage.getItem(E2E_KEY);
+    case "sync_e2e_key_write": {
+      const key = String(args.key);
+      if (key.length === 0) throw new Error("encryption key is empty");
+      localStorage.setItem(E2E_KEY, key);
+      return null;
+    }
+    case "sync_e2e_key_delete":
+      localStorage.removeItem(E2E_KEY);
       return null;
     case "outline_sync_read":
       return localStorage.getItem(SYNC_KEY + String(args.id));

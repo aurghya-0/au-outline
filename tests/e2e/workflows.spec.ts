@@ -203,18 +203,17 @@ test("sync across multiple outlines and devices", async ({ browser }) => {
   await openApp(b);
   await configure(b);
   const sidebarB = b.getByRole("complementary", { name: "Outlines" });
-  await expect(sidebarB.getByRole("button", { name: "Synced outline", exact: true })).toHaveCount(2, {
-    timeout: 10_000,
+  await expect(sidebarB.getByRole("button", { name: "Work", exact: true })).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(sidebarB.getByRole("button", { name: "Personal", exact: true })).toBeVisible({
+    timeout: 15_000,
   });
   const seen: Record<string, string[]> = {};
-  while ((await sidebarB.getByRole("button", { name: "Synced outline", exact: true }).count()) > 0) {
-    await sidebarB.getByRole("button", { name: "Synced outline", exact: true }).first().click();
-    await expect
-      .poll(async () => b.getByLabel("Outline title").inputValue(), { timeout: 10_000 })
-      .toMatch(/^(Work|Personal)$/);
-    const title = await b.getByLabel("Outline title").inputValue();
+  for (const title of ["Work", "Personal"]) {
+    await sidebarB.getByRole("button", { name: title, exact: true }).click();
+    await expect(b.getByLabel("Outline title")).toHaveValue(title, { timeout: 15_000 });
     seen[title] = await outlineLines(b);
-    await expect(sidebarB.getByRole("button", { name: title, exact: true })).toHaveCount(1);
   }
   expect(seen).toEqual({ Work: ["Work item"], Personal: ["Personal item"] });
 

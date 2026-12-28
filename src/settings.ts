@@ -1,10 +1,39 @@
 import { invoke } from "./ipc";
 import { newId } from "./model/id";
+import type { SyncEncryptionMeta } from "./sync/crypto";
 
 export interface AppSettings {
   version: 1;
   syncUrl: string;
   deviceId: string;
+  /** Optional E2E encryption metadata; the master key itself lives in the OS keychain. */
+  encryption?: SyncEncryptionMeta;
+}
+
+export function parseEncryptionMeta(value: unknown): SyncEncryptionMeta | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  if (raw.version !== 1) return undefined;
+  const kdf = raw.kdf as Record<string, unknown> | undefined;
+  if (
+    typeof raw.saltB64 !== "string" ||
+    typeof raw.nonceB64 !== "string" ||
+    typeof raw.wrappedKeyB64 !== "string" ||
+    !kdf ||
+    kdf.algorithm !== "argon2id" ||
+    typeof kdf.m !== "number" ||
+    typeof kdf.t !== "number" ||
+    typeof kdf.p !== "number"
+  ) {
+    return undefined;
+  }
+  return {
+    version: 1,
+    saltB64: raw.saltB64,
+    nonceB64: raw.nonceB64,
+    wrappedKeyB64: raw.wrappedKeyB64,
+    kdf: { algorithm: "argon2id", m: kdf.m, t: kdf.t, p: kdf.p },
+  };
 }
 
 export async function loadSettings(): Promise<AppSettings> {
@@ -23,6 +52,8 @@ export async function loadSettings(): Promise<AppSettings> {
       syncUrl: typeof data.syncUrl === "string" ? data.syncUrl : "",
       deviceId,
     };
+    const encryption = parseEncryptionMeta(data.encryption);
+    if (encryption) settings.encryption = encryption;
     if (settings.deviceId !== data.deviceId) await saveSettings(settings);
     return settings;
   } catch {
@@ -46,4 +77,16 @@ export async function writeSyncToken(token: string): Promise<void> {
 
 export async function deleteSyncToken(): Promise<void> {
   await invoke("sync_token_delete");
+}
+
+export async function readE2eKey(): Promise<string | null> {
+  return invoke<string | null>("sync_e2e_key_read");
+}
+
+export async function writeE2eKey(key: string): Promise<void> {
+  await invoke("sync_e2e_key_write", { key });
+}
+
+export async function deleteE2eKey(): Promise<void> {
+  await invoke("sync_e2e_key_delete");
 }

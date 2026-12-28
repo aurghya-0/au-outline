@@ -29,6 +29,7 @@ pub struct HttpResult {
 fn validate_target(method: &str, url: &str) -> Result<(Method, Url), String> {
     let method = match method {
         "GET" => Method::GET,
+        "POST" => Method::POST,
         "PUT" => Method::PUT,
         "DELETE" => Method::DELETE,
         other => return Err(format!("unsupported sync method: {other}")),
@@ -58,22 +59,26 @@ pub async fn sync_http(
     token: String,
     etag: Option<String>,
     body_b64: Option<String>,
+    content_type: Option<String>,
     state: State<'_, HttpClient>,
 ) -> Result<HttpResult, String> {
     let (verb, parsed) = validate_target(&method, &url)?;
-    if token.is_empty() {
-        return Err("sync token is empty".into());
+    let mut request = state.0.request(verb.clone(), parsed);
+    if !token.is_empty() {
+        request = request.bearer_auth(&token);
     }
-    let mut request = state.0.request(verb.clone(), parsed).bearer_auth(&token);
     if let Some(etag) = etag.filter(|e| !e.is_empty()) {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
     }
-    if verb == Method::PUT {
+    if verb == Method::PUT || verb == Method::POST {
         let body = B64
             .decode(body_b64.unwrap_or_default())
             .map_err(|e| format!("decode request body: {e}"))?;
+        let content_type = content_type
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "application/octet-stream".into());
         request = request
-            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .header(reqwest::header::CONTENT_TYPE, content_type)
             .body(body);
     }
     let response = request
@@ -130,6 +135,7 @@ mod tests {
         assert!(validate_target("GET", "ftp://example.com/v1/list").is_err());
         assert!(validate_target("GET", "not a url").is_err());
         assert!(validate_target("DELETE", "https://sync.example.com/v1/obj/k").is_ok());
+        assert!(validate_target("POST", "https://sync.example.com/v1/delete-outline").is_ok());
         assert!(validate_target("PATCH", "https://sync.example.com/v1/obj/k").is_err());
         assert!(validate_target("GET", "https://user:pass@sync.example.com/v1/list").is_err());
     }

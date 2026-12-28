@@ -243,29 +243,45 @@ Implemented in M2 (`src/persistence.ts`, `src-tauri/src/files.rs`):
 
 ## Sync
 
-Opt-in per app install. Personal single-user v1: a random 32-byte token is set as a
-Worker secret; user pastes it once into Settings; Worker scopes all requests to one
-prefix. Multi-user auth (OAuth + D1 token table) is the first v1.1 backend item;
-nothing in the client assumes single-user beyond the token flow.
+Opt-in per app install. Auth supports both the original single-user static
+`AUTH_TOKEN`/`USER_ID` secret pair and a D1-backed multi-user mode with per-user
+tokens and GitHub OAuth device login. Worker scopes every request to `u/{userId}/`;
+the client only needs the Worker URL and a bearer token (pasted, legacy token, or
+obtained via Settings → Sign in with GitHub). Optional end-to-end encryption wraps
+every remote blob with XChaCha20-Poly1305.
 
-Worker HTTP API (Bearer token, JSON errors, bodies are opaque bytes):
+Worker HTTP API (Bearer token except `/auth/*`, JSON errors, bodies are opaque bytes):
 
 ```
 GET    /v1/list?prefix=<p>          -> [{key, size, etag}]
 GET    /v1/obj/<key>  (If-None-Match) -> bytes | 304 | 404
 PUT    /v1/obj/<key>                -> 200 { etag, size }
+DELETE /v1/obj/<key>                -> 204
+POST   /v1/delete-outline           -> { deleted } (bulk delete o/{outlineId}/ objects)
+GET    /v1/me                       -> { userId, legacy }
+POST   /v1/tokens/revoke            -> 204 (revokes the presented D1 token)
+POST   /v1/admin/tokens             -> { token, userId } (legacy static token only)
+GET    /auth/status                 -> { oauth }
+POST   /auth/device                 -> { deviceCode, userCode, authUrl, expiresIn }
+GET    /auth/verify?code=<userCode> -> 302 GitHub authorize (signed state)
+GET    /auth/callback               -> exchanges GitHub code, issues a sync token
+POST   /auth/poll                   -> 202 pending | 200 { token, userId } | 410 expired
 ```
 
-Worker (`sync-worker/src/index.ts`, `wrangler.toml`): `AUTH_TOKEN` is a Worker
-secret; `USER_ID` is the single-user prefix (default `"default"`). It prepends
-`u/{USER_ID}/` to every stored key and strips it from list results, so client-visible
-keys are relative (e.g. `o/{outlineId}/...`). Token check compares SHA-256 digests
+Worker (`sync-worker/src/index.ts`, `wrangler.toml`, `schema.sql`): without `DB` it
+requires static `AUTH_TOKEN` + valid `USER_ID` (backward-compatible single user).
+With D1 (`sync_tokens`, `auth_devices` tables in `schema.sql`), tokens are stored as
+SHA-256 hashes scoped to a user id and can be revoked/expired; `AUTH_TOKEN` remains
+optional as a legacy/admin token. OAuth is GitHub device flow: the app calls
+`/auth/device`, opens the returned browser URL, the callback exchanges the GitHub
+code, issues a D1 token and `/auth/poll` returns it once. OAuth config is
+`OAUTH_CLIENT_ID`, `OAUTH_CLIENT_SECRET`, `OAUTH_STATE_SECRET` (+ optional
+`PUBLIC_URL`); missing config returns 503. Token checks compare digests
 constant-time; keys/prefixes are validated (`[A-Za-z0-9._-]` segments, no `..`,
 ≤ 512 chars); PUT rejects empty/>20 MB bodies; list paginates and sorts; ETags are
-normalized (quotes/weak stripped) and If-None-Match returns 304. **Not deployed from
-here** — deploy with `wrangler --config sync-worker/wrangler.toml deploy` and
-`wrangler secret put AUTH_TOKEN` (bucket binding `BUCKET`, `bucket_name =
-"au-outline-blobs"`).
+normalized and If-None-Match returns 304. CORS is emitted only when
+`CORS_ORIGIN` matches the request Origin (default: no CORS headers). **Not deployed
+from here** — deployment requires Cloudflare credentials/D1 (commands in README).
 
 R2 layout:
 
@@ -276,10 +292,19 @@ u/{user}/o/{outlineId}/snap/{sha256}.bin            framed Loro snapshot (conten
 u/{user}/o/{outlineId}/snapshot.json                { file, covers: { deviceId: seq } }
 ```
 
-Blob envelope (implemented in `src/sync/blob.ts`): `magic "AUO1" | flags u8 | payload`.
-`flags bit 0` is reserved for encryption (XChaCha20-Poly1305, key from
-Argon2id(passphrase, salt in settings)); unknown flags or the encryption bit currently
-fail loudly. Worker and object names see only sizes/timing.
+Blob envelope (implemented in `src/sync/blob.ts` + `crypto.ts`):
+`magic "AUO1" | flags u8 | payload`. `flags bit 0` marks an encrypted blob:
+`nonce (24 bytes) | XChaCha20-Poly1305 ciphertext+tag` authenticated with the header
+as AAD. The wrapping endpoint encrypts every PUT (shards, snapshots, JSON pointers,
+indexes) and decrypts GET; legacy unencrypted blobs (flags 0 / raw JSON) pass through
+for migration, so enabling encryption does not re-upload old plaintext objects.
+Keys: Argon2id(passphrase, random salt, m=19456, t=2, p=1) wraps a random 32-byte
+master key stored in settings as `{salt, nonce, wrappedKey, kdf}`; the master key is
+kept in the OS keychain (`sync-e2e-key`, not in settings). Setup shows a recovery
+code (`aur1:...`) to join another device; passphrase changes re-wrap the same master
+key; Lock drops the keychain key and blocks sync until unlocked. Changing
+passphrase does not re-encrypt existing remote data. Metadata/ciphertext size remain
+visible to the Worker; forgotten passphrase + lost recovery code = unrecoverable data.
 
 Push (client, auto-scheduled 2 s after local edits; immediate push on blur/hide;
 `syncNow` pushes before pulling):
@@ -314,8 +339,9 @@ outline open):
    Imported updates auto-commit, fire diff events and are ignored by the local
    `UndoManager`.
 
-Client engine (`src/sync/engine.ts`, `src/sync/transport.ts`,
-`src/sync/stateStorage.ts`):
+- Client engine (`src/sync/engine.ts`, `src/sync/transport.ts`,
+  `src/sync/stateStorage.ts`, `src/sync/crypto.ts`, `src/sync/background.ts`,
+  `src/sync/oauth.ts`):
 - `OutlineSyncEngine` per open outline: serialised queue for push/pull/compact;
   status callback (`syncing`, `synced`, `pending N`, `offline`); exponential retry
   backoff (1 s → 60 s); pending count from local-change counter minus pushed target.
@@ -325,18 +351,37 @@ Client engine (`src/sync/engine.ts`, `src/sync/transport.ts`,
   state raises an error instead of silently resetting seq. `indexSeqs` caches the
   advertised index seq so a 304 is only trusted once that device is caught up.
 - Outline discovery: `listRemoteOutlineIds` lists `o/` and adds unknown outline ids to
-  the sidebar as "Synced outline" (title updates after the first pull); called on
-  startup with sync configured, settings save, and manual Sync now. Discovery
-  is local-index + lazy pull: only the open outline auto-syncs; another outline pulls
-  on open.
-- Limits: deleting a local outline does not delete the remote copy; its id is added
-  to `index.json.hiddenRemoteIds` so local discovery never re-adds it, while other
-  devices and the remote copy are untouched (no un-hide UI in v1). Remote deletion /
-  outline-list versioning is not in v1. Worker has no CORS
-  headers (Tauri uses Rust; Playwright's local test server adds CORS for the browser
-  fallback). Periodic pull runs while the engine is alive; UI adds focus/online/manual.
+  the sidebar as "Synced outline"; called on startup with sync configured, settings
+  save, manual Sync now, and after background sync. `BackgroundSync`
+  (`src/sync/background.ts`) catches up every non-open local outline sequentially
+  (30 s interval + manual/config changes), persists pulled remote changes through
+  `OutlineSession`, updates sidebar titles from pulled docs, and retries per outline
+  without blocking the active engine. It pauses while the UI switches outlines and
+  waits for an in-flight background job for the clicked outline before opening it,
+  preventing a pull/persist race with the live engine.
+- Remote delete / hidden restore: Settings → "Delete open outline everywhere" calls
+  Worker `POST /v1/delete-outline` (fallback list+delete for test endpoints), removes
+  the local outline, and marks its id in `hiddenRemoteIds`; Settings also lists hidden
+  ids with Restore buttons that clear the hidden flag and re-discover. There is no
+  remote manifest/tombstone: another device that still holds the deleted outline
+  locally can re-upload it on its next sync, and deletion is immediate key removal.
+- Encryption + auth client modules: `src/sync/crypto.ts` (Argon2id key wrapping,
+  XChaCha20-Poly1305 blob frames, encrypted endpoint wrapper, recovery code),
+  `src/sync/endpoint.ts`, `src/sync/oauth.ts` (device login/poll/revoke via raw
+  `sync_http` POST), Settings encryption/sign-in/revoke/delete controls. Rust
+  `sync_http` now allows POST and optional auth/body content type; keychain adds
+  `sync-e2e-key` commands; browser fallback mirrors them for Playwright.
+- Limits: hidden local deletion still leaves remote bytes untouched unless the
+  "everywhere" action is used; remote key deletion has no manifest versioning.
+  CORS is opt-in via `CORS_ORIGIN`; Worker still has no browser origin by default.
+  Periodic active pull + 20 s foreground sync + 30 s background all-outline sync;
+  failed outlines surface via toast/status and retry on next trigger. A process can
+  be killed mid-push; immutable shard names + index-last ordering keep prior state
+  readable. E2E encryption cannot be enabled retroactively without leaving old
+  plaintext objects in R2 (they remain readable; rotate by deleting/re-uploading).
 - Test seam: `scripts/sync-test-server.ts` wraps the real Worker handler over HTTP
-  with an in-memory R2 fake and `/__reset`, `/__health`, `/__dump` for tests.
+  with in-memory R2 + D1 fakes, fake GitHub OAuth endpoints, and
+  `/__reset`/`/__dump` for tests.
 
 - R2 is strongly consistent; no read-after-write hacks needed.
 - Offline: queue is just the local log; next successful pull/push catches up.
@@ -539,8 +584,12 @@ src/
     globalSearch.ts(+test) GlobalSearchIndex: lazy cross-outline index, live-outline incremental refresh, breadcrumbs, shared filters
   sync/
     blob.ts(+test)         AUO1 framing/unframing, sha256 hex, utf8 helpers
-    transport.ts(+test)    SyncEndpoint, HTTP Worker client (Rust/tauri invoke or fetch), ETag/304 handling
-    engine.ts(+test)       OutlineSyncEngine (push/pull/compaction/retry/status), SyncState validation, discovery
+    crypto.ts(+test)       Argon2id master-key wrapping, XChaCha20-Poly1305 blob encryption, encrypted endpoint wrapper, recovery codes
+    endpoint.ts            buildSyncEndpoint (plain or encrypted HTTP endpoint)
+    transport.ts(+test)    SyncEndpoint, HTTP Worker client (Rust/tauri invoke or fetch), ETag/304/POST, delete-outline
+    engine.ts(+test)       OutlineSyncEngine (push/pull/compaction/retry/status), SyncState validation, discovery, remote outline delete
+    background.ts(+test)   BackgroundSync: sequential idle-outline sync, persistence, title updates, switch pause/wait
+    oauth.ts(+test)        GitHub device-flow start/poll/revoke client
     stateStorage.ts        IpcSyncStateStore (outline_sync_read/write commands)
   openUrl.ts               safe http/https/mailto opener (Tauri open_url or window.open)
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
@@ -568,7 +617,7 @@ tests/e2e/m6.spec.ts       inline markdown/rich text + raw focus, structured sta
 tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlinks/tags, history preview/restore
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + in-memory R2 fake (Playwright + Tauri smoke)
-sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, wrangler.toml
+sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, src/fake-d1.ts, schema.sql, wrangler.toml
 src/mcp/                   (planned M9–M10) stdio MCP sidecar: tools/resources, FsOutlineStorage, bridge client, client config generator
 docs/mcp.md                (planned M9) client setup matrix and snippets for Codex, Claude Code, Antigravity, Pi, Oh My Pi
 scripts/build-mcp.ts       (planned M10) build self-contained au-outline-mcp sidecar for installers
@@ -587,7 +636,7 @@ scripts/build-mcp.ts       (planned M10) build self-contained au-outline-mcp sid
 | M5 Inline highlighting (v1.1) | **Done.** Pure `tokenize(text)` for status (`#todo`/`#doing`/`#done`, leading todo/doing/done), dates (relative, weekdays, ISO with leap validation, month-day), times (24h/12h/ranges), reminders (`!` + date/time), URL/email exclusion, deterministic longest-match spans; non-focused `.row-text` renders memoised spans, focused textarea stays plain; light/dark token palettes (contrast 6.37–9.67:1) | **Evidence:** `pnpm typecheck`; `pnpm test` 125 pass (14 files, incl. 7 highlight tests); `pnpm e2e` 35 pass (polish spec verifies span classes/text, computed pill style, non-overlapping rows, focused textarea remains plain, focusing swaps highlighted row); `pnpm bench` PASS (load 915/934 ms, search 16.1/15.7 ms, RSS 454/413 MB); tokenizer cost 0.008 ms/row measured locally |
 | M6 Editing & content (v1.1) | **Done.** Multi-row Shift+click/Shift+Arrow selection + bulk indent/outdent/move/collapse/status/copy/delete with grouped undo; HTML5 drag-drop before/after/inside with cycle guard, reorder and auto-scroll; simple rich text via inline Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, safe `[text](url)` for http/https/mailto) composed with semantic highlights on non-focused rows, raw textarea while focused; Markdown headings/lists + OPML import (Tauri dialog or browser input) as new outline or append at root; structured todo status in separate `status` Loro map with button/shortcut; reminder date/time resolution + local scheduler + in-app/Web notification toast, click-to-edit token dialog, daily/weekly recurrence with finite `xN`, locale-aware months/weekdays via `Intl`, structured search `status:`/`has:reminder`/`due:` | **Evidence:** `pnpm typecheck`; `pnpm test` 156 pass (19 files; incl. markdown/richText/importers/reminders/scheduler/locale/status/bulk store tests); `pnpm e2e` 43 pass (8 new M6 tests: markdown render/semantic composition/safe links, status cycle+undo+reload+search, bulk selection undo, shift-click bulk status, drag-drop+undo, Markdown/OPML import+invalid toast, token editor replacement, fake-clock reminder toast); `pnpm bench` PASS (narrow 925 ms load / 118 ms flatten / 16.9 ms search / 462 MB; wide 977 ms / 122 ms / 17.6 ms / 417 MB); rich-text parse 0.015 ms/row; cargo fmt/clippy/test 9 pass; focused-row backdrop deferred (no real OS IME matrix) |
 | M7 Organization, search & data maintenance | **Done.** Lazy rebuildable `GlobalSearchIndex` with live-outline incremental text updates + cross-outline search modal (outline title, breadcrumb, depth, match focus/open); inline `#tag` parsing with reserved status words excluded and `tag:` filter in local/global search; inline node mirrors `((id|alias))` with missing-target rendering, backlinks panel and tag chips; local frontier-checkpoint history (`history.json`, 50-cap, `forkAt` preview, `revertTo` undoable restore); local tombstone GC via Settings maintenance; Worker `DELETE` API + gated remote shard/snapshot pruning via Settings maintenance; Worker split evaluated and not needed (measured budgets green); `pnpm bench:10k` wired into CI | **Evidence:** `pnpm typecheck`; `pnpm test` 168 pass (22 files, including global search/live refresh, tags/refs, history preview/restore/cap, tombstone convergence, mirror/tag CRDT convergence, Worker DELETE, sync prune blocked/allowed); `pnpm e2e` 46 pass (m7 global search/open focus, mirror/backlinks/tags, history preview/restore); `pnpm bench` PASS (narrow 1182.7 ms load / 25.1 ms search / 384.5 MB; wide 1209.1 ms / 26.4 ms / 360.4 MB); `pnpm bench:10k` PASS (127–128 ms load / 2.3–2.5 ms search); cargo fmt/clippy/test 9 pass; cross-outline index first load measured ~233 ms for two 10k outlines, warm no-hit 20k scan 1.8 ms |
-| M8 Sync, security & release | **Planned.** Deploy real Cloudflare Worker/R2 bucket + `AUTH_TOKEN`/`USER_ID`; multi-user OAuth + D1 token table + revocation; E2E encryption (XChaCha20-Poly1305 payloads, Argon2id key derivation, reserved blob flag, unlock/setup UI); remote outline delete/list versioning + un-hide UI for `hiddenRemoteIds`; background push/pull for all outlines; Worker CORS for a future browser client; platform validation (Windows/macOS build, Linux best-effort keychain/plugins), native IME/clipboard matrix, native Tauri E2E automation; bundled Windows/macOS installers; execute CI workflow | Real Worker smoke from two devices; OAuth/revocation + encrypted two-device sync tests; remote delete/unhide tests; green CI (Windows native + compile checks); installers produced and documented; plan/README updated |
+| M8 Sync, security & release | **Implemented; deployment/CI pending.** Deploy real Cloudflare Worker/R2 bucket + `AUTH_TOKEN`/`USER_ID`; multi-user OAuth + D1 token table + revocation; E2E encryption (XChaCha20-Poly1305 payloads, Argon2id key derivation, reserved blob flag, unlock/setup UI); remote outline delete/list versioning + un-hide UI for `hiddenRemoteIds`; background push/pull for all outlines; Worker CORS for a future browser client; platform validation (Windows/macOS build, Linux best-effort keychain/plugins), native IME/clipboard matrix, native Tauri E2E automation; bundled Windows/macOS installers; execute CI workflow | Real Worker smoke from two devices; OAuth/revocation + encrypted two-device sync tests; remote delete/unhide tests; green CI (Windows native + compile checks); installers produced and documented; plan/README updated |
 
 | M9 Local MCP server (read-only) | **Planned.** Standalone stdio MCP sidecar (`src/mcp/`, self-contained executable) reusing model/store/search and the app-data snapshot/log format; read-only tools (`list_outlines`, `get_outline` paginated, `get_node`, `search_outlines`, `export_outline`), `outline://` resources, structured limits/errors; client setup snippets and compatibility matrix for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi; MCP Inspector + client smokes | MCP initialize/tools/resources tests; storage fixture parity with Rust; read-only tests prove no writes; 100k pagination/search budgets measured; at least MCP Inspector + available listed-client smoke configs verified; no network listener |
 | M10 MCP writes, live bridge & distribution | **Planned.** Opt-in write tools and `apply_edits` batches with expected-version conflicts/idempotency; per-outline locks + authenticated loopback bridge to the running app (single writer), standalone file writes when app is closed; pre-write checkpoints, tombstones/trash, audit log and tool safety annotations; resource update notifications, packaged sidecar in installers, per-client config generator, `docs/mcp.md` | App-open bridge edits update UI and undo/sync; closed-app edits load on next open; concurrent/conflict/lock/crash tests; writes disabled by default and recoverable destructive ops tested; installer includes sidecar; all listed clients smoke-tested where installed |
@@ -753,6 +802,45 @@ Goal: production sync, security boundaries, and shippable builds.
 Acceptance: deployed Worker smoke from two devices; OAuth/revocation + encrypted
 two-device sync tests; remote delete/unhide/background sync tests; green CI on push
 (web + Rust + Windows native smoke); installers built and plan/README updated.
+
+M8 implementation status (code complete; external deployment/CI pending):
+
+- **Auth backend**: Worker supports legacy static `AUTH_TOKEN`/`USER_ID` and optional
+  D1 (`sync-worker/schema.sql`) per-user tokens with SHA-256 hashes, expiry, revoke,
+  admin issue for the legacy token, and GitHub OAuth device flow
+  (`/auth/status`, `/auth/device`, `/auth/verify`, `/auth/callback`, `/auth/poll`)
+  with HMAC-signed state; `FakeD1` + injected provider fetch cover tests. CORS is
+  off unless `CORS_ORIGIN` is explicitly set. Settings gains GitHub sign-in and
+  Revoke token; Rust `sync_http` supports POST and optional auth/content type.
+- **E2E encryption**: `src/sync/crypto.ts` wraps every remote PUT/GET with
+  XChaCha20-Poly1305 (`AUO1` flags bit 0 + 24-byte nonce + header AAD), Argon2id
+  wraps a random master key with per-settings salt, OS keychain account
+  `sync-e2e-key` stores the unlocked key, Settings has Enable / Unlock / Lock /
+  Change passphrase / Use recovery key (`aur1:` recovery code) controls. Legacy
+  unencrypted blobs pass through during migration; old plaintext objects are not
+  re-uploaded automatically.
+- **Lifecycle**: Worker `POST /v1/delete-outline`; Settings delete-open-outline-
+  everywhere and hidden-outline restore; `BackgroundSync` catches up all idle local
+  outlines sequentially on a 30 s interval/events, persists pulls through
+  `OutlineSession`, updates sidebar titles, retries failures per outline, and pauses/
+  waits during outline switches to avoid live-engine races. No manifest tombstones:
+  another device with a local copy can re-upload a remotely deleted outline, and
+  remote deletion is immediate key removal (recorded risk).
+- **Release/CI**: `pnpm-workspace.yaml` (`allowBuilds: esbuild`) fixes CI's
+  `ERR_PNPM_IGNORED_BUILDS`; `pnpm install --frozen-lockfile` passes locally.
+  `pnpm tauri build` produced `au-outline_0.1.0_arm64_en-US.msi` (4.33 MiB) and
+  `au-outline_0.1.0_arm64-setup.exe` (3.07 MiB) under `src-tauri/target/release/bundle/`.
+  Installer signing/notarization and launch verification were not run.
+- **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
+  background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
+  tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
+  title catch-up, hidden restore and delete everywhere; Rust 9 tests and clippy/fmt
+  pass; release Tauri build succeeds.
+- **Pending / not verified here**: actual Cloudflare Worker/R2/D1/OAuth deployment
+  and real two-device smoke (no Cloudflare credentials/wrangler auth in this
+  environment), pushing to execute CI, automated Windows native smoke, macOS/Linux
+  keychain/bundle validation, real installer install/launch, and the full OS IME/
+  clipboard/a11y matrix. Until then this milestone is implemented but not released.
 
 #### M9 — Local MCP server: read-only foundation (stdio)
 
@@ -940,6 +1028,8 @@ MCP server is local stdio only.
 - **Highlighting (Vitest, `src/model/highlight.test.ts`)** — table-driven statuses, relative/weekday/ISO/month dates (+ invalid/leap), 24h/12h/time ranges, reminders (date/time combinations, invalid, spacing), overlap order, URL/email exclusions; tokenizer cost ~0.008 ms/row measured locally.
 - **M6 additions (Vitest, 19 files / 156 tests)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), status map + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), structured search filters, locale-aware highlight names.
 - **M7 additions (Vitest, 22 files / 167 tests)** — cross-outline lazy index/rebuild/live refresh/tag+reminder filters; #tag and node-ref parsers; history checkpoints (preview, undoable restore, dedupe/cap/corrupt); store tombstone GC + cross-replica convergence; Worker DELETE; sync prune blocked when a device frontier is ahead and allowed when covered; mirror/tag/backlink markup in markdown/rich text.
+- **M8 additions (Vitest, 25 files / 182 tests)** — sync crypto (XChaCha20-Poly1305, tamper/wrong-key, legacy pass-through, passphrase re-wrap, recovery import, encrypted two-device sync + encrypted snapshot hash); Worker D1 tokens/scoping/revoke/admin, GitHub OAuth device flow with fake provider, bad OAuth state, unconfigured OAuth, optional CORS, delete-outline; OAuth client helpers; BackgroundSync push/pull/title update, per-outline error isolation, persistence, locked-endpoint skip; remote delete helper.
+- **M8 E2E (Playwright, 4 new tests)** — two-device encrypted setup/lock/unlock/reload/recovery decrypt; GitHub OAuth sign-in/token storage/revoke; background sync of an idle outline + title update on second device; hidden remote restore and delete-everywhere. Existing sync/guardrails tests updated for auto-updated discovered titles.
 - **MCP (planned M9–M10, Vitest)** — protocol initialize/tool/resource tests against an
   in-memory MCP client and temp app-data dir; `FsOutlineStorage` fixture parity with
   Rust `files.rs` (atomic snapshot, CRC-framed log, torn tail); read-only assertions;
@@ -1027,3 +1117,9 @@ MCP server is local stdio only.
 | MCP write safety / agent mistakes | Writes disabled by default and force-read-only flag; expectedVersion conflicts and idempotency keys; batch dry-run; destructive ops recoverable via tombstones/trash/checkpoints; metadata-only audit log; no settings/keychain/sync access. Batch/text/node caps prevent accidental bulk damage; resource update subscriptions are opt-in |
 | MCP sidecar packaging and schema drift | TypeScript sidecar reuses desktop model/store/search and shared storage fixtures; self-contained executable avoids Node/tsx PATH dependency; version handshake fails loudly on app/sidecar mismatch; Loro wasm embedding is validated in M9 spike (Bun compile fallback if Node SEA cannot embed assets) |
 | MCP client config drift | All listed clients use the same stdio server contract; config snippets generated by app and verified against current installed releases in `docs/mcp.md`; MCP Inspector plus per-client smoke matrix; no client-specific protocol forks. Remote/hosted MCP and OAuth are explicitly outside M9–M10 |
+| M8 E2E key recovery / lost passphrase | Master key is wrapped by Argon2id from the passphrase and stored unlocked in the OS keychain; setup displays a one-time recovery code (`aur1:...`) to import on another device. Losing both passphrase and recovery code makes remote ciphertext unrecoverable; no server-side escrow. `lock` drops only the keychain key, not remote data. Changing passphrase re-wraps the key without re-uploading blobs |
+| M8 migration from unencrypted remote data | Enabling encryption wraps new writes; legacy flags-0/raw-JSON objects remain readable and are not re-encrypted automatically, so old plaintext shards/snapshots remain in R2 until rotated/deleted. Wrapper preserves inner engine frames for compatibility (`decryptBlob` flags 0 passthrough) and tests cover both encrypted and plaintext shards |
+| M8 OAuth/D1 deployment config | OAuth requires D1 binding + `OAUTH_CLIENT_ID/SECRET/STATE_SECRET` + `PUBLIC_URL` and a GitHub callback `<PUBLIC_URL>/auth/callback`; missing config returns 503 and legacy static-token mode remains available without D1. Token revoke deletes credentials only after server 204; device polling rows expire after 10 min. Real Cloudflare/D1 deployment still pending credentials |
+| M8 remote deletion semantics | `POST /v1/delete-outline` removes all `o/{id}/` objects immediately; no manifest/tombstone means another device with a local copy can re-upload the outline on its next sync, and concurrent readers may see 404 mid-download. Local delete remains remote-preserving with `hiddenRemoteIds` and Settings Restore. Full versioned manifest/tombstones remains follow-up |
+| M8 background sync race/persistence | BackgroundSync persists pulls through `OutlineSession` and propagates engine errors; pauses during outline switches and App waits for an in-flight job before opening that outline. Sequential per-outline loading bounds memory (one doc at a time), but large idle outlines can make a background pass slow; failures retry on the next 30 s interval/manual sync |
+| M8 installer/platform validation | `pnpm tauri build` produced unsigned Windows ARM64 MSI/NSIS locally; mac/Linux builds, signing/notarization, actual install/launch, real two-device Cloudflare smoke, CI execution on push, and native IME/clipboard/a11y matrix remain pending approval/environments |

@@ -2,22 +2,32 @@
 // in-memory R2 fake. Used by Playwright and manual Tauri smoke tests.
 import http from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { FakeD1 } from "../sync-worker/src/fake-d1";
 import { FakeR2Bucket } from "../sync-worker/src/fake-r2";
 import { handleFetch } from "../sync-worker/src/index";
 import type { WorkerEnv } from "../sync-worker/src/index";
 
 const port = Number(process.env.SYNC_TEST_PORT ?? "8787");
+const origin = `http://127.0.0.1:${port}`;
 const bucket = new FakeR2Bucket();
+const db = new FakeD1();
 const env: WorkerEnv = {
   BUCKET: bucket,
+  DB: db,
   AUTH_TOKEN: process.env.SYNC_TEST_TOKEN ?? "test-token",
   USER_ID: process.env.SYNC_TEST_USER ?? "default",
+  OAUTH_CLIENT_ID: "test-client-id",
+  OAUTH_CLIENT_SECRET: "test-client-secret",
+  OAUTH_STATE_SECRET: "test-state-secret",
+  OAUTH_PROVIDER_URL: `${origin}/__fake-github`,
+  OAUTH_API_URL: `${origin}/__fake-github-api`,
+  PUBLIC_URL: origin,
 };
 
 const corsHeaders: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization, content-type, if-none-match",
-  "access-control-allow-methods": "GET, PUT, DELETE, OPTIONS",
+  "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
   "access-control-expose-headers": "etag",
 };
 
@@ -48,7 +58,31 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   }
   if (url === "/__reset" && method === "POST") {
     bucket.objects.clear();
+    db.tokens.clear();
+    db.devices.clear();
     send(res, 204, new Uint8Array(0));
+    return;
+  }
+  if (url.startsWith("/__fake-github/login/oauth/authorize")) {
+    const redirect = new URL(url, origin).searchParams.get("redirect_uri") ?? "";
+    const state = new URL(url, origin).searchParams.get("state") ?? "";
+    const target = new URL(redirect);
+    target.searchParams.set("code", "test-oauth-code");
+    target.searchParams.set("state", state);
+    send(res, 302, new Uint8Array(0), { location: target.toString() });
+    return;
+  }
+  if (url.startsWith("/__fake-github/login/oauth/access_token") && method === "POST") {
+    await readBody(req);
+    send(res, 200, JSON.stringify({ access_token: "test-gh-token" }), {
+      "content-type": "application/json",
+    });
+    return;
+  }
+  if (url.startsWith("/__fake-github-api/user")) {
+    send(res, 200, JSON.stringify({ id: 4242, login: "tester" }), {
+      "content-type": "application/json",
+    });
     return;
   }
   if (url === "/__dump" && method === "GET") {

@@ -4,6 +4,7 @@ import { sha256Hex, unframeBlob, utf8Encode } from "./blob";
 import {
   OutlineSyncEngine,
   defaultSyncState,
+  deleteRemoteOutline,
   listRemoteOutlineIds,
   parseSyncState,
 } from "./engine";
@@ -514,6 +515,16 @@ describe("OutlineSyncEngine", () => {
     await c.engine.start();
     await c.engine.syncNow();
     expect(lines(c.store)).toEqual(["one", "two", "three"]);
+  });
+
+  it("deletes all remote objects for one outline and lists the rest", async () => {
+    const endpoint = new MemoryEndpoint();
+    await endpoint.put("o/keep/dev/x/1.bin", new Uint8Array([1]));
+    await endpoint.put("o/gone/snapshot.json", new Uint8Array([1]));
+    await endpoint.put("o/gone/dev/x/1.bin", new Uint8Array([2]));
+    expect(await deleteRemoteOutline(endpoint, "gone")).toBe(2);
+    expect([...endpoint.objects.keys()]).toEqual(["o/keep/dev/x/1.bin"]);
+    expect(await listRemoteOutlineIds(endpoint)).toEqual(["keep"]);
   });
 
   it("lists remote outline ids from o/ keys", async () => {

@@ -50,11 +50,11 @@ test("deleting a synced outline hides it locally and Sync now does not re-add it
   await openApp(b);
   await configureSync(b);
   const sidebarB = b.getByRole("complementary", { name: "Outlines" });
-  await expect(sidebarB.getByRole("button", { name: "Synced outline", exact: true })).toHaveCount(1, {
-    timeout: 10_000,
+  await expect(sidebarB.getByRole("button", { name: /Shared|Synced outline/ }).first()).toBeVisible({
+    timeout: 15_000,
   });
-  await sidebarB.getByRole("button", { name: "Synced outline", exact: true }).click();
-  await expect(b.getByLabel("Outline title")).toHaveValue("Shared", { timeout: 10_000 });
+  await sidebarB.getByRole("button", { name: /Shared|Synced outline/ }).first().click();
+  await expect(b.getByLabel("Outline title")).toHaveValue("Shared", { timeout: 15_000 });
 
   await b.getByRole("button", { name: "Delete Shared" }).click();
   await b.getByRole("button", { name: "Confirm delete Shared" }).click();

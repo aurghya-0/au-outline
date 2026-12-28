@@ -18,9 +18,13 @@ import {
 } from "./persistence";
 import type { OpenedOutline, OutlineIndexFile, SessionOptions, SaveStatus } from "./persistence";
 import {
+  deleteE2eKey,
+  deleteSyncToken,
   loadSettings,
+  readE2eKey,
   readSyncToken,
   saveSettings,
+  writeE2eKey,
   writeSyncToken,
 } from "./settings";
 import type { AppSettings } from "./settings";
@@ -28,10 +32,23 @@ import type { ScheduledReminder } from "./remindersScheduler";
 import { markInteractive, markStartup } from "./startup";
 import { GlobalSearchIndex } from "./search/globalSearch";
 import type { GlobalSearchHit } from "./search/globalSearch";
-import { OutlineSyncEngine, listRemoteOutlineIds } from "./sync/engine";
+import { BackgroundSync } from "./sync/background";
+import { OutlineSyncEngine, deleteRemoteOutline, listRemoteOutlineIds } from "./sync/engine";
 import type { SyncStatus } from "./sync/engine";
 import { IpcSyncStateStore } from "./sync/stateStorage";
-import { createHttpEndpoint, normalizeSyncUrl } from "./sync/transport";
+import {
+  changePassphrase,
+  createEncryption,
+  importRecoveryCode,
+  keyFromBase64,
+  keyToBase64,
+  unlockEncryption as unlockEncryptionKey,
+} from "./sync/crypto";
+import type { SyncEncryptionMeta } from "./sync/crypto";
+import { buildSyncEndpoint } from "./sync/endpoint";
+import { revokeToken, startDeviceLogin, waitForDeviceLogin } from "./sync/oauth";
+import { normalizeSyncUrl } from "./sync/transport";
+import { openExternalUrl } from "./openUrl";
 import { GlobalSearch } from "./ui/GlobalSearch";
 import { HistoryModal } from "./ui/HistoryModal";
 import { OutlineView } from "./ui/OutlineView";
@@ -72,6 +89,8 @@ export default function App() {
   const [title, setTitle] = useState("");
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [tokenPresent, setTokenPresent] = useState(false);
+  const [encryptionEnabled, setEncryptionEnabled] = useState(false);
+  const [encryptionUnlocked, setEncryptionUnlocked] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
@@ -134,7 +153,10 @@ export default function App() {
   const readyMarkedRef = useRef(false);
   const settingsRef = useRef<AppSettings | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const syncKeyRef = useRef<Uint8Array | null>(null);
   const engineRef = useRef<OutlineSyncEngine | null>(null);
+  const backgroundSyncRef = useRef<BackgroundSync | null>(null);
+  const openingIdRef = useRef<string | null>(null);
   const syncGenerationRef = useRef(0);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const importModeRef = useRef<"new" | "append">("new");
@@ -222,6 +244,46 @@ export default function App() {
     [writeIndexNow],
   );
 
+  useEffect(() => {
+    const manager = new BackgroundSync({
+      storage: storageRef.current,
+      endpoint: () => {
+        const currentSettings = settingsRef.current;
+        const token = tokenRef.current;
+        if (!currentSettings?.syncUrl || !token) return null;
+        return buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
+      },
+      outlines: () => indexRef.current?.outlines ?? [],
+      openOutlineId: () => sessionRef.current?.id ?? null,
+      deviceId: () => settingsRef.current?.deviceId ?? "device",
+      isPaused: () => openingIdRef.current !== null,
+      onTitle: (id, nextTitle) => {
+        const cur = indexRef.current;
+        if (!cur) return;
+        const entry = cur.outlines.find((o) => o.id === id);
+        if (!entry || entry.title === nextTitle) return;
+        writeIndexSoon({
+          ...cur,
+          outlines: cur.outlines.map((o) =>
+            o.id === id ? { ...o, title: nextTitle, updatedAt: Date.now() } : o,
+          ),
+        });
+        getGlobalSearch().invalidate(id);
+      },
+      onError: (_id, error) => {
+        if (error.message.toLowerCase().includes("locked")) return;
+        pushToast(`Sync: ${error.message}`);
+      },
+      onSynced: (id) => getGlobalSearch().invalidate(id),
+    });
+    backgroundSyncRef.current = manager;
+    manager.start();
+    return () => {
+      manager.dispose();
+      backgroundSyncRef.current = null;
+    };
+  }, [getGlobalSearch, pushToast, writeIndexSoon]);
+
   const flushIndexNow = useCallback(() => {
     if (indexTimerRef.current === null || !indexRef.current) return Promise.resolve();
     return writeIndexNow(indexRef.current);
@@ -243,11 +305,12 @@ export default function App() {
     const token = tokenRef.current;
     if (!current || !currentSettings?.syncUrl || !token) {
       setSyncStatus(null);
+      void backgroundSyncRef.current?.syncAllNow();
       return;
     }
     let endpoint;
     try {
-      endpoint = createHttpEndpoint(currentSettings.syncUrl, token);
+      endpoint = buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
     } catch (e) {
       setSyncStatus({
         phase: "offline",
@@ -286,6 +349,7 @@ export default function App() {
       return;
     }
     void engine.syncNow();
+    void backgroundSyncRef.current?.syncAllNow();
   }, [stopSync]);
 
   const discoverOutlines = useCallback(async () => {
@@ -293,7 +357,7 @@ export default function App() {
     const token = tokenRef.current;
     if (!currentSettings?.syncUrl || !token) return;
     try {
-      const endpoint = createHttpEndpoint(currentSettings.syncUrl, token);
+      const endpoint = buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
       const remoteIds = await listRemoteOutlineIds(endpoint);
       const idx = indexRef.current;
       if (!idx) return;
@@ -309,10 +373,102 @@ export default function App() {
         ],
       };
       writeIndexSoon(next);
+      void backgroundSyncRef.current?.syncAllNow();
     } catch (e) {
       pushToast(`Sync: ${e instanceof Error ? e.message : String(e)}`);
     }
   }, [pushToast, writeIndexSoon]);
+
+  const unhideRemote = useCallback(
+    async (id: string): Promise<void> => {
+      const cur = indexRef.current;
+      if (!cur) return;
+      const hidden = (cur.hiddenRemoteIds ?? []).filter((item) => item !== id);
+      const next: OutlineIndexFile = { ...cur };
+      if (hidden.length > 0) next.hiddenRemoteIds = hidden;
+      else delete next.hiddenRemoteIds;
+      writeIndexSoon(next);
+      await discoverOutlines();
+      pushToast("Remote outline restored");
+    },
+    [discoverOutlines, pushToast, writeIndexSoon],
+  );
+
+  const activateEncryptionKey = useCallback(
+    async (key: Uint8Array) => {
+      await writeE2eKey(keyToBase64(key));
+      syncKeyRef.current = key;
+      setEncryptionUnlocked(true);
+      await refreshSync();
+      if (settingsRef.current?.syncUrl && tokenRef.current) await discoverOutlines();
+    },
+    [discoverOutlines, refreshSync],
+  );
+
+  const persistEncryption = useCallback(
+    async (meta: SyncEncryptionMeta, key: Uint8Array) => {
+      const current = settingsRef.current;
+      if (!current) throw new Error("settings are not ready yet");
+      const next: AppSettings = { ...current, encryption: meta };
+      await saveSettings(next);
+      settingsRef.current = next;
+      setSettings(next);
+      setEncryptionEnabled(true);
+      await activateEncryptionKey(key);
+    },
+    [activateEncryptionKey],
+  );
+
+  const setupEncryption = useCallback(
+    async (passphrase: string): Promise<string> => {
+      const created = createEncryption(passphrase);
+      await persistEncryption(created.meta, created.key);
+      return created.recoveryCode;
+    },
+    [persistEncryption],
+  );
+
+  const useRecoveryKey = useCallback(
+    async (recoveryCode: string, passphrase: string): Promise<void> => {
+      const imported = importRecoveryCode(recoveryCode, passphrase);
+      await persistEncryption(imported.meta, imported.key);
+    },
+    [persistEncryption],
+  );
+
+  const unlockEncryptionWithPassphrase = useCallback(
+    async (passphrase: string): Promise<void> => {
+      const current = settingsRef.current;
+      if (!current?.encryption) throw new Error("encryption is not enabled");
+      const key = unlockEncryptionKey(current.encryption, passphrase);
+      await activateEncryptionKey(key);
+    },
+    [activateEncryptionKey],
+  );
+
+  const changeEncryptionPassphrase = useCallback(
+    async (oldPassphrase: string, newPassphrase: string): Promise<void> => {
+      const current = settingsRef.current;
+      if (!current?.encryption) throw new Error("encryption is not enabled");
+      const changed = changePassphrase(current.encryption, oldPassphrase, newPassphrase);
+      const next: AppSettings = { ...current, encryption: changed.meta };
+      await saveSettings(next);
+      settingsRef.current = next;
+      setSettings(next);
+      await writeE2eKey(keyToBase64(changed.key));
+      syncKeyRef.current = changed.key;
+      setEncryptionUnlocked(true);
+    },
+    [],
+  );
+
+  const lockEncryption = useCallback(async (): Promise<void> => {
+    await deleteE2eKey();
+    syncKeyRef.current = null;
+    setEncryptionUnlocked(false);
+    stopSync();
+    await refreshSync();
+  }, [refreshSync, stopSync]);
 
   const activate = useCallback(
     (opened: OpenedOutline, idx: OutlineIndexFile) => {
@@ -367,10 +523,24 @@ export default function App() {
         await initCrdt();
         const loadedSettings = await loadSettings();
         const token = await readSyncToken();
+        let syncKey: Uint8Array | null = null;
+        if (loadedSettings.encryption) {
+          const rawKey = await readE2eKey();
+          if (rawKey) {
+            try {
+              syncKey = keyFromBase64(rawKey);
+            } catch {
+              syncKey = null;
+            }
+          }
+        }
+        syncKeyRef.current = syncKey;
         settingsRef.current = loadedSettings;
         tokenRef.current = token;
         setSettings(loadedSettings);
         setTokenPresent(token !== null && token.length > 0);
+        setEncryptionEnabled(Boolean(loadedSettings.encryption));
+        setEncryptionUnlocked(syncKey !== null);
 
         let idx = await readIndex(storage);
         if (idx.outlines.length === 0) {
@@ -479,12 +649,15 @@ export default function App() {
       const previousId = sessionRef.current?.id ?? null;
       const token = ++openTokenRef.current;
       commitRef.current?.();
+      openingIdRef.current = id;
+      await backgroundSyncRef.current?.waitForOutline(id);
       setSession(null);
       await closeCurrent();
       let opened: OpenedOutline;
       try {
         opened = await openOutline(id, storageRef.current, sessionOptions);
       } catch (e) {
+        openingIdRef.current = null;
         reportStorageError(e);
         if (token === openTokenRef.current && previousId) {
           try {
@@ -502,12 +675,14 @@ export default function App() {
         return;
       }
       if (token !== openTokenRef.current) {
+        openingIdRef.current = null;
         opened.session.dispose();
         opened.store.close();
         return;
       }
       const next = { ...(indexRef.current ?? idx), lastOpenedId: id };
       writeIndexSoon(next);
+      openingIdRef.current = null;
       activate(opened, next);
     },
     [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon],
@@ -654,6 +829,21 @@ export default function App() {
     [activate, closeCurrent, getGlobalSearch, reportStorageError, sessionOptions, writeIndexSoon],
   );
 
+  const deleteEverywhere = useCallback(async (): Promise<string> => {
+    const current = sessionRef.current;
+    if (!current) throw new Error("no outline is open");
+    const currentSettings = settingsRef.current;
+    const token = tokenRef.current;
+    if (!currentSettings?.syncUrl || !token) throw new Error("sync is not configured");
+    const endpoint = buildSyncEndpoint(currentSettings, token, syncKeyRef.current);
+    const outlineId = current.id;
+    const deleted = await deleteRemoteOutline(endpoint, outlineId);
+    await deleteOutline(outlineId);
+    const message = `Deleted ${deleted} remote object${deleted === 1 ? "" : "s"} and the local outline`;
+    pushToast(message);
+    return message;
+  }, [deleteOutline, pushToast]);
+
   const rename = useCallback((value: string) => {
     const current = sessionRef.current;
     if (!current) return;
@@ -691,9 +881,41 @@ export default function App() {
     [applySyncSettings],
   );
 
+  const signInWithSync = useCallback(
+    async (urlInput: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(urlInput);
+      if (!serverUrl) throw new Error("enter a sync server URL first");
+      const start = await startDeviceLogin(serverUrl);
+      await openExternalUrl(start.authUrl);
+      const result = await waitForDeviceLogin(serverUrl, start.deviceCode, {
+        intervalMs: 1000,
+        timeoutMs: Math.max(30_000, start.expiresIn * 1000),
+      });
+      await applySyncSettings(serverUrl, result.token);
+    },
+    [applySyncSettings],
+  );
+
+  const revokeSyncToken = useCallback(
+    async (urlInput: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(urlInput);
+      const token = tokenRef.current;
+      if (!serverUrl) throw new Error("enter a sync server URL first");
+      if (!token) throw new Error("no sync token is saved");
+      await revokeToken(serverUrl, token);
+      await deleteSyncToken();
+      tokenRef.current = null;
+      setTokenPresent(false);
+      stopSync();
+      await refreshSync();
+    },
+    [refreshSync, stopSync],
+  );
+
   const manualSyncNow = useCallback(async () => {
     const engine = engineRef.current;
     if (engine) await engine.syncNow();
+    await backgroundSyncRef.current?.syncAllNow();
     await discoverOutlines();
   }, [discoverOutlines]);
 
@@ -864,6 +1086,7 @@ export default function App() {
   let syncText: string;
   if (!settings?.syncUrl) syncText = "Local only";
   else if (!tokenPresent) syncText = "Sync token missing";
+  else if (encryptionEnabled && !encryptionUnlocked) syncText = "Sync locked";
   else if (!syncStatus) syncText = "Sync starting…";
   else if (syncStatus.phase === "syncing") syncText = "Syncing…";
   else if (syncStatus.phase === "offline") {
@@ -1020,10 +1243,22 @@ export default function App() {
         <Settings
           syncUrl={settings.syncUrl}
           tokenPresent={tokenPresent}
+          encryptionEnabled={encryptionEnabled}
+          encryptionUnlocked={encryptionUnlocked}
+          hiddenRemoteIds={index?.hiddenRemoteIds ?? []}
           onSave={applySyncSettings}
           onSyncNow={syncSettingsNow}
+          onSignIn={signInWithSync}
+          onRevokeToken={revokeSyncToken}
           onCleanLocal={cleanLocal}
           onCleanRemote={cleanRemote}
+          onDeleteRemote={deleteEverywhere}
+          onUnhideRemote={unhideRemote}
+          onSetupEncryption={setupEncryption}
+          onUnlockEncryption={unlockEncryptionWithPassphrase}
+          onUseRecoveryKey={useRecoveryKey}
+          onChangePassphrase={changeEncryptionPassphrase}
+          onLockEncryption={lockEncryption}
           onClose={() => setSettingsOpen(false)}
         />
       )}

@@ -17,14 +17,17 @@ export interface SyncEndpoint {
   get(key: string, etag?: string): Promise<RemoteGetResult>;
   put(key: string, bytes: Uint8Array): Promise<{ etag: string | null }>;
   delete(key: string): Promise<void>;
+  /** Delete all stored objects for an outline id (optional for simple test doubles). */
+  deleteOutline?(outlineId: string): Promise<number>;
 }
 
 export interface SyncHttpRequest {
-  method: "GET" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   url: string;
   token: string;
   ifNoneMatch?: string;
   body?: Uint8Array;
+  contentType?: string;
 }
 
 export interface SyncHttpResponse {
@@ -48,6 +51,7 @@ async function tauriHttp(request: SyncHttpRequest): Promise<SyncHttpResponse> {
     token: request.token,
     etag: request.ifNoneMatch ?? null,
     bodyB64: request.body ? bytesToBase64(request.body) : null,
+    contentType: request.contentType ?? null,
   });
   return {
     status: res.status,
@@ -57,9 +61,10 @@ async function tauriHttp(request: SyncHttpRequest): Promise<SyncHttpResponse> {
 }
 
 async function browserHttp(request: SyncHttpRequest): Promise<SyncHttpResponse> {
-  const headers: Record<string, string> = { Authorization: `Bearer ${request.token}` };
+  const headers: Record<string, string> = {};
+  if (request.token) headers.Authorization = `Bearer ${request.token}`;
   if (request.ifNoneMatch) headers["If-None-Match"] = request.ifNoneMatch;
-  if (request.body) headers["Content-Type"] = "application/octet-stream";
+  if (request.body) headers["Content-Type"] = request.contentType ?? "application/octet-stream";
   const res = await fetch(request.url, {
     method: request.method,
     headers,
@@ -96,11 +101,15 @@ export function normalizeSyncUrl(raw: string): string {
   return trimmed;
 }
 
+/** Raw sync HTTP request routed through Rust in Tauri or fetch in the browser. */
+export const defaultSyncHttp: SyncHttpFn = (request) =>
+  isTauri ? tauriHttp(request) : browserHttp(request);
+
 /** HTTP transport against the sync Worker. Tauri goes through Rust (reqwest). */
 export function createHttpEndpoint(
   baseUrl: string,
   token: string,
-  http: SyncHttpFn = isTauri ? tauriHttp : browserHttp,
+  http: SyncHttpFn = defaultSyncHttp,
 ): SyncEndpoint {
   const base = normalizeSyncUrl(baseUrl);
   if (!base) throw new Error("sync server URL is empty");
@@ -197,6 +206,24 @@ export function createHttpEndpoint(
         token,
       });
       check(res, "delete");
+    },
+
+    async deleteOutline(outlineId) {
+      const res = await http({
+        method: "POST",
+        url: `${base}/v1/delete-outline`,
+        token,
+        body: new TextEncoder().encode(JSON.stringify({ outlineId })),
+        contentType: "application/json",
+      });
+      check(res, "delete outline");
+      if (!res.body) return 0;
+      try {
+        const parsed = JSON.parse(new TextDecoder().decode(res.body)) as { deleted?: unknown };
+        return typeof parsed.deleted === "number" ? parsed.deleted : 0;
+      } catch {
+        return 0;
+      }
     },
   };
 }

@@ -141,6 +141,9 @@ pub fn run() {
             keychain::sync_token_read,
             keychain::sync_token_write,
             keychain::sync_token_delete,
+            keychain::sync_e2e_key_read,
+            keychain::sync_e2e_key_write,
+            keychain::sync_e2e_key_delete,
             net::sync_http
         ])
         .run(tauri::generate_context!())

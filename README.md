@@ -131,35 +131,49 @@ outlines/{id}/snap.loro        compacted Loro snapshot
 outlines/{id}/log.bin          append-only CRC-framed Loro update records
 outlines/{id}/history.json     local history checkpoints (Loro frontiers; max 50, not synced)
 outlines/{id}/sync.json        per-outline sync state (device id, seq, frontier, snapshot pointer)
-settings.json                  sync server URL + device id (never the token)
+settings.json                  sync server URL + device id + optional encryption metadata (never the token or master key)
 startup.log                    startup stage timings
 ```
 
-🔐 The sync token is stored in the OS keychain (service `au-outline`, account `sync-token`), never in files or logs. Local saves are debounced, flushed on blur/hide/close, and protected against torn appends by CRC framing. Closing the Tauri window waits for pending local saves.
+🔐 The sync token is stored in the OS keychain (service `au-outline`, account `sync-token`), never in files or logs. When end-to-end encryption is enabled, the unwrapped master key lives in the keychain (`sync-e2e-key`); `settings.json` stores only the Argon2id salt and wrapped key. Local saves are debounced, flushed on blur/hide/close, and protected against torn appends by CRC framing. Closing the Tauri window waits for pending local saves.
 
 ---
 
 ## ☁️ Optional sync
 
-The repo includes a Cloudflare Worker (`sync-worker/`) that fronts an R2 bucket with a bearer-token check and a single user prefix. It is **not deployed automatically**.
+The repo includes a Cloudflare Worker (`sync-worker/`) that fronts an R2 bucket with Bearer-token auth and per-user prefixes. It is **not deployed automatically**.
 
 ```bash
+# Single-user legacy mode (no D1 needed):
 # 1. Create an R2 bucket and update bucket_name in sync-worker/wrangler.toml if needed.
-# 2. Deploy the Worker and set its secret (run from the repo root):
+# 2. Deploy the Worker and set secrets (run from the repo root):
 wrangler deploy --config sync-worker/wrangler.toml
 wrangler secret put AUTH_TOKEN --config sync-worker/wrangler.toml
-# 3. In the app: Settings -> enter the Worker URL and the same token -> Save.
+wrangler secret put USER_ID --config sync-worker/wrangler.toml   # e.g. default
+# 3. In the app: Settings -> enter the Worker URL and token -> Save.
+
+# Multi-user mode (D1 tokens + GitHub OAuth device sign-in):
+wrangler d1 create au-outline-auth
+# put the returned database_id into the [[d1_databases]] block in sync-worker/wrangler.toml
+wrangler d1 execute au-outline-auth --remote --file=sync-worker/schema.sql
+wrangler secret put OAUTH_CLIENT_ID --config sync-worker/wrangler.toml
+wrangler secret put OAUTH_CLIENT_SECRET --config sync-worker/wrangler.toml
+wrangler secret put OAUTH_STATE_SECRET --config sync-worker/wrangler.toml
+# set [vars] PUBLIC_URL in wrangler.toml and configure GitHub OAuth callback:
+#   <PUBLIC_URL>/auth/callback
+# 4. In the app: paste the Worker URL -> Settings -> Sign in with GitHub.
 ```
 
 - 🌐 Use `https://...` for the Worker URL; `http://` is accepted only for `localhost` / `127.0.0.1` / `[::1]`.
-- 🔑 Leave the token field blank to keep the saved keychain token; clear the URL to turn sync off.
-- 🧪 Local test server for development and Playwright (no Cloudflare account needed):
+- 🔑 Leave the token field blank to keep the saved keychain token; clear the URL to turn sync off. **Revoke token** revokes a D1 token server-side and removes it from the keychain.
+- 🔐 **End-to-end encryption** is optional: Settings → Encryption → enter a passphrase → Enable encryption. The passphrase wraps a random master key (Argon2id); remote blobs use XChaCha20-Poly1305 (`AUO1` flags bit 0). Save the one-time `aur1:...` recovery key to enable another device with **Use recovery key**. **Lock** removes the keychain key; **Change passphrase** re-wraps the same master key. Old unencrypted remote objects remain readable and are not automatically re-encrypted.
+- 🧪 Local test server for development and Playwright (no Cloudflare account needed; includes fake R2/D1 and fake GitHub OAuth endpoints):
 
 ```bash
 node --import tsx scripts/sync-test-server.ts   # http://127.0.0.1:8787, token test-token
 ```
 
-> 🔄 **Sync model:** each outline is a Loro document; local updates are appended as immutable per-device shards (`o/{outlineId}/dev/{deviceId}/{seq}.bin`), with periodic content-addressed snapshots (`snap/{sha256}.bin`). The client pulls remote snapshots/shards and imports them as CRDT merges, so unpushed local edits survive. Only the currently open outline auto-syncs; others pull when opened. Deleting a local synced outline hides it locally (`hiddenRemoteIds`) and leaves the remote copy and other devices untouched.
+> 🔄 **Sync model:** each outline is a Loro document; local updates are appended as immutable per-device shards (`o/{outlineId}/dev/{deviceId}/{seq}.bin`), with periodic content-addressed snapshots (`snap/{sha256}.bin`). The open outline has a live engine; `BackgroundSync` catches up idle outlines sequentially on a 30 s interval and persists pulled changes. Remote deletion via Settings → **Delete open outline everywhere** removes `o/{id}/` objects; local delete hides the id (`hiddenRemoteIds`) with **Restore** in Settings. There is no remote manifest/tombstone yet: a device with a local copy can re-upload a remotely deleted outline.
 
 ---
 
@@ -170,13 +184,13 @@ src/                     React + TypeScript frontend
   model/                 outline model, diff, clipboard, semantic highlighting, locale dates, markdown/rich text, importers, reminders
   store/                 Loro-backed OutlineStore + OutlineState mirror
   search/                in-outline search + lazy cross-outline search index
-  sync/                  sync engine, Worker HTTP transport, blob framing
+  sync/                  sync engine, background all-outline sync, Worker HTTP transport, blob framing, E2E crypto, OAuth device client
   history.ts             local frontier checkpoints, preview and restore helpers
   ui/                    sidebar, virtualized outline view, editor, global search, history and settings modals, toasts
   persistence.ts         save/log/compaction session
   App.tsx                app shell, sync lifecycle, export, close flush
 src-tauri/               Rust shell: file persistence, keychain, HTTP, Tauri plugins
-sync-worker/             Cloudflare Worker API + local fake-R2 test helper
+sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), schema.sql, fake R2/D1 test helpers
 scripts/                 benchmark and local sync test server
 tests/e2e/               Playwright end-to-end tests
 docs/plan.md             architecture, budgets, milestones and known limits
@@ -188,8 +202,8 @@ docs/plan.md             architecture, budgets, milestones and known limits
 
 | Suite | Coverage |
 |---|---|
-| 🧪 `pnpm test` | **168 Vitest tests** across model, row cache, CRDT convergence, persistence, history, cross-outline search, tags/refs, sync engine, Worker handler, highlighting, markdown/rich-text, importers, reminders and scheduler |
-| 🎭 `pnpm e2e` | **46 Playwright tests** (run serially because sync tests share one local fake-R2 server): editing/keymap, multi-outline workflows, persistence/reload, search, cross-outline search, mirrors/backlinks/tags, history restore, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, structured status, bulk selection, drag-and-drop, Markdown/OPML import, token editor and reminder toast |
+| 🧪 `pnpm test` | **182 Vitest tests** across model, row cache, CRDT convergence, persistence, history, cross-outline search, tags/refs, sync engine/crypto/background/OAuth, Worker handler (D1 tokens + OAuth + CORS + delete), highlighting, markdown/rich-text, importers, reminders and scheduler |
+| 🎭 `pnpm e2e` | **50 Playwright tests** (run serially because sync tests share one local fake-R2 server): editing/keymap, multi-outline workflows, persistence/reload, search, cross-outline search, mirrors/backlinks/tags, history restore, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, structured status, bulk selection, drag-and-drop, Markdown/OPML import, token editor, reminder toast, E2E encryption lock/unlock/recovery, OAuth sign-in/revoke, background all-outline sync, hidden-outline restore and delete-everywhere |
 | 📊 `pnpm bench` | Gates on 100k-node outlines: load **≤ 1.5 s**, flatten **≤ 300 ms**, collapse **≤ 5 ms**, search **≤ 100 ms**, RSS **≤ 500 MB**; `pnpm bench:10k` runs the same gates in CI |
 | 🦀 Rust tests | Framed logs, path validation, URL/method validation, keychain roundtrip and settings/sync state |
 
@@ -197,13 +211,13 @@ docs/plan.md             architecture, budgets, milestones and known limits
 
 ## 🏁 Status and limits
 
-v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content and **M7** organization/search/data maintenance are complete. Three planned milestones remain (details in [`docs/plan.md`](docs/plan.md)):
+v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance and **M8** sync/security/release are implemented (M8 deployment/CI pending approval). Planned milestones remain (details in [`docs/plan.md`](docs/plan.md)):
 
-- 🚀 **M8 Sync, security & release** — Cloudflare deployment, multi-user OAuth, E2E encryption, remote outline lifecycle, background sync, platform validation and installers.
+- 🚀 **M8 Sync, security & release** — **implemented, not yet deployed**: Worker multi-user OAuth/D1 tokens, E2E encryption, background all-outline sync, remote delete/restore, Windows MSI/NSIS bundles produced locally. Remaining: real Cloudflare deployment, CI execution, cross-platform native validation.
 - 🔌 **M9 Local MCP server (read-only)** — standalone stdio MCP sidecar for all local outlines (tools/resources) and setup snippets for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi.
 - ✍️ **M10 MCP writes, live bridge & distribution** — opt-in safe write tools, single-writer lock + authenticated app bridge, recoverable edits, packaged sidecar and per-client config generation.
 
-> ⚠️ **Known limits:** sync is single-user with one personal token and only auto-pushes the open outline; remote outline deletion is not propagated; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission (missed reminders are not replayed yet); relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; remote/tombstone cleanup is manual in Settings; Linux/macOS native behavior is compile-tested only; the MCP server is planned for M9–M10 and is not built yet; see [`docs/plan.md`](docs/plan.md) for the full risk list.
+> ⚠️ **Known limits:** actual Cloudflare deployment, D1/OAuth secrets and CI execution are pending; end-to-end encryption protects new/blobs written after enabling (legacy plaintext objects are not automatically re-encrypted), and losing both passphrase and recovery key loses remote data; remote delete removes keys immediately and has no manifest tombstones (a device with a local copy can re-upload); only the open outline has a live sync engine while idle outlines sync sequentially in the background; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission (missed reminders are not replayed yet); relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; remote/tombstone cleanup is manual in Settings; Windows installer built unsigned, macOS/Linux native behavior is compile-tested only; the MCP server is planned for M9–M10 and is not built yet; see [`docs/plan.md`](docs/plan.md) for the full risk list.
 
 <div align="center">
 

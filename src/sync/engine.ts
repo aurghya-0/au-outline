@@ -204,6 +204,18 @@ function recordFromVV(vv: VersionVector): Record<string, number> {
   return out;
 }
 
+/** Delete all remote objects for an outline; falls back to listing/deleting when the endpoint lacks bulk delete. */
+export async function deleteRemoteOutline(endpoint: SyncEndpoint, outlineId: string): Promise<number> {
+  if (endpoint.deleteOutline) return endpoint.deleteOutline(outlineId);
+  const entries = await endpoint.list(`o/${outlineId}/`);
+  let deleted = 0;
+  for (const entry of entries) {
+    await endpoint.delete(entry.key);
+    deleted++;
+  }
+  return deleted;
+}
+
 /** Remote outline ids present on the server (keys under o/). */
 export async function listRemoteOutlineIds(endpoint: SyncEndpoint): Promise<string[]> {
   const entries = await endpoint.list("o/");

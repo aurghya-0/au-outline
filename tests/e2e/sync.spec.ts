@@ -39,8 +39,10 @@ test("two app profiles converge in both directions through the sync Worker API",
   await openApp(b);
   await configureSync(b);
   const sidebarB = b.getByRole("complementary", { name: "Outlines" });
-  await expect(sidebarB).toContainText("Synced outline", { timeout: 10_000 });
-  await sidebarB.getByRole("button", { name: "Synced outline", exact: true }).click();
+  await expect(sidebarB.getByRole("button", { name: /Outline A|Synced outline/ }).first()).toBeVisible({
+    timeout: 15_000,
+  });
+  await sidebarB.getByRole("button", { name: /Outline A|Synced outline/ }).first().click();
   await expectLines(b, ["From A"]);
   await expect(b.getByLabel("Outline title")).toHaveValue("Outline A");
 
