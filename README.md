@@ -197,11 +197,13 @@ docs/plan.md             architecture, budgets, milestones and known limits
 
 ## 🏁 Status and limits
 
-v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content and **M7** organization/search/data maintenance are complete. One planned milestone remains (details in [`docs/plan.md`](docs/plan.md)):
+v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content and **M7** organization/search/data maintenance are complete. Three planned milestones remain (details in [`docs/plan.md`](docs/plan.md)):
 
 - 🚀 **M8 Sync, security & release** — Cloudflare deployment, multi-user OAuth, E2E encryption, remote outline lifecycle, background sync, platform validation and installers.
+- 🔌 **M9 Local MCP server (read-only)** — standalone stdio MCP sidecar for all local outlines (tools/resources) and setup snippets for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi.
+- ✍️ **M10 MCP writes, live bridge & distribution** — opt-in safe write tools, single-writer lock + authenticated app bridge, recoverable edits, packaged sidecar and per-client config generation.
 
-> ⚠️ **Known limits:** sync is single-user with one personal token and only auto-pushes the open outline; remote outline deletion is not propagated; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission (missed reminders are not replayed yet); relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; remote/tombstone cleanup is manual in Settings; Linux/macOS native behavior is compile-tested only; see [`docs/plan.md`](docs/plan.md) for the full risk list.
+> ⚠️ **Known limits:** sync is single-user with one personal token and only auto-pushes the open outline; remote outline deletion is not propagated; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission (missed reminders are not replayed yet); relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; remote/tombstone cleanup is manual in Settings; Linux/macOS native behavior is compile-tested only; the MCP server is planned for M9–M10 and is not built yet; see [`docs/plan.md`](docs/plan.md) for the full risk list.
 
 <div align="center">
 
