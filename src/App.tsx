@@ -1078,7 +1078,8 @@ export default function App() {
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
+      // Revoking synchronously can cancel the download in Chromium-based webviews.
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
     }
   }, [pushToast]);
 
