@@ -5,6 +5,7 @@ import { clampOffset } from "../model/diff";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 import { RichText } from "./RichText";
+import { RowStatusControls } from "./RowStatusControls";
 import { TaskCheckbox } from "./TaskCheckbox";
 
 interface NodePageHeaderProps {
@@ -15,6 +16,7 @@ interface NodePageHeaderProps {
   onEnter: () => void;
   onZoomOut: () => void;
   onDeleteRoot: () => void;
+  onTagClick: (tag: string) => void;
 }
 
 export function NodePageHeader({
@@ -25,6 +27,7 @@ export function NodePageHeader({
   onEnter,
   onZoomOut,
   onDeleteRoot,
+  onTagClick,
 }: NodePageHeaderProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   useSyncExternalStore(subscribe, () => store.revision());
@@ -62,7 +65,9 @@ export function NodePageHeader({
           onEnter={onEnter}
           onZoomOut={onZoomOut}
           onDeleteRoot={onDeleteRoot}
+          onTagClick={onTagClick}
         />
+        <RowStatusControls store={store} id={rootId} />
       </div>
     </div>
   );
@@ -74,12 +79,14 @@ function NodePageTitle({
   onEnter,
   onZoomOut,
   onDeleteRoot,
+  onTagClick,
 }: {
   store: OutlineStore;
   id: NodeId;
   onEnter: () => void;
   onZoomOut: () => void;
   onDeleteRoot: () => void;
+  onTagClick: (tag: string) => void;
 }) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
@@ -197,6 +204,7 @@ function NodePageTitle({
             <RichText
               text={displayText}
               sourceOffset={checkbox ? checkbox.bodyStart : 0}
+              onTagClick={onTagClick}
             />
           </span>
         ) : (

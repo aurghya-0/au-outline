@@ -107,7 +107,7 @@ export function createOutlineMcpServer(service: OutlineService, options: McpServ
     {
       title: "Get outline",
       description:
-        "Read outline rows in document order (expanded, no UI collapse/zoom) with node id, parent, depth, rank, text and todo status. Paginated with an opaque cursor; default limit 200, max 1000, response byte cap 256 KiB by default. Optional rootId returns one subtree; maxDepth limits relative depth.",
+        "Read outline rows in document order (expanded, no UI collapse/zoom) with node id, parent, depth, rank, text, progress (todo/doing/done) and horizon (now/later). Paginated with an opaque cursor; default limit 200, max 1000, response byte cap 256 KiB by default. Optional rootId returns one subtree; maxDepth limits relative depth.",
       inputSchema: {
         outlineId: z.string().describe("Outline id from list_outlines"),
         rootId: z.string().optional().describe("Optional subtree root node id"),
@@ -126,7 +126,7 @@ export function createOutlineMcpServer(service: OutlineService, options: McpServ
     {
       title: "Get node",
       description:
-        "Read one node's text, tags, ancestors, direct children and same-outline backlinks. Returns structured node_not_found when the id is missing in the outlined state.",
+        "Read one node's text, progress, horizon, tags, ancestors, direct children and same-outline backlinks. Returns structured node_not_found when the id is missing in the outlined state.",
       inputSchema: {
         outlineId: z.string().describe("Outline id"),
         nodeId: z.string().describe("Node id"),

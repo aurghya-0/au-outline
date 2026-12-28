@@ -343,34 +343,12 @@ body {
   border-right: 1px solid var(--border);
 }
 
-.sidebar-masthead {
-  flex: none;
-  display: flex;
-  align-items: center;
-  padding: 18px 20px 14px;
-}
-
-.sidebar-emblem {
-  position: relative;
-  flex: none;
-  width: 14px;
-  height: 14px;
-  border: 1.5px solid var(--accent);
-}
-
-.sidebar-emblem::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  background: var(--accent);
-}
-
 .new-outline {
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 14px 18px;
+  margin: 14px 14px 18px;
   padding: 9px 10px;
   font: inherit;
   font-size: 10px;
@@ -878,6 +856,24 @@ body {
   z-index: 3;
 }
 
+.hierarchy-path {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.hierarchy-path path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1;
+  stroke-opacity: 0.5;
+  shape-rendering: crispEdges;
+}
+
 .row:hover {
   background: var(--row-hover);
 }
@@ -1132,6 +1128,35 @@ body {
   background: var(--accent-wash);
 }
 
+.tag-ref {
+  display: inline-block;
+  padding: 0 4px;
+  border: none;
+  border-radius: 2px;
+  font-family: var(--font-ui);
+  font-size: 0.82em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1.35;
+  vertical-align: baseline;
+  color: var(--accent-strong);
+  background: var(--accent-wash);
+}
+
+button.tag-ref {
+  cursor: pointer;
+  transition: box-shadow 120ms ease, background-color 120ms ease;
+}
+
+button.tag-ref:hover {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+button.tag-ref:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .row-text a {
   cursor: pointer;
 }
@@ -1173,6 +1198,91 @@ body {
 
 .row-textarea:focus {
   outline: none;
+}
+
+/* ---- status chips ------------------------------------------------------- */
+
+.row-status {
+  flex: none;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding-top: 3px;
+}
+
+.row:hover .row-status,
+.row.focused .row-status,
+.row:focus-within .row-status,
+.row-status.has-value,
+.node-page-header .row-status {
+  display: flex;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 19px;
+  padding: 0 5px;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.status-chip:hover {
+  color: var(--fg);
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+.status-chip:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.status-chip.progress-unset,
+.status-chip.horizon-unset {
+  border-style: dashed;
+  opacity: 0.72;
+}
+
+.status-chip.progress-todo {
+  color: var(--fg);
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+.status-chip.progress-doing {
+  color: var(--accent-strong);
+  background: var(--accent-wash);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+
+.status-chip.progress-done {
+  color: var(--bg);
+  background: var(--fg);
+  border-color: var(--fg);
+}
+
+.status-chip.horizon-now {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.status-chip.horizon-later {
+  color: var(--muted);
+  background: var(--surface-muted);
+  border-color: var(--border-strong);
 }
 
 /* ---- checkboxes --------------------------------------------------------- */
@@ -2337,21 +2447,8 @@ kbd {
     grid-template-columns: 164px minmax(0, 1fr);
   }
 
-  .sidebar-masthead {
-    padding: 14px 12px 10px;
-  }
-
-  .sidebar-emblem {
-    width: 12px;
-    height: 12px;
-  }
-
-  .sidebar-emblem::after {
-    inset: 2px;
-  }
-
   .new-outline {
-    margin: 0 8px 12px;
+    margin: 10px 8px 12px;
     padding: 7px 8px;
     gap: 6px;
     font-size: 9px;

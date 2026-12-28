@@ -47,10 +47,13 @@ the blob format reserves room for it; no app name beyond the repo name.
 | Settings | Full-screen sectioned view (`Sync`, `Encryption`, `MCP server`, `Maintenance`) with left nav; only the active panel is mounted/scrollable; Back/Esc and focus trap preserve prior behavior | Avoids an endlessly scrolling modal; each task has its own focused screen; responsive horizontal nav on narrow windows | Stacked scrolling modal, multiple modal pages |
 | Windows installer lifecycle | NSIS `installerHooks` (`NSIS_HOOK_PREINSTALL`/`PREUNINSTALL`) and WiX fragment custom action (`KillMcpSidecar` before `InstallValidate`) stop `au-outline-mcp.exe` before replacing/removing files | MCP clients can keep the stdio sidecar alive independently of the desktop app, locking the exe; killing it makes updates/uninstalls reliable | Renaming locked binaries, requiring clients to close MCP sessions manually |
 | Math rendering | MathJax 3 (`mathjax-full` source modules, `liteAdaptor`, TeX→SVG, `html` package excluded + SVG sanitization), lazy dynamic import and cache | Self-contained offline SVG under the Tauri CSP with no network/font fetch; lazy chunk keeps startup unaffected | KaTeX/remote CDN (user asked MathJax; offline requirement) |
-| Task checkboxes | Leading Markdown `[ ]` / `[x]` markers in node text render as square checkboxes on idle rows, page titles and the focused editor; the editor shows only the task body while checkboxes stay clickable/visible and typing a leading `[ ] ` converts live; click or `Ctrl/Cmd+Shift+Enter` toggles by minimal text splice (prefixes `[ ]` when absent); checked rows are muted/struck | User rejected the tri-state todo status cycle as visually noisy and requires checkboxes to remain visible while editing; text markers keep CRDT sync, undo, history, search, import/export and MCP text tools; no extra map/schema; old snapshots retain the ignored legacy `status` map (no silent data loss) | Boolean CRDT map + new MCP mutation (status cycle already existed and was removed) |
+| Task checkboxes | Leading Markdown `[ ]` / `[x]` markers in node text render as square checkboxes on idle rows, page titles and the focused editor; the editor shows only the task body while checkboxes stay clickable/visible and typing a leading `[ ] ` converts live; click or `Ctrl/Cmd+Shift+Enter` toggles by minimal text splice (prefixes `[ ]` when absent); checked rows are muted/struck | User rejected the glyph-based tri-state todo status control as visually noisy and requires checkboxes to remain visible while editing; text markers keep CRDT sync, undo, history, search, import/export and MCP text tools; no extra map/schema | Boolean CRDT map + new MCP mutation |
+| Progress/horizon chips | Optional CRDT maps `progress` (`todo` / `doing` / `done`) and `horizon` (`now` / `later`); compact text chips on rows and page titles cycle on click (unset → next → … → unset), are hidden until row hover/focus when unset and always visible once set; undoable; exposed in MCP reads | Restores clickable TODO/DOING/DONE plus NOW/LATER without the noisy glyph/placeholder control; separate maps keep both axes independent for the planned kanban board; no extra text pollution | Embedding status words in node text, single combined status enum (loses independent progress/horizon), always-visible chips for every unset row |
+| Hierarchy banking line | SVG overlay inside the outline canvas connects the focused row's bullet upward through rendered ancestors to its top-level root ancestor with a 1px accent stair-step line; recomputed on focus, virtualizer range, scroll and resize; hidden during search/drag | Makes the focused row's place in a deep hierarchy obvious without changing indentation or adding breadcrumbs to the writing surface; keeps DOM rows untouched and pointer-events off | CSS-only indent guides that vanish on row backgrounds, permanent rail lines on every row, breadcrumb duplication |
 | Row controls / banking motion | Drag handles bank in from the left on hover/focus, controls get paper-well hover/active backing, collapse chevrons rotate 90°, and dragged rows lift/bank (translate + subtle rotate + shadow); reduced-motion collapses transitions | Makes drag/collapse affordances legible without adding chrome; the tilt/lift communicates dragged state and row controls feel physically attached to the ruled page | Static icon swap, text buttons, always-visible handle clutter |
+| Inline tags | `#tag` tokens are parsed alongside rich text, rendered as clickable accent-wash chip buttons on idle rows and page titles (never inside code/math/URL fragments), and clicking filters search with `tag:<name>`; focused rows keep raw source | Makes the existing tag parser/filter/tag-chip bar discoverable and actionable on the writing surface; keeps plain text as the CRDT source; `#today` stays a tag instead of a date | Separate tag CRDT map, tag-editing widget per row, suppressing tags inside Markdown |
 | Theme palettes | Four complete token families (`blue`, `grey`, `red` default, `purple`) selected via `data-palette`, combined with `data-theme` light/dark (8 palettes total); persisted as `palette` in `settings.json`; all palette tokens defined in `src/styles.css`, switchable from sidebar footer and Settings → Appearance; minimum contrast 5.10:1 | User asked for blue/grey/red/purple themes in both modes; full palette tinting (paper, ink, rules, rows, semantic marks) feels like a real theme instead of a single accent swap; red preserves the existing identity | Accent-only swap on shared bone/charcoal tokens, CSS filters |
-| Sidebar redesign | "Index ledger": compact emblem only (no program name in sidebar), ink-filled New outline button, Index header with zero-padded count, numbered outline entries in prose face, selected paper band + accent-tinted ring, hover/focus delete control, bottom palette footer with split light/dark swatches; responsive 164px compact mode | Replaces the plain wordmark/underline/list with a legible index that matches the ruled-page world and puts the new palette control where outlines live; user asked to remove the sidebar program name | Keeping old square-detent list, moving outline list into a modal |
+| Sidebar redesign | "Index ledger": no masthead icon or program wordmark, ink-filled New outline button, Index header with zero-padded count, numbered outline entries in prose face, selected paper band + accent-tinted ring, hover/focus delete control, bottom palette footer with split light/dark swatches; responsive 164px compact mode | Replaces the plain wordmark/underline/list with a legible index that matches the ruled-page world and puts the new palette control where outlines live; user asked to remove the sidebar program name and top icon | Keeping old square-detent list, moving outline list into a modal |
 | Visual direction | "Reference-setting ruled page": paper, ink and one rubric accent in four tonal families (blue/grey/red/purple, each light/dark), serif prose rows/titles (system Sitka/Charter stack) with system-sans chrome, index-ledger sidebar, hairline left rail, bracket focus marks, authored SVG icons, square checkboxes; see `PRODUCT.md` and `DESIGN.md` | Writing-first identity for an Operate-mode tool; the rail, focus brackets and numbered sidebar index are the signature moves; all palettes derive from the desk scene | Default neutral Workflowy-like chrome, color-handled dashboard look |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
 | Export dialog | `tauri-plugin-dialog` save dialog + `write_text_file`; browser fallback uses a Blob download | Native save path with filters; same button works in Playwright | Hard-coded Downloads path |
@@ -596,7 +599,7 @@ src/
   history.ts(+test)        local frontier checkpoints, bounded history file, forkAt preview, revertTo restore helper
   model/tags.ts(+test), model/refs.ts(+test) inline #tag and ((nodeId|alias)) node-reference parsers
   startup.ts               deduplicated startup stage marks
-  model/                   types, id, ranks, diff, state, flatten(+flags), clipboard(+OPML), checkbox(+test), highlight(+test), dateNames, markdown(+test), richText(+test), importers(+test), reminders(+test), tests
+  model/                   types, id, ranks, diff, state, flatten(+flags), status(+test), clipboard(+OPML), checkbox(+test), highlight(+test), dateNames, markdown(+test), richText(+test), importers(+test), reminders(+test), tests
   store/
     outlineStore.ts        LoroDoc + OutlineState mirror + versioned subscriptions + row cache + mutations + revealNode/textHandles + checkbox toggles + bulk/grouped ops + dropNodes
     outlineStore.test.ts   editing semantics, ranks, undo, persistence round-trip, reveal, text notifications
@@ -619,12 +622,13 @@ src/
   mathjax.ts, mathjaxEngine.ts(+test) lazy MathJax TeX-to-SVG renderer, cache and sanitization
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
-    Sidebar.tsx            index ledger: masthead, new/select/delete outlines, numbered entries, palette footer
-    OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/token clicks, checkbox toggles, multi-row selection, drag-drop, reminder scan, empty state
-    NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering, page-level keyboard shortcuts
+    Sidebar.tsx            index ledger: no masthead icon, new/select/delete outlines, numbered entries, palette footer
+    OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/tag/token clicks, checkbox toggles, progress/horizon chips, hierarchy banking line, multi-row selection, drag-drop, reminder scan, empty state
+    NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering/tags/status chips, page-level keyboard shortcuts
     MathJax.tsx            lazy inline/display MathJax SVG component
-    RichText.tsx           inline markdown + semantic highlight + math renderer, safe links, editable token pills
+    RichText.tsx           inline markdown + clickable #tag chips + semantic highlight + math renderer, safe links, editable token pills
     TaskCheckbox.tsx       square Markdown checkbox control
+    RowStatusControls.tsx  clickable progress (TODO/DOING/DONE) and horizon (NOW/LATER) chips
     Icon.tsx               authored 16px stroke SVG icon set
     TokenEditor.tsx        date/time/reminder click-to-edit dialog
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
@@ -644,6 +648,7 @@ tests/e2e/guardrails.spec.ts   invalid sync URL, synced-outline deletion, narrow
 tests/e2e/m6.spec.ts       inline markdown/rich text + raw focus, checkbox tasks/undo/reload/bulk, multi-row bulk ops, drag-drop, Markdown/OPML import, token editor, reminder toast
 tests/e2e/math.spec.ts     inline/display MathJax rendering on blurred rows, raw focused TeX
 tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlinks/tags, history preview/restore
+tests/e2e/outline-system.spec.ts hierarchy banking line, clickable inline tags, progress/horizon cycles, no sidebar masthead
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + in-memory R2 fake (Playwright + Tauri smoke)
 sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, src/fake-d1.ts, schema.sql, wrangler.toml
@@ -683,7 +688,7 @@ stays a plain textarea; rendering work stays on non-focused visible rows).
 M6 is implemented; see the milestone row for verification evidence. Design choices
 recorded during implementation: rich text is plain Markdown source rendered as
 styled runs (no formatted-span CRDT); selection is one contiguous visible range;
-task checkboxes are leading `[ ]` / `[x]` Markdown markers in node text (the earlier tri-state structured status map was removed at user request);
+task checkboxes are leading `[ ]` / `[x]` Markdown markers in node text (the earlier glyph-based tri-state structured status map was removed at user request); clickable progress/horizon chips were later added as separate optional CRDT maps (`progress`, `horizon`; see Decisions), with inline clickable `#tag` chips and the focused-node hierarchy banking line in `OutlineView`;
 reminders fire while the app is open (60 s due grace window, in-app toast plus Web
 Notification when permission is already granted); recurrence is stateless from the
 start token with optional finite `xN`; import is capped at 5 MB / 100k nodes / depth
@@ -721,6 +726,18 @@ start token with optional finite `xN`; import is capped at 5 MB / 100k nodes / d
   toggles use one grouped undo. Replaces the earlier tri-state structured `status`
   map, status-cycle button, `status:` search filters, semantic status tokens and
   MCP `set_node_status` tool (removed as visually noisy).
+- **Progress/horizon chips and kanban plan**: optional separate CRDT maps store
+  `progress: todo | doing | done` and `horizon: now | later`; compact text chips on
+  rows and page titles cycle on click (unset → next → unset), appear on row hover/focus
+  when unset, stay visible when set, and undo via Loro. A kanban view grouping all
+  nodes by progress (`TODO`/`DOING`/`DONE`) or horizon (`NOW`/`LATER`) is explicitly
+  planned for later and is not implemented yet.
+- **Inline tag chips**: idle rows and page titles render `#tag` tokens as clickable
+  accent-wash chips that open `tag:<name>` search; focused rows keep raw text; tags in
+  code/math/URLs stay literal.
+- **Hierarchy banking line**: `OutlineView` draws an SVG stair-step line from the
+  focused row's bullet up through its rendered ancestor bullets to the top-level
+  ancestor, recalculated on focus, virtualization, scroll and resize.
 - **Row control motion**: drag handles bank into place on hover/focus, controls get
   hover/active paper-well backing, collapse chevrons animate rotation, and dragged
   rows bank/lift above siblings; transitions honor reduced motion.
@@ -880,7 +897,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   - `v0.1.0` — M10 MCP reads/writes foundation and first Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage artifacts with `SHA256SUMS.txt`.
   - `v0.1.1` — light/dark theme switch (persisted `theme` setting, OS color-scheme default) plus CI/E2E stabilization; same asset matrix.
   - `v0.1.2` (tag `v0.1.2`, commit `9f8b47f7`) — node pages with hash routes/deep links/browser back and editable breadcrumb/title headers, MathJax inline/display rendering, optional status placeholders revealed on row hover/focus, full-screen sectioned Settings (Sync, Encryption, MCP server, Maintenance), and Windows installer sidecar shutdown hooks; same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2`). The hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/component ref) stop a running `au-outline-mcp.exe` before file replacement/uninstall; local MSI table inspection confirmed `KillMcpSidecar` in `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
-  - Post-v0.1.2 working tree (unreleased) — replaced the structured todo-status cycle (`status` map, button, shortcut, `status:` filter, semantic status tokens, MCP `set_node_status`) with Markdown `[ ]`/`[x]` checkboxes that stay visible while editing (body-only textarea, live `[ ] ` conversion, page-title editing support); redesigned the UI around the reference-setting ruled-page world (paper/ink/accent tokens, serif prose, hairline rail, focus brackets, authored SVG icons, square checkboxes); added banking motion/backing for row drag handles, collapse chevrons and drag lift; redesigned the sidebar as an index ledger with palette footer; added blue/grey/red/purple palettes in light/dark (8 total) with Settings → Appearance; added `PRODUCT.md` and `DESIGN.md`.
+  - Post-v0.1.2 working tree (unreleased) — replaced the old glyph-based todo-status control with Markdown `[ ]`/`[x]` checkboxes that stay visible while editing (body-only textarea, live `[ ] ` conversion, page-title editing support); added separate optional `progress`/`horizon` CRDT maps with clickable TODO/DOING/DONE and NOW/LATER chips on rows/page titles, inline clickable `#tag` chips, and a focused-node hierarchy banking line; removed the sidebar masthead icon; redesigned the UI around the reference-setting ruled-page world (paper/ink/accent tokens, serif prose, hairline rail, focus brackets, authored SVG icons, square checkboxes); added banking motion/backing for row drag handles, collapse chevrons and drag lift; redesigned the sidebar as an index ledger with palette footer; added blue/grey/red/purple palettes in light/dark (8 total) with Settings → Appearance; added `PRODUCT.md` and `DESIGN.md`.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1113,7 +1130,7 @@ MCP server is local stdio only.
   substring matches; store `revealNode` expands ancestors/leaves unrelated zoom and
   text-change subscriber notifications.
 - **Highlighting (Vitest, `src/model/highlight.test.ts`)** — table-driven relative/weekday/ISO/month dates (+ invalid/leap), 24h/12h/time ranges, reminders (date/time combinations, invalid, spacing), overlap order, URL/email exclusions, and todo words remaining plain; tokenizer cost ~0.008 ms/row measured locally.
-- **M6 additions (Vitest, 19 files / 156 tests; current full suite 253 tests / 34 files)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), checkbox parse/split/toggle + Markdown task-list round-trip, importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), checkbox toggles + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), reminder/tag search filters, locale-aware highlight names.
+- **M6 additions (Vitest, 19 files / 156 tests; current full suite 258 tests / 35 files)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), checkbox parse/split/toggle + Markdown task-list round-trip, importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), checkbox toggles + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), reminder/tag search filters, locale-aware highlight names.
 - **M7 additions (Vitest, 22 files / 167 tests)** — cross-outline lazy index/rebuild/live refresh/tag+reminder filters; #tag and node-ref parsers; history checkpoints (preview, undoable restore, dedupe/cap/corrupt); store tombstone GC + cross-replica convergence; Worker DELETE; sync prune blocked when a device frontier is ahead and allowed when covered; mirror/tag/backlink markup in markdown/rich text.
 - **M8 additions (Vitest, 25 files / 182 tests)** — sync crypto (XChaCha20-Poly1305, tamper/wrong-key, legacy pass-through, passphrase re-wrap, recovery import, encrypted two-device sync + encrypted snapshot hash); Worker D1 tokens/scoping/revoke/admin, GitHub OAuth device flow with fake provider, bad OAuth state, unconfigured OAuth, optional CORS, delete-outline; OAuth client helpers; BackgroundSync push/pull/title update, per-outline error isolation, persistence, locked-endpoint skip; remote delete helper.
 - **M8 E2E (Playwright, 4 new tests)** — two-device encrypted setup/lock/unlock/reload/recovery decrypt; GitHub OAuth sign-in/token storage/revoke; background sync of an idle outline + title update on second device; hidden remote restore and delete-everywhere. Existing sync/guardrails tests updated for auto-updated discovered titles.
@@ -1135,7 +1152,11 @@ MCP server is local stdio only.
   round-trips; inline/display TeX parsing, currency/escaped-dollar handling and semantic
   suppression inside math; MathJax TeX-to-SVG conversion and unsafe output stripping;
   children-only page flatten and store row-cache patches (collapse/insert/remove).
-- **E2E (Playwright vs Vite, 60 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **Post-v0.1.2 outline features (Vitest, 35 files / 258 tests)** — progress/horizon
+  status cycles, invalid-value rejection, undo grouping and snapshot persistence;
+  rich-text `#tag` splitting and source offsets (`#today` stays a tag; tags stay
+  literal inside code/math).
+- **E2E (Playwright vs Vite, 64 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1152,7 +1173,10 @@ MCP server is local stdio only.
   MathJax inline/display SVG
   rendering on blurred rows and page titles with raw focused TeX; node pages with
   breadcrumb/title editing, deep-link reload and browser back; full-screen Settings
-  navigation tabs and section-specific actions. Workflows/interactions/
+  navigation tabs and section-specific actions; outline-system spec verifies no
+  sidebar masthead icon, the focused hierarchy banking line through ancestors,
+  clickable inline tags opening tag search, and clickable progress/horizon cycle
+  chips with undo/reload persistence. Workflows/interactions/
   guardrails specs add: immediate reload persistence, empty-state Enter, title Enter,
   empty-indent Enter, multi-outline switch/delete/rename/rapid switch, search across
   switches and pending edits, paste/trailing newlines/empty-row subtree fill + undo,

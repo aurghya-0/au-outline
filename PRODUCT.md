@@ -24,19 +24,23 @@ An outline editor that keeps the linear keyboard editing model instant while add
 
 ## Operating Context
 
-Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux builds produced in CI. Users keep multiple outlines in a numbered sidebar index with a palette footer, write nested bullets, use inline Markdown, semantic date/time/reminder highlighting, MathJax math, tags, mirrors, history checkpoints, full-text search, and a focused node-page view. Four palettes (blue, grey, red, purple), each with light and dark modes, are available from the sidebar footer and Settings Appearance. Coding agents use the MCP sidecar through an authenticated loopback bridge when the app is open, or standalone under a per-outline lock when closed.
+Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux builds produced in CI. Users keep multiple outlines in a compact numbered sidebar index with a palette footer (no masthead icon or program name), write nested bullets, use inline Markdown, semantic date/time/reminder highlighting, MathJax math, inline clickable `#tags`, optional clickable progress/horizon status chips, mirrors, history checkpoints, full-text search, and a focused node-page view with a hierarchy banking line up to the root ancestor. Four palettes (blue, grey, red, purple), each with light and dark modes, are available from the sidebar footer and Settings Appearance. Coding agents use the MCP sidecar through an authenticated loopback bridge when the app is open, or standalone under a per-outline lock when closed.
 
 ## Capabilities and Constraints
 
 - Virtualized outline rows; 100k-node load/search/collapse memory and latency budgets are tested gates.
 - One focused `<textarea>` per outline, with raw Markdown while focused and rendered inline Markdown/MathJax on idle rows (task checkboxes remain rendered controls beside the focused editor).
-- Markdown checkboxes (`[ ]` / `[x]` at the start of a row) are supported: click or press `Ctrl/Cmd+Shift+Enter` to toggle, with undo and persistence through the existing Loro document. Checkboxes stay visible and clickable while a row or page title is being edited; the editor shows only the task body, and typing a leading `[ ] ` converts a plain row live. The earlier tri-state todo status cycle (`todo` / `doing` / `done`) was removed at user request.
+- Markdown checkboxes (`[ ]` / `[x]` at the start of a row) are supported: click or press `Ctrl/Cmd+Shift+Enter` to toggle, with undo and persistence through the existing Loro document. Checkboxes stay visible and clickable while a row or page title is being edited; the editor shows only the task body, and typing a leading `[ ] ` converts a plain row live.
+- Progress (`TODO`, `DOING`, `DONE`) and horizon (`NOW`, `LATER`) are optional structured CRDT status maps. Rows and page titles show compact clickable chips that cycle on click (unset → next → … → unset), stay visible when set, and support undo; a kanban board grouped by progress or horizon is explicitly planned for later, not yet implemented.
+- Inline `#tags` render as clickable chips on idle rows and page titles; clicking filters search with `tag:<name>`. Tagged rows also list tag chips in the focused links bar, and search/MCP read tags.
+- A thin accent hierarchy banking line connects the focused row upward through its ancestors to its top-level parent, making nested relationships legible while editing.
+- The earlier glyph-based tri-state todo status control was removed at user request and is not coming back; the new progress/horizon cycles are text chips, not status glyphs.
 - Reminders, structured search, sync, MCP reads/writes, history, import/export, and the four light/dark palettes are existing product scope and must keep working.
 - No real-time multiplayer, web/mobile clients, plugins, attachments, or arbitrary filesystem/terminal tools.
 
 ## Brand Commitments
 
-The product name is `au-outline`. The repo ships a simple banner at `docs/assets/banner.svg`; there is no established logo system, typography, or color identity. The current visual language is a neutral Workflowy-like desktop utility. The product voice is direct, lowercase, separator-light, and practical.
+The product name is `au-outline`. The repo ships a simple banner at `docs/assets/banner.svg`; there is no established logo system. The visual language is the ruled-page study desk (`DESIGN.md`): paper/ink tones, one rubric accent and four light/dark palettes, serif prose and tracked UI chrome, with no sidebar masthead icon or wordmark. The product voice is direct, lowercase, separator-light, and practical.
 
 ## Evidence on Hand
 

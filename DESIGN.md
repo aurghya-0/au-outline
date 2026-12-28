@@ -126,7 +126,7 @@ Prose `"Sitka Text", Charter, "Iowan Old Style", Georgia, serif`; UI `"Segoe UI 
 
 ## Layout
 
-`252px` sidebar (emblem-only, New outline, Index + count, numbered list, palette footer) + main with full-width bottom status. Writing column max `920px`, `12px` left padding + 1px rail; Settings fixed full-screen (`220px` nav + `720px` panel); modals 460px (search 680px, history 780px). At 760px: sidebar 164px, topbar wraps, Settings nav horizontal, rows 15px, titles 24px; verified at 480px.
+`252px` sidebar (no masthead icon or wordmark, New outline, Index + count, numbered list, palette footer) + main with full-width bottom status. Writing column max `920px`, `12px` left padding + 1px rail; Settings fixed full-screen (`220px` nav + `720px` panel); modals 460px (search 680px, history 780px). At 760px: sidebar 164px, topbar wraps, Settings nav horizontal, rows 15px, titles 24px; verified at 480px.
 
 ## Elevation & Depth
 
@@ -136,12 +136,13 @@ Flat: paper tones (`--bg`, `--surface`, `--surface-muted`) and 1px rules separat
 
 ## Shapes
 
-`0px` on rows, sidebar items, modal sheets, history panes and Settings nav; `2px` on buttons, inputs, tags, checkboxes, palette buttons and token highlights; `50%` only on the 5px bullet dot. Emblem 14px square (1.5px accent border + inset fill); focused row uses 5px-wide open 1px accent brackets; `:focus-visible` 2px accent outline offset 2px; inputs use a bottom accent rule.
+`0px` on rows, sidebar items, modal sheets, history panes and Settings nav; `2px` on buttons, inputs, tags, checkboxes, status chips, palette buttons and token highlights; `50%` only on the 5px bullet dot. Focused row uses 5px-wide open 1px accent brackets; `:focus-visible` 2px accent outline offset 2px; inputs use a bottom accent rule.
 
 ## Components
 
-- **Sidebar/topbar:** `--surface-muted` ledger with 1px right rule, 14px emblem only, 10px uppercase ink `New outline` (`9px 10px`, 2px radius, hover accent, active press 1px), `Index` + mono count, 8.5px mono index + 14px prose title entries; selected `--row-selected` band + inset accent ring + accent index; four 24px palette buttons with 14px split swatches. Title 19px prose; buttons 28px high, 10px uppercase 600, hover `--surface` + `--border`, active `--row-selected`, disabled 0.5.
-- **Rows/checkboxes:** 16px/1.55 prose, `3px 10px 3px 8px`; hover/focus/selected `--row-*`; focused rows get 1px accent brackets; 14×24 drag handle banks in (translateX -3→0, opacity 0→.72, accent while dragging); collapse chevron rotates 90°; 5px bullet dot; tools get 2px `--control-hover` well and active scale .92; drag lifts/tilts; drop lines 2px accent, drop-inside `--accent-wash`. Checkboxes 16px square, 2px radius, 1.5px `--check-border`; checked `--accent` + `--accent-contrast` check; completed rows mute + 1px strike; visible in idle rows, focused editors and titles (editor shows body only; leading `[ ] ` converts live; empty Backspace removes box); click or `Ctrl/Cmd+Shift+Enter`.
+- **Sidebar/topbar:** `--surface-muted` ledger with 1px right rule, no masthead icon or wordmark, 10px uppercase ink `New outline` (`9px 10px`, 2px radius, hover accent, active press 1px), `Index` + mono count, 8.5px mono index + 14px prose title entries; selected `--row-selected` band + inset accent ring + accent index; four 24px palette buttons with 14px split swatches. Title 19px prose; buttons 28px high, 10px uppercase 600, hover `--surface` + `--border`, active `--row-selected`, disabled 0.5.
+- **Rows/checkboxes:** 16px/1.55 prose, `3px 10px 3px 8px`; hover/focus/selected `--row-*`; focused rows get 1px accent brackets; 14×24 drag handle banks in (translateX -3→0, opacity 0→.72, accent while dragging); collapse chevron rotates 90°; 5px bullet dot; tools get 2px `--control-hover` well and active scale .92; drag lifts/tilts; drop lines 2px accent, drop-inside `--accent-wash`. A 1px accent SVG hierarchy line stair-steps from the focused row bullet up through rendered ancestor bullets to the top-level ancestor. Checkboxes 16px square, 2px radius, 1.5px `--check-border`; checked `--accent` + `--accent-contrast` check; completed rows mute + 1px strike; visible in idle rows, focused editors and titles (editor shows body only; leading `[ ] ` converts live; empty Backspace removes box); click or `Ctrl/Cmd+Shift+Enter`.
+- **Tags and status chips:** inline `#tag` tokens render as accent-wash 2px chips on idle rows and page titles; clicking filters search (`tag:<name>`), while focused rows keep raw text. Progress (`TODO`/`DOING`/`DONE`) and horizon (`NOW`/`LATER`) chips are 19px-high, 9px uppercase 600 with 2px radius at the row's right; unset chips are hidden until row hover/focus (dashed muted border), set values stay visible (TODO `--surface` outline, DOING `--accent-wash`/`--accent-strong`, DONE ink fill, NOW accent fill, LATER `--surface-muted`/`--muted`); click cycles and undo applies.
 - **Page/controls/overlays:** breadcrumb 10px uppercase; page title 30px prose + visible checkbox; primary button accent fill / `--accent-contrast`, hover `--accent-strong`, `7px 12px`, 10px uppercase 600; secondary transparent + 1px `--border-strong`; disabled .45–.5; inputs 13px UI (`7px 8px`, 1px rule, 2px radius, accent focus border). Modal `--surface`, 1px `--border-strong`, 0px radius, `22px 24px`, h2 23px prose; Settings nav active `--row-selected`/600 + 5px accent square; toast 0px `--surface` slip (`9px 10px`) led by 6px accent square, never a side bar. Inline code .86em mono; links `--accent-strong`; tokens .82em UI 500; MathJax SVG + mono source; authored 16px SVG icons.
 
 ## Do's and Don'ts
@@ -151,10 +152,10 @@ Flat: paper tones (`--bg`, `--surface`, `--surface-muted`) and 1px rules separat
 - **Do** keep rows/panels/modals square (`0px`), small controls `2px`, 1px rules.
 - **Do** keep writing serif and chrome tracked uppercase UI sans; mono for code/math/counts/keys.
 - **Do** keep checkboxes visible in idle rows, focused editors and titles with undo/persistence.
-- **Do** keep sidebar emblem-only (no program name), authored SVG icons, ≥4.5:1 contrast, reduced-motion.
+- **Do** keep the sidebar free of masthead icons/wordmark, use authored SVG icons, keep ≥4.5:1 contrast, and honor reduced-motion.
 ### Don't:
 - **Don't** paint accent across large backgrounds/body copy.
 - **Don't** add ambient shadows/rounded cards; only dragged rows lift and backdrop dims bare.
-- **Don't** add a sidebar program name or restore the tri-state todo cycle; tasks are `[ ]`/`[x]`.
+- **Don't** add a sidebar masthead icon or program name, or restore the removed glyph-based tri-state control; tasks are `[ ]`/`[x]` and progress/horizon use text chips.
 - **Don't** show raw checkbox markers in focused editors; show the box beside body-only editor.
 - **Don't** use heavier focus rings/glow or serif toolbar/UI-sans prose.

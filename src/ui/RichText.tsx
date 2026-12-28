@@ -24,10 +24,11 @@ interface RichTextProps {
   sourceOffset?: number;
   onTokenClick?: (token: RichTokenClick) => void;
   onMirrorClick?: (id: string) => void;
+  onTagClick?: (tag: string) => void;
   resolveMirror?: (id: string) => MirrorTarget | null;
 }
 
-export function RichText({ text, sourceOffset = 0, onTokenClick, onMirrorClick, resolveMirror }: RichTextProps) {
+export function RichText({ text, sourceOffset = 0, onTokenClick, onMirrorClick, onTagClick, resolveMirror }: RichTextProps) {
   const segments = useMemo(() => parseRichText(text), [text]);
   return (
     <>
@@ -56,6 +57,35 @@ export function RichText({ text, sourceOffset = 0, onTokenClick, onMirrorClick, 
             >
               {display}
             </button>
+          );
+        } else if (seg.tag && !seg.link) {
+          const tag = seg.tag;
+          node = onTagClick ? (
+            <button
+              type="button"
+              className="tag-ref"
+              title={`Filter by #${tag}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onTagClick(tag);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onTagClick(tag);
+                }
+              }}
+            >
+              {seg.text}
+            </button>
+          ) : (
+            <span className="tag-ref">{seg.text}</span>
           );
         } else if (seg.semanticClass && seg.semanticKind) {
           const kind = seg.semanticKind;

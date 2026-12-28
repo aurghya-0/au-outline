@@ -1,4 +1,6 @@
 import { compareSiblings } from "./ranks";
+import { parseHorizonStatus, parseProgressStatus } from "./status";
+import type { HorizonStatus, ProgressStatus } from "./status";
 import type { NodeId, NodeState } from "./types";
 
 /** Validate a node record coming out of the CRDT map (remote data is untrusted). */
@@ -17,6 +19,8 @@ export function parseNodeState(value: unknown): NodeState | null {
  */
 export class OutlineState {
   readonly nodes = new Map<NodeId, NodeState>();
+  readonly progress = new Map<NodeId, ProgressStatus>();
+  readonly horizon = new Map<NodeId, HorizonStatus>();
   private children = new Map<NodeId | null, NodeId[]>();
   private live = 0;
 
@@ -45,6 +49,20 @@ export class OutlineState {
       this.linkChild(id, next);
       this.live++;
     }
+  }
+
+  /** Apply a structured progress status from the CRDT `progress` map (undefined = unset). */
+  applyProgress(id: NodeId, raw: unknown): void {
+    const status = parseProgressStatus(raw);
+    if (status === null) this.progress.delete(id);
+    else this.progress.set(id, status);
+  }
+
+  /** Apply a structured horizon status from the CRDT `horizon` map (undefined = unset). */
+  applyHorizon(id: NodeId, raw: unknown): void {
+    const status = parseHorizonStatus(raw);
+    if (status === null) this.horizon.delete(id);
+    else this.horizon.set(id, status);
   }
 
   isLive(id: NodeId | null): boolean {

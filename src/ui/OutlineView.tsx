@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, MutableRefObject } from "react";
 import { parseCheckboxPrefix } from "../model/checkbox";
 import { SUBTREE_MIME } from "../model/clipboard";
@@ -22,6 +22,7 @@ import { RichText } from "./RichText";
 import type { MirrorTarget, RichTokenClick } from "./RichText";
 import { RowEditor } from "./RowEditor";
 import type { CaretRequest, EditorApi } from "./RowEditor";
+import { RowStatusControls } from "./RowStatusControls";
 import { TaskCheckbox } from "./TaskCheckbox";
 import { TokenEditor } from "./TokenEditor";
 
@@ -74,6 +75,7 @@ function RowText({
   onFocus,
   onTokenClick,
   onMirrorClick,
+  onTagClick,
   onToggleCheckbox,
   resolveMirror,
 }: {
@@ -82,6 +84,7 @@ function RowText({
   onFocus: (shiftKey: boolean) => void;
   onTokenClick: (token: RichTokenClick) => void;
   onMirrorClick: (id: NodeId) => void;
+  onTagClick: (tag: string) => void;
   onToggleCheckbox: (id: NodeId) => void;
   resolveMirror: (id: NodeId) => MirrorTarget | null;
 }) {
@@ -94,7 +97,7 @@ function RowText({
       data-checked={checkbox?.checked ? "true" : undefined}
       onMouseDown={(e) => {
         const target = e.target as HTMLElement | null;
-        if (target?.closest("a, button, .mirror-ref, .tok-clickable")) return;
+        if (target?.closest("a, button, .mirror-ref, .tok-clickable, .tag-ref")) return;
         e.preventDefault();
         onFocus(e.shiftKey);
       }}
@@ -108,6 +111,7 @@ function RowText({
           sourceOffset={checkbox ? checkbox.bodyStart : 0}
           onTokenClick={onTokenClick}
           onMirrorClick={onMirrorClick}
+          onTagClick={onTagClick}
           resolveMirror={resolveMirror}
         />
       </span>
@@ -135,6 +139,7 @@ export function OutlineView({
   const apiRef = useRef<EditorApi | null>(null);
   const columnRef = useRef<number | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
   const emptyRef = useRef<HTMLDivElement | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -153,6 +158,7 @@ export function OutlineView({
   const [dropTarget, setDropTarget] = useState<{ id: NodeId; position: DropPosition } | null>(null);
   const [backlinks, setBacklinks] = useState<Array<{ id: NodeId; text: string }>>([]);
   const [focusedTags, setFocusedTags] = useState<string[]>([]);
+  const [hierarchyPath, setHierarchyPath] = useState<string | null>(null);
 
   const rows = store.rows();
   let selectedIds: NodeId[] = [];
@@ -180,6 +186,81 @@ export function OutlineView({
         ? `search:${searchResults[index]?.id ?? index}`
         : (rows[index]?.id ?? index),
   });
+  const virtualKey = virtualizer
+    .getVirtualItems()
+    .map((vi) => vi.key)
+    .join("|");
+  const measureHierarchy = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || focusedId === null || showingSearch || draggingId !== null) {
+      setHierarchyPath((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const chain: NodeId[] = [];
+    const seen = new Set<NodeId>();
+    let cur: NodeId | null = focusedId;
+    while (cur !== null && !seen.has(cur)) {
+      seen.add(cur);
+      chain.push(cur);
+      const node = store.state.liveNode(cur);
+      if (!node) break;
+      const parent = store.liveParentOf(node);
+      if (parent === null) break;
+      if (store.zoomRootId !== null && store.zoomChildrenOnly && parent === store.zoomRootId) break;
+      cur = parent;
+    }
+    if (chain.length < 2) {
+      setHierarchyPath((prev) => (prev === null ? prev : null));
+      return;
+    }
+    const elements = new Map<NodeId, HTMLElement>();
+    for (const el of canvas.querySelectorAll<HTMLElement>(".row[data-node-id]")) {
+      const id = el.dataset.nodeId;
+      if (id) elements.set(id, el);
+    }
+    const canvasRect = canvas.getBoundingClientRect();
+    const points: Array<{ x: number; y: number }> = [];
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const el = elements.get(chain[i]!);
+      const bullet = el?.querySelector<HTMLElement>(".bullet");
+      if (!bullet) continue;
+      const rect = bullet.getBoundingClientRect();
+      points.push({
+        x: Math.round((rect.left + rect.width / 2 - canvasRect.left) * 2) / 2,
+        y: Math.round((rect.top + rect.height / 2 - canvasRect.top) * 2) / 2,
+      });
+    }
+    if (points.length < 2) {
+      setHierarchyPath((prev) => (prev === null ? prev : null));
+      return;
+    }
+    let d = `M ${points[0]!.x} ${points[0]!.y}`;
+    for (let i = 1; i < points.length; i++) d += ` V ${points[i]!.y} H ${points[i]!.x}`;
+    setHierarchyPath((prev) => (prev === d ? prev : d));
+  }, [focusedId, showingSearch, draggingId, store]);
+
+  useLayoutEffect(() => {
+    measureHierarchy();
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    let raf = 0;
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(measureHierarchy);
+    };
+    viewport.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    observer?.observe(viewport);
+    if (canvasRef.current) observer?.observe(canvasRef.current);
+    return () => {
+      cancelAnimationFrame(raf);
+      viewport.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      observer?.disconnect();
+    };
+  }, [measureHierarchy, virtualKey, structVersion, pageMode]);
 
   useEffect(() => {
     if (!commitRef) return;
@@ -648,6 +729,13 @@ export function OutlineView({
     [store],
   );
 
+  const filterByTag = useCallback((tag: string) => {
+    apiRef.current?.commit();
+    setSearchOpen(true);
+    setSearchQuery(`tag:${tag}`);
+    setSearchActive(0);
+  }, []);
+
   const applyTokenEdit = useCallback(
     (rowId: NodeId, token: RichTokenClick, replacement: string) => {
       const current = store.getText(rowId);
@@ -963,6 +1051,7 @@ export function OutlineView({
           onEnter={focusPageChildren}
           onZoomOut={zoomOut}
           onDeleteRoot={deletePageRoot}
+          onTagClick={filterByTag}
         />
       )}
       {searchOpen && (
@@ -1000,10 +1089,7 @@ export function OutlineView({
                   key={tag}
                   type="button"
                   className="tag-chip"
-                  onClick={() => {
-                    setSearchOpen(true);
-                    setSearchQuery(`tag:${tag}`);
-                  }}
+                  onClick={() => filterByTag(tag)}
                 >
                   #{tag}
                 </button>
@@ -1056,7 +1142,22 @@ export function OutlineView({
         </div>
       ) : (
         <div ref={viewportRef} className="outline-scroll">
-          <div className="outline-canvas" style={{ height: `${virtualizer.getTotalSize()}px` }}>
+          <div
+            ref={canvasRef}
+            className="outline-canvas"
+            style={{ height: `${virtualizer.getTotalSize()}px` }}
+          >
+            {hierarchyPath !== null && !showingSearch && (
+              <svg
+                className="hierarchy-path"
+                aria-hidden="true"
+                data-testid="hierarchy-path"
+                width="100%"
+                height="100%"
+              >
+                <path d={hierarchyPath} />
+              </svg>
+            )}
             {virtualizer.getVirtualItems().map((vi) => {
               if (showingSearch) {
                 const hit = searchResults[vi.index];
@@ -1193,10 +1294,12 @@ export function OutlineView({
                         }}
                         onTokenClick={(token) => setTokenEdit({ rowId: row.id, token })}
                         onMirrorClick={openMirror}
+                        onTagClick={filterByTag}
                         onToggleCheckbox={toggleCheckbox}
                         resolveMirror={resolveMirror}
                       />
                     )}
+                    <RowStatusControls store={store} id={row.id} />
                   </div>
                 </div>
               );

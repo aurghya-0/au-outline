@@ -356,6 +356,51 @@ describe("OutlineStore editing", () => {
     expect(s.markdown(s.topLevelIds())).toBe("- [x] A\n- [x] B");
   });
 
+  it("stores clickable progress and horizon statuses independently with undo and snapshots", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    const b = s.insertNode({ parentId: null, text: "B" })!;
+    expect(s.progressOf(a)).toBeNull();
+    expect(s.horizonOf(a)).toBeNull();
+    expect(s.setProgress(a, "nope" as never)).toBe(false);
+    expect(s.setProgress("missing", "todo")).toBe(false);
+    expect(s.setHorizon(a, "soon" as never)).toBe(false);
+    expect(s.setHorizon("missing", "now")).toBe(false);
+
+    expect(s.cycleProgress(a)).toBe("todo");
+    expect(s.cycleProgress(a)).toBe("doing");
+    expect(s.cycleProgress(a)).toBe("done");
+    expect(s.cycleProgress(a)).toBeNull();
+    expect(s.cycleProgress(a)).toBe("todo");
+    expect(s.setProgress(a, "todo")).toBe(false);
+    expect(s.cycleHorizon(a)).toBe("now");
+    expect(s.cycleHorizon(a)).toBe("later");
+    expect(s.cycleHorizon(a)).toBeNull();
+    expect(s.cycleHorizon(a)).toBe("now");
+
+    expect(s.undo()).toBe(true);
+    expect(s.horizonOf(a)).toBeNull();
+    expect(s.progressOf(a)).toBe("todo");
+    expect(s.redo()).toBe(true);
+    expect(s.horizonOf(a)).toBe("now");
+
+    expect(s.progressCycleMany([a, b])).toBe(true);
+    expect(s.progressOf(a)).toBe("doing");
+    expect(s.progressOf(b)).toBe("todo");
+    expect(s.horizonCycleMany([a, b])).toBe(true);
+    expect(s.horizonOf(a)).toBe("later");
+    expect(s.horizonOf(b)).toBe("now");
+    expect(s.undo()).toBe(true);
+    expect(s.horizonOf(a)).toBe("now");
+    expect(s.horizonOf(b)).toBeNull();
+
+    const loaded = OutlineStore.load(s.save());
+    expect(loaded.progressOf(a)).toBe("doing");
+    expect(loaded.progressOf(b)).toBe("todo");
+    expect(loaded.horizonOf(a)).toBe("now");
+    expect(loaded.getText(a)).toBe("A");
+  });
+
   it("bulk indents, outdents, moves and deletes with one undo step", () => {
     const s = OutlineStore.create();
     const a = s.insertNode({ parentId: null, text: "A" })!;

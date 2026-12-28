@@ -20,10 +20,6 @@ export function Sidebar({ index, currentId, onNew, onSelect, onDelete, palette, 
 
   return (
     <aside className="sidebar" aria-label="Outlines">
-      <div className="sidebar-masthead" aria-hidden="true">
-        <span className="sidebar-emblem" />
-      </div>
-
       <button type="button" className="new-outline" aria-label="+ New outline" onClick={() => void onNew()}>
         <Icon name="plus" size={14} />
         <span>New outline</span>

@@ -9,6 +9,13 @@ import { newId } from "../model/id";
 import { compareSiblings, MAX_RANK_LENGTH, rankBetween, ranksBetween } from "../model/ranks";
 import { toggleCheckboxText } from "../model/checkbox";
 import { OutlineState } from "../model/state";
+import {
+  nextHorizonStatus,
+  nextProgressStatus,
+  parseHorizonStatus,
+  parseProgressStatus,
+} from "../model/status";
+import type { HorizonStatus, ProgressStatus } from "../model/status";
 import type { NodeId, NodeState, Row } from "../model/types";
 
 export interface InsertNodeOptions {
@@ -53,6 +60,8 @@ export class OutlineStore {
   readonly state = new OutlineState();
   readonly #nodes: LoroMap;
   readonly #texts: LoroMap;
+  readonly #progress: LoroMap;
+  readonly #horizon: LoroMap;
   readonly #meta: LoroMap;
   readonly #undo: UndoManager;
   readonly #listeners = new Set<() => void>();
@@ -74,9 +83,15 @@ export class OutlineStore {
     this.doc = doc;
     this.#nodes = doc.getMap("nodes");
     this.#texts = doc.getMap("text");
+    this.#progress = doc.getMap("progress");
+    this.#horizon = doc.getMap("horizon");
     this.#meta = doc.getMap("meta");
     const initial = this.#nodes.getShallowValue();
     for (const id in initial) this.state.applyNode(id, initial[id]);
+    const initialProgress = this.#progress.getShallowValue();
+    for (const id in initialProgress) this.state.applyProgress(id, initialProgress[id]);
+    const initialHorizon = this.#horizon.getShallowValue();
+    for (const id in initialHorizon) this.state.applyHorizon(id, initialHorizon[id]);
     this.#undo = new UndoManager(doc, { mergeInterval: 0, maxUndoSteps: 500 });
     this.#unsubscribe = doc.subscribe((batch) => this.#onEvents(batch));
   }
@@ -110,6 +125,74 @@ export class OutlineStore {
   title(): string {
     const t = this.#meta.get("title");
     return typeof t === "string" ? t : "";
+  }
+
+  progressOf(id: NodeId): ProgressStatus | null {
+    return this.state.isLive(id) ? (this.state.progress.get(id) ?? null) : null;
+  }
+
+  setProgress(id: NodeId, status: ProgressStatus | null): boolean {
+    if (!this.state.isLive(id)) return false;
+    if (status !== null && parseProgressStatus(status) === null) return false;
+    const current = this.state.progress.get(id) ?? null;
+    if (current === status) return false;
+    if (status === null) this.#progress.delete(id);
+    else this.#progress.set(id, status);
+    this.#commit();
+    return true;
+  }
+
+  /** unset → TODO → DOING → DONE → unset */
+  cycleProgress(id: NodeId): ProgressStatus | null {
+    const current = this.progressOf(id);
+    const next = nextProgressStatus(current);
+    return this.setProgress(id, next) ? next : current;
+  }
+
+  progressCycleMany(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (const id of roots) {
+        if (this.setProgress(id, nextProgressStatus(this.progressOf(id)))) changed = true;
+      }
+      return changed;
+    });
+  }
+
+  horizonOf(id: NodeId): HorizonStatus | null {
+    return this.state.isLive(id) ? (this.state.horizon.get(id) ?? null) : null;
+  }
+
+  setHorizon(id: NodeId, status: HorizonStatus | null): boolean {
+    if (!this.state.isLive(id)) return false;
+    if (status !== null && parseHorizonStatus(status) === null) return false;
+    const current = this.state.horizon.get(id) ?? null;
+    if (current === status) return false;
+    if (status === null) this.#horizon.delete(id);
+    else this.#horizon.set(id, status);
+    this.#commit();
+    return true;
+  }
+
+  /** unset → NOW → LATER → unset */
+  cycleHorizon(id: NodeId): HorizonStatus | null {
+    const current = this.horizonOf(id);
+    const next = nextHorizonStatus(current);
+    return this.setHorizon(id, next) ? next : current;
+  }
+
+  horizonCycleMany(ids: readonly NodeId[]): boolean {
+    const roots = this.selectedRoots(ids);
+    if (roots.length === 0) return false;
+    return this.#grouped(() => {
+      let changed = false;
+      for (const id of roots) {
+        if (this.setHorizon(id, nextHorizonStatus(this.horizonOf(id)))) changed = true;
+      }
+      return changed;
+    });
   }
 
   /** Toggle a row's leading Markdown checkbox, adding an unchecked one if absent. */
@@ -914,6 +997,18 @@ export class OutlineStore {
           touched.add(id);
         }
         structural = true;
+        changed = true;
+      } else if (e.diff.type === "map" && e.target === this.#progress.id) {
+        for (const id in e.diff.updated) {
+          this.state.applyProgress(id, e.diff.updated[id]);
+          touched.add(id);
+        }
+        changed = true;
+      } else if (e.diff.type === "map" && e.target === this.#horizon.id) {
+        for (const id in e.diff.updated) {
+          this.state.applyHorizon(id, e.diff.updated[id]);
+          touched.add(id);
+        }
         changed = true;
       } else {
         if (e.diff.type === "text") {

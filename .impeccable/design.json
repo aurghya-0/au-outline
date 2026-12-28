@@ -374,12 +374,12 @@
       "Do keep rows/panels/modals square (0px), small controls 2px, 1px rules.",
       "Do keep writing serif and chrome tracked uppercase UI sans; mono for code/math/counts/keys.",
       "Do keep checkboxes visible in idle rows, focused editors and titles with undo/persistence.",
-      "Do keep sidebar emblem-only (no program name), authored SVG icons, ≥4.5:1 contrast, reduced-motion."
+      "Do keep the sidebar free of masthead icons/wordmark, use authored SVG icons, keep ≥4.5:1 contrast, and honor reduced-motion."
     ],
     "donts": [
       "Don't paint accent across large backgrounds/body copy.",
       "Don't add ambient shadows/rounded cards; only dragged rows lift and backdrop dims bare.",
-      "Don't add a sidebar program name or restore the tri-state todo cycle; tasks are `[ ]`/`[x]`.",
+      "Don't add a sidebar masthead icon or program name, or restore the removed glyph-based tri-state control; tasks are `[ ]`/`[x]` and progress/horizon use text chips.",
       "Don't show raw checkbox markers in focused editors; show the box beside body-only editor.",
       "Don't use heavier focus rings/glow or serif toolbar/UI-sans prose."
     ]

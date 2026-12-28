@@ -47,8 +47,8 @@ All read tools are annotated `readOnlyHint: true`, `destructiveHint: false`, `id
 | Tool | Inputs | Result |
 |---|---|---|
 | `list_outlines` | none | `{ outlines: [{ id, title, updatedAt, nodeCount, localOnly }] }` in index order. `nodeCount` is `null` if unreadable; `localOnly` means no `sync.json` exists. |
-| `get_outline` | `outlineId`; optional `rootId`, `limit` (200 default, 1000 max), `cursor`, `maxDepth` (0–200), `maxBytes` (16 KiB–1 MiB, default 256 KiB) | Rows in expanded document order (UI collapse/zoom ignored): `{ id, parentId, depth, rank, text }`, `version` frontier, `nextCursor`, `hasMore`, `totalRows`, `outline` summary and `warnings`. `textTruncated` marks rows cut at 16k chars. Cursors bind outline + root + maxDepth. |
-| `get_node` | `outlineId`, `nodeId` | `{ outlineId, version, node: { id, parentId, depth, rank, text, tags, ancestors, children, backlinks }, warnings? }`. |
+| `get_outline` | `outlineId`; optional `rootId`, `limit` (200 default, 1000 max), `cursor`, `maxDepth` (0–200), `maxBytes` (16 KiB–1 MiB, default 256 KiB) | Rows in expanded document order (UI collapse/zoom ignored): `{ id, parentId, depth, rank, text, progress, horizon }`, `version` frontier, `nextCursor`, `hasMore`, `totalRows`, `outline` summary and `warnings`. `progress` is `todo|doing|done|null`; `horizon` is `now|later|null`. `textTruncated` marks rows cut at 16k chars. Cursors bind outline + root + maxDepth. |
+| `get_node` | `outlineId`, `nodeId` | `{ outlineId, version, node: { id, parentId, depth, rank, text, progress, horizon, tags, ancestors, children, backlinks }, warnings? }`. |
 | `search_outlines` | `query`; optional `limit` (50 default, 200 max), `cursor`, `maxBytes` | Global search semantics: plain text + `tag:`, `has:reminder`, `due:today|tomorrow|week|overdue`. Hits include outline title, breadcrumb, match index/length. Cache refreshes when outline file stats change. |
 | `export_outline` | `outlineId`, `format: markdown|opml|json` | `{ outlineId, format, title, bytes, content }` (5 MB cap, same JSON shape as desktop export). |
 

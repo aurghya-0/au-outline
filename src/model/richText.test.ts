@@ -57,6 +57,29 @@ describe("rich text composition", () => {
       code: false,
       link: null,
       semanticClass: null,
+      tag: null,
     });
+  });
+
+  it("splits #tags out of plain runs without turning #today into a date", () => {
+    const text = "Plan #Work today #today";
+    const segs = parseRichText(text, { locale: "en-US" });
+    expect(segs.filter((s) => s.tag !== null).map((s) => [s.text, s.tag, s.sourceStart])).toEqual([
+      ["#Work", "work", 5],
+      ["#today", "today", 17],
+    ]);
+    expect(segs.filter((s) => s.semanticKind === "date").map((s) => s.text)).toEqual(["today"]);
+    for (const seg of segs) {
+      expect(text.slice(seg.sourceStart, seg.sourceStart + seg.text.length)).toBe(seg.text);
+    }
+  });
+
+  it("keeps tags literal inside code and math and inside links they stay plain text", () => {
+    const code = parseRichText("`#work`");
+    expect(code.find((s) => s.code)?.tag).toBeNull();
+    const math = parseRichText("$#work$");
+    expect(math.find((s) => s.math != null)?.tag).toBeNull();
+    const link = parseRichText("[#work](https://a.test)");
+    expect(link.find((s) => s.tag === "work")?.link).toBe("https://a.test");
   });
 });

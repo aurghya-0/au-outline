@@ -2,6 +2,7 @@ import { buildClipboardNodes, toMarkdown, toOpml } from "../model/clipboard";
 import { flattenRows } from "../model/flatten";
 import { referencesNode } from "../model/refs";
 import { parseTags } from "../model/tags";
+import type { HorizonStatus, ProgressStatus } from "../model/status";
 import type { NodeId } from "../model/types";
 import { readIndex } from "../persistence";
 import type { OutlineIndexEntry, OutlineStorage } from "../persistence";
@@ -47,6 +48,8 @@ export interface OutlineRow {
   depth: number;
   rank: string;
   text: string;
+  progress: ProgressStatus | null;
+  horizon: HorizonStatus | null;
   textTruncated?: true;
 }
 
@@ -56,6 +59,8 @@ interface ViewRow {
   depth: number;
   rank: string;
   hasChildren: boolean;
+  progress: ProgressStatus | null;
+  horizon: HorizonStatus | null;
 }
 
 interface OutlineView {
@@ -282,6 +287,8 @@ export class OutlineService {
         depth: row.depth,
         rank: node ? node.rank : "",
         hasChildren: row.hasChildren,
+        progress: cached.store.state.progress.get(row.id) ?? null,
+        horizon: cached.store.state.horizon.get(row.id) ?? null,
       };
       outRows.push(viewRow);
       byId.set(row.id, viewRow);
@@ -401,6 +408,8 @@ export class OutlineService {
         depth: candidate.depth,
         rank: candidate.rank,
         text: fullText,
+        progress: candidate.progress,
+        horizon: candidate.horizon,
       };
       let clipped = clipRowText(fullText, maxChars);
       if (clipped.truncated) textTruncated = true;
@@ -416,6 +425,8 @@ export class OutlineService {
           depth: candidate.depth,
           rank: candidate.rank,
           text: clipped.text,
+          progress: candidate.progress,
+          horizon: candidate.horizon,
           ...(clipped.truncated ? { textTruncated: true as const } : {}),
         };
         rowBytes = byteLength(row) + 1;
@@ -485,6 +496,8 @@ export class OutlineService {
         id,
         rank: childRow?.rank ?? "",
         text: clipText(this.#text(cached, id), MAX_SUMMARY_TEXT_CHARS),
+        progress: childRow?.progress ?? null,
+        horizon: childRow?.horizon ?? null,
       };
     });
     if (childIds.length > children.length) warnings.push(`children list limited to ${children.length}`);
@@ -514,6 +527,8 @@ export class OutlineService {
         depth: row.depth,
         rank: row.rank,
         text: clipped.text,
+        progress: row.progress,
+        horizon: row.horizon,
         tags,
         ancestors,
         children,
