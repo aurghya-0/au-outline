@@ -14,6 +14,10 @@ test("home page gates the web app and sign out returns to the login screen", asy
 }) => {
   await openHome(page);
   await expect(page.getByRole("heading", { name: "A quiet desk for outlines." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Write first. Sync second." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your desk, everywhere." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Self-host in one command." })).toBeVisible();
+  await expect(page.getByText("sudo bash deploy/deploy.sh notes.example.com")).toBeVisible();
   await expect(page.getByLabel("Outline title")).toHaveCount(0);
   await loginOnHome(page);
   await expect(page.getByLabel("Outline title")).toBeVisible();

@@ -8,6 +8,7 @@ import type {
   RemoteSnapshot,
   RemoteUpdate,
   SyncApi,
+  WaitResult,
 } from "./transport";
 
 interface StoredUpdate {
@@ -45,6 +46,11 @@ export class MemorySyncApi implements SyncApi {
   failPutSnapshot: ((outlineId: string) => Error | null) | null = null;
   failGetChanges: ((outlineId: string) => Error | null) | null = null;
   failGetUpdate: ((outlineId: string, cursor: number) => Error | null) | null = null;
+  #waiters = new Map<string, Set<() => void>>();
+
+  #notifyWaiters(outlineId: string): void {
+    for (const notify of [...(this.#waiters.get(outlineId) ?? [])]) notify();
+  }
 
   #outline(id: string): OutlineRecord {
     let outline = this.outlines.get(id);
@@ -93,6 +99,7 @@ export class MemorySyncApi implements SyncApi {
     const cursor = outline.cursor + 1;
     outline.cursor = cursor;
     outline.updates.push({ cursor, deviceId, seq, sha256, bytes: new Uint8Array(bytes) });
+    this.#notifyWaiters(outlineId);
     return { cursor, sha256, size: bytes.length };
   }
 
@@ -167,6 +174,41 @@ export class MemorySyncApi implements SyncApi {
     const outline = this.outlines.get(outlineId);
     if (!outline) return { deleted: false, deletedAt: null };
     if (outline.deletedAt === null) outline.deletedAt = Date.now();
+    this.#notifyWaiters(outlineId);
     return { deleted: true, deletedAt: outline.deletedAt };
+  }
+
+  async waitForChanges(outlineId: string, since: number, timeoutMs: number): Promise<WaitResult> {
+    this.calls.push({ method: "waitForChanges", outlineId, detail: `since=${since}` });
+    const existing = this.outlines.get(outlineId);
+    if (!existing) throw new SyncApiError(404, "outline not found");
+    if (existing.cursor > since || existing.deletedAt !== null) {
+      return { cursor: existing.cursor, deletedAt: existing.deletedAt, changed: true };
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        const set = this.#waiters.get(outlineId);
+        if (set) {
+          set.delete(check);
+          if (set.size === 0) this.#waiters.delete(outlineId);
+        }
+        const outline = this.outlines.get(outlineId);
+        const cursor = outline?.cursor ?? since;
+        const deletedAt = outline?.deletedAt ?? null;
+        resolve({ cursor, deletedAt, changed: cursor > since || deletedAt !== null });
+      };
+      const check = () => finish();
+      const timer = setTimeout(finish, Math.max(0, timeoutMs));
+      let set = this.#waiters.get(outlineId);
+      if (!set) {
+        set = new Set();
+        this.#waiters.set(outlineId, set);
+      }
+      set.add(check);
+    });
   }
 }

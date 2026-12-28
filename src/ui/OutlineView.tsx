@@ -45,6 +45,7 @@ interface OutlineViewProps {
   onRevealHandled?: () => void;
   onFlushSave: () => void;
   onReminder?: (reminder: ScheduledReminder) => void;
+  onRemoteMergeConflict?: () => void | Promise<void>;
 }
 
 type DropPosition = "before" | "after" | "inside";
@@ -129,6 +130,7 @@ export function OutlineView({
   onRevealHandled,
   onFlushSave,
   onReminder,
+  onRemoteMergeConflict,
 }: OutlineViewProps) {
   const subscribeStructure = useCallback((cb: () => void) => store.subscribeStructure(cb), [store]);
   const structVersion = useSyncExternalStore(subscribeStructure, () => store.structureVersion());
@@ -885,11 +887,20 @@ export function OutlineView({
             return;
           }
         }
-        const prefixLen = parseCheckboxPrefix(store.getText(id))?.bodyStart ?? 0;
+        const originalText = store.getText(id);
+        const checkbox = parseCheckboxPrefix(originalText);
+        const prefixLen = checkbox?.bodyStart ?? 0;
         const offset = el.selectionStart + prefixLen;
         const newId = store.splitNode(id, offset);
-        if (newId) focusNode(newId, { offset: 0 });
-        else focusNode(id, { offset });
+        if (newId) {
+          if (checkbox) {
+            // Keep column/list prefix but start the next task unchecked.
+            const listPrefix = originalText.slice(0, checkbox.markerStart);
+            const remainder = store.getText(newId);
+            store.setText(newId, `${listPrefix}[ ] ${remainder}`);
+          }
+          focusNode(newId, { offset: 0 });
+        } else focusNode(id, { offset });
         return;
       }
       if (key === "Tab") {
@@ -1271,6 +1282,7 @@ export function OutlineView({
                     </button>
                     {focused ? (
                       <RowEditor
+                        onRemoteMergeConflict={onRemoteMergeConflict}
                         key={row.id}
                         store={store}
                         id={row.id}

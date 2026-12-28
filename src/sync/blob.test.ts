@@ -71,6 +71,12 @@ describe("HTTP cursor sync API", () => {
       if (req.method === "DELETE") {
         return { status: 200, body: utf8Encode(JSON.stringify({ deleted: true, deletedAt: 9 })) };
       }
+      if (req.url.includes("/wait?")) {
+        return {
+          status: 200,
+          body: utf8Encode(JSON.stringify({ cursor: 0, deletedAt: null, changed: false })),
+        };
+      }
       return { status: 404 };
     });
     const api = createHttpSyncApi("https://sync.example.com/base///", "tok-1", http);
@@ -87,6 +93,11 @@ describe("HTTP cursor sync API", () => {
     expect(await api.getSnapshot("o/a", ABC_SHA)).toEqual(utf8Encode("abc"));
     expect(await api.putSnapshot("o/a", 2, utf8Encode("abc"))).toMatchObject({ cursor: 2 });
     expect(await api.deleteOutline("o/a")).toEqual({ deleted: true, deletedAt: 9 });
+    expect(await api.waitForChanges!("o/a", 4, 12000)).toEqual({
+      cursor: 0,
+      deletedAt: null,
+      changed: false,
+    });
 
     expect(requests.map((r) => r.url)).toEqual([
       "https://sync.example.com/base/api/outlines",
@@ -96,6 +107,7 @@ describe("HTTP cursor sync API", () => {
       "https://sync.example.com/base/api/outlines/o%2Fa/snapshot",
       "https://sync.example.com/base/api/outlines/o%2Fa/snapshot?coversCursor=2",
       "https://sync.example.com/base/api/outlines/o%2Fa",
+      "https://sync.example.com/base/api/outlines/o%2Fa/wait?since=4&timeout=12000",
     ]);
     expect(requests.every((r) => r.token === "tok-1")).toBe(true);
     expect(requests[1]!.body).toEqual(utf8Encode("abc"));

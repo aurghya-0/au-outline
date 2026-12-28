@@ -103,6 +103,28 @@ test("checkbox tasks toggle by click and shortcut, undo, and persist across relo
   await expect(reloaded1.locator(".row-text")).toHaveClass(/is-complete/);
 });
 
+test("pressing Enter on a checkbox row continues with an unchecked checkbox row", async ({
+  page,
+}) => {
+  await openApp(page);
+  await startEmptyOutline(page);
+  await page.keyboard.type("[ ] First task");
+  await expect(page.locator("textarea.row-textarea")).toHaveValue("First task");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("textarea.row-textarea")).toHaveValue("");
+  await expect(page.getByRole("checkbox", { name: "Mark task complete" })).toHaveCount(2);
+  await page.keyboard.type("Second task");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Third task");
+  await expectLines(page, ["[ ] First task", "[ ] Second task", "[ ] Third task"]);
+
+  // A checked row also continues with a fresh unchecked task.
+  const firstRow = (await rows(page)).nth(0);
+  await firstRow.getByRole("checkbox", { name: "Mark task complete" }).click();
+  await expect(firstRow.getByRole("checkbox", { name: "Mark task incomplete" })).toBeChecked();
+  await expectLines(page, ["[x] First task", "[ ] Second task", "[ ] Third task"]);
+});
+
 test("checkbox rows preserve their marker when editing an inline date token", async ({ page }) => {
   await openApp(page);
   await createRows(page, ["[ ] Call !tomorrow 9am", "Other"]);

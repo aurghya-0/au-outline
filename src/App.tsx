@@ -270,11 +270,19 @@ export default function App() {
   }, []);
 
   const syncError = syncStatus?.error;
+  const lastSyncToastRef = useRef(0);
   useEffect(() => {
-    if (syncError && syncError !== lastSyncErrorRef.current) {
-      pushToast(`Sync: ${syncError}`);
+    if (!syncError) {
+      lastSyncErrorRef.current = undefined;
+      return;
     }
+    if (syncError === lastSyncErrorRef.current) return;
     lastSyncErrorRef.current = syncError;
+    const now = Date.now();
+    // Rapid retry failures should not stack identical sync toasts while the user works.
+    if (now - lastSyncToastRef.current < 5000) return;
+    lastSyncToastRef.current = now;
+    pushToast(`Sync: ${syncError}`);
   }, [pushToast, syncError]);
 
   useEffect(() => {
@@ -348,6 +356,7 @@ export default function App() {
       openOutlineId: () => sessionRef.current?.id ?? null,
       deviceId: () => settingsRef.current?.deviceId ?? "device",
       isPaused: () => openingIdRef.current !== null,
+      intervalMs: 10_000,
       onTitle: (id, nextTitle) => {
         const cur = indexRef.current;
         if (!cur) return;
@@ -387,6 +396,15 @@ export default function App() {
     void engineRef.current?.pushNow();
   }, [flushIndexNow]);
 
+  const reportMergeConflict = useCallback(async () => {
+    const cur = sessionRef.current;
+    if (!cur) return;
+    await cur.captureCheckpoint("Before merging remote changes");
+    pushToast(
+      "Merged concurrent changes from another device — a recovery checkpoint was saved in History",
+    );
+  }, [pushToast]);
+
   const refreshSync = useCallback(async () => {
     stopSync();
     setSyncStatus(null);
@@ -415,6 +433,9 @@ export default function App() {
       store: current.store,
       api,
       stateStore: new IpcSyncStateStore(current.id),
+      pushDebounceMs: 250,
+      waitTimeoutMs: 12_000,
+      onConflictMerge: reportMergeConflict,
       onStatus: (next) => {
         if (generation === syncGenerationRef.current) setSyncStatus(next);
       },
@@ -440,7 +461,7 @@ export default function App() {
     }
     void engine.syncNow();
     void backgroundSyncRef.current?.syncAllNow();
-  }, [hasSyncAuth, stopSync]);
+  }, [hasSyncAuth, reportMergeConflict, stopSync]);
 
   const discoverOutlines = useCallback(async () => {
     const currentSettings = settingsRef.current;
@@ -853,17 +874,26 @@ export default function App() {
   useEffect(() => {
     const onUnload = () => {
       flushLocal();
+      sessionRef.current?.journalPending();
       releaseWebLock();
     };
     const onHide = () => {
-      if (document.visibilityState === "hidden") flushLocal();
-      else void engineRef.current?.syncNow();
+      if (document.visibilityState === "hidden") {
+        flushLocal();
+        sessionRef.current?.journalPending();
+      } else {
+        void engineRef.current?.syncNow();
+      }
     };
     const onFocus = () => {
       void engineRef.current?.syncNow();
+      void backgroundSyncRef.current?.syncAllNow();
+      void discoverOutlines();
     };
     const onOnline = () => {
       void engineRef.current?.syncNow();
+      void backgroundSyncRef.current?.syncAllNow();
+      void discoverOutlines();
     };
     window.addEventListener("beforeunload", onUnload);
     window.addEventListener("pagehide", onUnload);
@@ -878,7 +908,7 @@ export default function App() {
       document.removeEventListener("visibilitychange", onHide);
       clearTimeout(indexTimerRef.current ?? undefined);
     };
-  }, [flushLocal, releaseWebLock]);
+  }, [discoverOutlines, flushLocal, releaseWebLock]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -2019,6 +2049,7 @@ export default function App() {
         onClearReveal={clearReveal}
         onFlushSave={flushLocal}
         onReminder={handleReminder}
+        onRemoteMergeConflict={reportMergeConflict}
       >
         {overlays}
       </WebShell>
@@ -2177,6 +2208,7 @@ export default function App() {
               onRevealHandled={clearReveal}
               onFlushSave={flushLocal}
               onReminder={handleReminder}
+              onRemoteMergeConflict={reportMergeConflict}
             />
           </>
         ) : (

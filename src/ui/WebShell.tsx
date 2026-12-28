@@ -48,6 +48,7 @@ interface WebShellProps {
   onClearReveal: () => void;
   onFlushSave: () => void;
   onReminder: (reminder: ScheduledReminder) => void;
+  onRemoteMergeConflict?: () => void | Promise<void>;
   children?: ReactNode;
 }
 
@@ -85,6 +86,7 @@ export function WebShell({
   onClearReveal,
   onFlushSave,
   onReminder,
+  onRemoteMergeConflict,
   children,
 }: WebShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -305,6 +307,7 @@ export function WebShell({
                 onRevealHandled={onClearReveal}
                 onFlushSave={onFlushSave}
                 onReminder={onReminder}
+                onRemoteMergeConflict={onRemoteMergeConflict}
               />
             </>
           ) : (

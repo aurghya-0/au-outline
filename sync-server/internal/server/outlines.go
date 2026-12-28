@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"au-outline-sync/internal/blobs"
-	"au-outline-sync/internal/store"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -163,11 +162,10 @@ func lockUserRow(ctx context.Context, tx pgx.Tx, userID string) error {
 	return err
 }
 
-func (a *App) cleanupMovedBlob(sha string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, _ = store.RemoveBlobIfUnreferenced(ctx, a.Store, a.Blobs, sha)
-}
+// Note: once a blob temp file is moved into the content-addressed store, a tx
+// commit error can still be ambiguous (e.g. client cancel after COMMIT reached
+// Postgres). Never delete the blob on that path; the hourly orphan sweep removes
+// truly unreferenced blobs safely.
 
 func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *authContext, outlineID, deviceID string, seq int64) error {
 	sha, size, tmp, err := a.receiveUpload(r, a.Config.MaxUpdateBytes, "update frame")
@@ -175,7 +173,6 @@ func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 		return err
 	}
 	defer a.Blobs.RemoveTemp(tmp)
-	moved := false
 	var result updateMeta
 	err = a.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
@@ -237,16 +234,13 @@ func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 		if err := a.Blobs.CommitTemp(tmp, sha); err != nil {
 			return err
 		}
-		moved = true
 		result = updateMeta{Cursor: newCursor, SHA256: sha, Size: size}
 		return nil
 	})
 	if err != nil {
-		if moved {
-			a.cleanupMovedBlob(sha)
-		}
 		return err
 	}
+	a.waiters.notify(actx.UserID, outlineID)
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }
@@ -397,7 +391,6 @@ func (a *App) handlePutSnapshot(w http.ResponseWriter, r *http.Request, actx *au
 		return err
 	}
 	defer a.Blobs.RemoveTemp(tmp)
-	moved := false
 	var result snapshotMeta
 	err = a.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
@@ -465,16 +458,13 @@ func (a *App) handlePutSnapshot(w http.ResponseWriter, r *http.Request, actx *au
 		if err := a.Blobs.CommitTemp(tmp, sha); err != nil {
 			return err
 		}
-		moved = true
 		result = snapshotMeta{Cursor: coversCursor, SHA256: sha, Size: size}
 		return nil
 	})
 	if err != nil {
-		if moved {
-			a.cleanupMovedBlob(sha)
-		}
 		return err
 	}
+	a.waiters.notify(actx.UserID, outlineID)
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }
@@ -514,6 +504,9 @@ func (a *App) handleDeleteOutline(w http.ResponseWriter, r *http.Request, actx *
 	if err != nil {
 		return err
 	}
+	if result.Deleted {
+		a.waiters.notify(actx.UserID, outlineID)
+	}
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }
@@ -532,6 +525,8 @@ func (a *App) handleWait(w http.ResponseWriter, r *http.Request, actx *authConte
 		timeoutMS = 30000
 	}
 	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	wake, unsubscribe := a.waiters.subscribe(actx.UserID, outlineID)
+	defer unsubscribe()
 	type waitResult struct {
 		Cursor    int64  `json:"cursor"`
 		DeletedAt *int64 `json:"deletedAt"`
@@ -559,8 +554,8 @@ func (a *App) handleWait(w http.ResponseWriter, r *http.Request, actx *authConte
 			return nil
 		}
 		wait := time.Until(deadline)
-		if wait > 250*time.Millisecond {
-			wait = 250 * time.Millisecond
+		if wait > 500*time.Millisecond {
+			wait = 500 * time.Millisecond
 		}
 		timer := time.NewTimer(wait)
 		select {
@@ -568,6 +563,8 @@ func (a *App) handleWait(w http.ResponseWriter, r *http.Request, actx *authConte
 			timer.Stop()
 			w.WriteHeader(http.StatusNoContent)
 			return nil
+		case <-wake:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}

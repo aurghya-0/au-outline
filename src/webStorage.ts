@@ -255,6 +255,10 @@ export class WebStorage implements OutlineStorage {
     return { snapshot, records };
   }
 
+  journal(id: string, record: Uint8Array): void {
+    appendRecordJournal(id, bytesToBase64(record));
+  }
+
   async append(id: string, record: Uint8Array): Promise<void> {
     const encoded = bytesToBase64(record);
     appendRecordJournal(id, encoded);

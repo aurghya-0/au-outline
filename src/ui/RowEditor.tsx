@@ -3,6 +3,7 @@ import type { ClipboardEvent, KeyboardEvent } from "react";
 import { parseCheckboxPrefix, splitCheckboxText } from "../model/checkbox";
 import { SUBTREE_MIME } from "../model/clipboard";
 import { clampOffset, diffText } from "../model/diff";
+import { mergeRemoteText } from "../model/textMerge";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 import { TaskCheckbox } from "./TaskCheckbox";
@@ -31,6 +32,7 @@ interface RowEditorProps {
   onCutNode: (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => void;
   onPasteNode: (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => void;
   onToggleCheckbox: () => void;
+  onRemoteMergeConflict?: () => void | Promise<void>;
 }
 
 /**
@@ -51,11 +53,13 @@ export function RowEditor({
   onCutNode,
   onPasteNode,
   onToggleCheckbox,
+  onRemoteMergeConflict,
 }: RowEditorProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
   const [value, setValue] = useState(text);
   const valueRef = useRef(value);
+  const baseRef = useRef(text);
   const dirtyRef = useRef(false);
   const composingRef = useRef(false);
   const timerRef = useRef<number | null>(null);
@@ -76,8 +80,20 @@ export function RowEditor({
     timerRef.current = null;
     if (!dirtyRef.current) return;
     dirtyRef.current = false;
-    store.setText(id, valueRef.current);
-  }, [store, id]);
+    const local = valueRef.current;
+    const current = store.getText(id);
+    const remoteChanged = current !== baseRef.current;
+    const merged = remoteChanged ? mergeRemoteText(baseRef.current, local, current) : local;
+    if (remoteChanged) void onRemoteMergeConflict?.();
+    valueRef.current = merged;
+    baseRef.current = merged;
+    if (merged !== local) {
+      setValue(merged);
+      const el = taRef.current;
+      if (el) pendingCaretRef.current = clampOffset(splitCheckboxText(merged).body, el.selectionStart);
+    }
+    store.setText(id, merged);
+  }, [store, id, onRemoteMergeConflict]);
 
   // External text changes (undo/redo, remote edits, checkbox clicks) flow into
   // the local buffer only when the user has no pending edit and is not composing.
@@ -99,6 +115,7 @@ export function RowEditor({
     const next = splitCheckboxText(text);
     const nextBodyCaret = clampOffset(next.body, nextStoreCaret - next.prefix.length);
     valueRef.current = text;
+    baseRef.current = text;
     setValue(text);
     if (el) pendingCaretRef.current = nextBodyCaret;
   }, [text]);
@@ -176,9 +193,15 @@ export function RowEditor({
     // dragstart blurred this textarea; ignore events while it is not focused.
     if (document.activeElement !== e.currentTarget) return;
     const el = e.currentTarget;
-    const nextBody = el.value;
+    let nextBody = el.value;
     const current = valueRef.current;
     const currentSplit = splitCheckboxText(current);
+    if (currentSplit.checkbox) {
+      // A continued task row already has its marker; typing/pasting another
+      // leading marker is idempotent instead of nesting "[ ] [ ] ".
+      const typed = parseCheckboxPrefix(nextBody);
+      if (typed) nextBody = typed.body;
+    }
     const next = currentSplit.checkbox
       ? currentSplit.prefix + nextBody
       : nextBody;

@@ -332,6 +332,61 @@ describe("OutlineSyncEngine (cursor feed)", () => {
     expect(stateOf(b.stateStore).cursor).toBe(1);
   });
 
+  it("pulls remote changes promptly through the live wait watcher", async () => {
+    const api = new MemorySyncApi();
+    const a = makeDevice(api, "dev-a", { waitTimeoutMs: 100, pushDebounceMs: 5000 });
+    const b = makeDevice(api, "dev-b");
+    await a.engine.start();
+    await b.engine.start();
+
+    a.store.insertNode({ parentId: null, text: "base" });
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    expect(lines(b.store)).toEqual(["base"]);
+
+    b.store.editText(b.store.rows()[0]!.id, 4, 0, " live");
+    await b.engine.syncNow();
+
+    await vi.waitFor(
+      () => {
+        expect(lines(a.store)).toEqual(["base live"]);
+      },
+      { timeout: 1500, interval: 10 },
+    );
+    expect(a.engine.status().phase).toBe("synced");
+  });
+
+  it("invokes the conflict callback before merging concurrent offline edits", async () => {
+    const api = new MemorySyncApi();
+    let conflicts = 0;
+    const a = makeDevice(api, "dev-a", {
+      pushDebounceMs: 5000,
+      onConflictMerge: async () => {
+        conflicts++;
+      },
+    });
+    const b = makeDevice(api, "dev-b", { pushDebounceMs: 5000 });
+    await a.engine.start();
+    await b.engine.start();
+
+    a.store.insertNode({ parentId: null, text: "Item" });
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    const id = a.store.rows()[0]!.id;
+    const bId = b.store.rows()[0]!.id;
+
+    a.store.editText(id, 4, 0, " local");
+    b.store.editText(bId, 4, 0, " remote");
+    await b.engine.syncNow();
+    await a.engine.syncNow();
+
+    expect(conflicts).toBe(1);
+    expect(lines(a.store)[0]).toContain("local");
+    expect(lines(a.store)[0]).toContain("remote");
+    await b.engine.syncNow();
+    expect(lines(b.store)).toEqual(lines(a.store));
+  });
+
   it("reports status changes and compactNow snapshots at the applied cursor", async () => {
     const api = new MemorySyncApi();
     const statuses: SyncStatus[] = [];

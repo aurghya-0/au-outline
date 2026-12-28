@@ -27,6 +27,7 @@ type App struct {
 	Limiter *ratelimit.Limiter
 	gate    *hashGate
 	testMu  sync.RWMutex
+	waiters *waitBroker
 }
 
 func New(s *store.Store, b *blobs.Store, cfg config.Config) *App {
@@ -39,6 +40,7 @@ func New(s *store.Store, b *blobs.Store, cfg config.Config) *App {
 		Config:  cfg,
 		Limiter: ratelimit.New(),
 		gate:    newHashGate(2),
+		waiters: newWaitBroker(),
 	}
 }
 

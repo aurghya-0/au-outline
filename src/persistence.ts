@@ -11,6 +11,8 @@ export interface OpenOutlineData {
 export interface OutlineStorage {
   open(id: string): Promise<OpenOutlineData>;
   append(id: string, record: Uint8Array): Promise<void>;
+  /** Optional synchronous unload journal (browser localStorage fallback). */
+  journal?(id: string, record: Uint8Array): void;
   compact(id: string, snapshot: Uint8Array): Promise<void>;
   remove(id: string): Promise<void>;
   /** Optional recoverable delete; IpcStorage/FsOutlineStorage move to trash. */
@@ -162,6 +164,7 @@ export class OutlineSession {
   readonly #onError?: (error: unknown) => void;
   readonly #unsubscribe: () => void;
   #lastVV: VersionVector;
+  #journalVV: VersionVector;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #running: Promise<void> | null = null;
   #recordsSinceCompact = 0;
@@ -180,6 +183,7 @@ export class OutlineSession {
     this.#onStatus = opts.onStatus;
     this.#onError = opts.onError;
     this.#lastVV = store.versionVector();
+    this.#journalVV = store.versionVector();
     this.#unsubscribe = store.subscribe(() => this.#schedule(this.#debounceMs));
   }
 
@@ -226,7 +230,11 @@ export class OutlineSession {
     const exportedVV = this.store.versionVector();
     if (bytes.length > 0) {
       this.#onStatus?.("saving");
-      await this.#storage.append(this.id, bytes);
+      const appending = this.#storage.append(this.id, bytes);
+      // append() journals synchronously before its first await; remember that this
+      // range is already journaled so an unload journal only writes the tail.
+      if (this.#storage.journal) this.#journalVV = exportedVV;
+      await appending;
       // Advance only after a successful append so a failed write is retried.
       this.#lastVV = exportedVV;
       this.#recordsSinceCompact++;
@@ -234,12 +242,24 @@ export class OutlineSession {
       if (this.#recordsSinceCompact >= this.#compactRecords || this.#bytesSinceCompact >= this.#compactBytes) {
         const snapshot = this.store.save();
         await this.#storage.compact(this.id, snapshot);
+        if (this.#storage.journal) this.#journalVV = exportedVV;
         this.#recordsSinceCompact = 0;
         this.#bytesSinceCompact = 0;
       }
       this.#onStatus?.("saved");
       this.#maybeRecordHistory("Autosave");
     }
+  }
+
+  /** Best-effort synchronous journal for browser unload while an append is queued. */
+  journalPending(): void {
+    if (this.#disposed || !this.#storage.journal) return;
+    if (!this.store.hasChangesSince(this.#journalVV)) return;
+    const bytes = this.store.exportUpdate(this.#journalVV);
+    const nextVV = this.store.versionVector();
+    if (bytes.length === 0) return;
+    this.#storage.journal(this.id, bytes);
+    this.#journalVV = nextVV;
   }
 
   #maybeRecordHistory(label: string): void {

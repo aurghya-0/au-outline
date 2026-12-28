@@ -618,6 +618,29 @@ when E2E is enabled).
 
 ### Browser shell and storage plan
 
+- **Realtime sync + conflict recovery (implemented):** server long-poll `GET /api/outlines/:id/wait`
+  is woken immediately by an in-process `waitBroker` on update/snapshot/delete commits
+  (with a 500 ms DB fallback for multi-process/missed events), and active clients run
+  a long-poll watcher (`waitTimeoutMs: 12s`) alongside a 250 ms push debounce and
+  `pushNow()` on blur/unload. Background idle outlines sync every 10 s; focus/online
+  also trigger sync + discovery. Offline edits stay queued and retry. Concurrent
+  offline/online edits merge through Loro CRDT operations (no last-write-wins);
+  before importing remote changes over local pending edits, `OutlineSyncEngine`
+  invokes `onConflictMerge`, which records a **Before merging remote changes**
+  checkpoint in History and shows a merge toast (preview/restore via Existing History).
+  `RowEditor` tracks the base store text and three-way merges (`mergeRemoteText`) a
+  dirty/focused textarea buffer with incoming remote text while committing, so a
+  debounced buffer cannot erase a remote edit from another device. Limitation: only
+  the open outline has a live watcher, merge checkpoints are local per device/capped
+  at 50, and CRDT convergence is automatic rather than a manual conflict picker.
+- **Full home page (implemented):** public `HomePage` is a ruled-page landing
+  (header nav + account anchor, hero with sign-in/sign-up sheet, feature columns,
+  online/offline/concurrent-edit sync explanation, self-host deploy section and
+  footer); auth sheet retains Sign in / Create account tabs and test selectors.
+- **Checkbox continuation (implemented):** pressing Enter in a checkbox row splits
+  normally and prefixes the new sibling with the same list/indent prefix and an
+  unchecked `[ ] ` marker; typing/pasting a leading `[ ] ` into an already-checkbox
+  row is idempotent (RowEditor strips the duplicate marker).
 - **Platform adapter:** one `Platform` boundary for storage, settings/secrets, dialogs,
   outline locks and MCP bridge. Tauri keeps existing implementations; web uses
   IndexedDB, browser fetch, `<input type=file>`/Blob downloads (File System Access API
@@ -635,15 +658,16 @@ when E2E is enabled).
   after closing the first acquires it). Server tests also cover per-outline row locks;
   a BroadcastChannel index-invalidation layer remains a deferred follow-up.
 - **Distinct web UI (implemented):** `src/ui/HomePage.tsx` is the public ruled-paper
-  landing + Sign in / Create account sheet; `src/ui/WebShell.tsx` is the web-only app
-  chrome (branded header, responsive toolbar, slide-in outline drawer below 900px,
-  account button) so the web app does not reuse the desktop sidebar/topbar layout.
-  `App` gates on `/api/auth/me` before opening IndexedDB, opening/creating an outline
-  or starting sync; desktop bypasses the gate (`isTauri`) and keeps its existing UI
-  untouched. The web Settings Account centre has Account/Appearance/Encryption/
-  Maintenance sections; desktop keeps Sync/Appearance/Encryption/MCP/Maintenance.
-  Home/web chrome are responsive down to 390px and follow the active theme/palette
-  tokens.
+  landing (header nav, hero + Sign in / Create account sheet, feature columns,
+  online/offline/concurrent sync facts and self-host section); `src/ui/WebShell.tsx`
+  is the web-only app chrome (branded header, responsive toolbar, slide-in outline
+  drawer below 900px, account button) so the web app does not reuse the desktop
+  sidebar/topbar layout. `App` gates on `/api/auth/me` before opening IndexedDB,
+  opening/creating an outline or starting sync; desktop bypasses the gate (`isTauri`)
+  and keeps its existing UI untouched. The web Settings centre has Account/Admin (for
+  admins/superadmins)/Appearance/Encryption/Maintenance sections; desktop keeps
+  Sync/Appearance/Encryption/MCP/Maintenance. Home/web chrome are responsive down to
+  390px and follow the active theme/palette tokens.
 - **Public-exposure hardening:** security headers + CSP + HSTS over HTTPS, strict
   Origin checks, HTTP server timeouts/header cap, bounded JSON bodies, streamed
   uploads to temp files with hard byte limits, per-user row-locked quota checks,
@@ -968,7 +992,8 @@ tests/e2e/mcp.spec.ts      web Account settings hides desktop-only MCP panel/con
 tests/e2e/web.spec.ts      IndexedDB persistence/no-localStorage + Web Locks second-tab lease E2E
 tests/e2e/fixtures.ts      auto-reset fixture (Go/Postgres /__reset before each test)
 tests/e2e/account.spec.ts  open signup, account rename/password/device revoke/delete, mobile outline drawer
-tests/e2e/admin.spec.ts    superadmin storage insights/role/disable/enable, normal user hidden Admin, mobile fit
+ tests/e2e/admin.spec.ts    superadmin storage insights/role/disable/enable, normal user hidden Admin, mobile fit
+tests/e2e/realtime.spec.ts two-client instant sync, offline/online conflict merge + recovery checkpoint
 ```
 
 ## Milestones
@@ -1404,7 +1429,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.1 Go server + responsive web shell + admin dashboard): 246 Vitest tests in 34 files, 74
+**Current suite (v0.2.1 Go server + responsive web shell + admin dashboard + realtime sync): 253 Vitest tests in 35 files, 77
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
@@ -1588,7 +1613,7 @@ and include tests for the removed Cloudflare Worker where noted.
 | M8 migration from unencrypted remote data | Enabling encryption wraps new writes; legacy flags-0/raw-JSON objects remain readable and are not re-encrypted automatically, so old plaintext shards/snapshots remain in R2 until rotated/deleted. Wrapper preserves inner engine frames for compatibility (`decryptBlob` flags 0 passthrough) and tests cover both encrypted and plaintext shards |
 | M8 OAuth/D1 deployment config | OAuth requires D1 binding + `OAUTH_CLIENT_ID/SECRET/STATE_SECRET` + `PUBLIC_URL` and a GitHub callback `<PUBLIC_URL>/auth/callback`; missing config returns 503 and legacy static-token mode remains available without D1. Token revoke deletes credentials only after server 204; device polling rows expire after 10 min. Real Cloudflare/D1 deployment still pending credentials |
 | M8 remote deletion semantics | `POST /v1/delete-outline` removes all `o/{id}/` objects immediately; no manifest/tombstone means another device with a local copy can re-upload the outline on its next sync, and concurrent readers may see 404 mid-download. Local delete remains remote-preserving with `hiddenRemoteIds` and Settings Restore. Full versioned manifest/tombstones remains follow-up |
-| M8 background sync race/persistence | BackgroundSync persists pulls through `OutlineSession` — including partially applied pulls in `finally` before disposing — and propagates engine errors; pauses during outline switches and App waits for an in-flight job before opening that outline. Sequential per-outline loading bounds memory (one doc at a time), but large idle outlines can make a background pass slow; failures retry on the next 30 s interval/manual sync |
+| M8 background sync race/persistence | BackgroundSync persists pulls through `OutlineSession` — including partially applied pulls in `finally` before disposing — and propagates engine errors; pauses during outline switches and App waits for an in-flight job before opening that outline. Sequential per-outline loading bounds memory (one doc at a time), but large idle outlines can make a background pass slow; failures retry on the next 10 s interval/manual/focus/online sync. The open outline additionally uses the live `/wait` watcher (in-process broker, 500 ms fallback); if the process or network is unavailable, edits queue and the existing retry/focus/online hooks recover. Concurrent offline/online edits use CRDT convergence plus a pre-merge local history checkpoint and toast, and focused RowEditor commits three-way merge remote text into dirty buffers (`mergeRemoteText`); no manual conflict picker |
 | M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage plus prebuilt Linux `au-outline-sync` tarballs (`v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.2.0`, `v0.2.1` with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, production two-device deploy/backup drill, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
 | Web/sync server: snapshot/prune and cutover safety | Server assigns per-outline cursors in Postgres; snapshot upload must be monotonic, blob fsynced before pointer/prune transaction, covered updates deleted only with a durable committed snapshot (tests cover monotonic rejection/prune/delta). Sync state v1/old Cloudflare remote objects are not migrated; local outlines are preserved and re-uploaded after server URL/account setup. |
 | Web/sync server: Postgres + blob backup consistency | Back up Postgres (`pg_dump -Fc`) and blobs (`/var/lib/au-outline/blobs` for binary/systemd deploy, `/data/blobs` or `blob-data` volume for Compose) as one coordinated procedure (quiesce writes or manifest); restore both together and verify health + sync read. No in-process backup CLI; migrations are forward-only under Postgres advisory lock; backup before upgrades; restore drill still pending. |

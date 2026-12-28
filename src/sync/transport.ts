@@ -39,6 +39,12 @@ export interface DeleteResult {
   deletedAt: number | null;
 }
 
+export interface WaitResult {
+  cursor: number;
+  deletedAt: number | null;
+  changed: boolean;
+}
+
 export interface SyncApi {
   listOutlines(): Promise<RemoteOutline[]>;
   putUpdate(outlineId: string, deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult>;
@@ -47,6 +53,8 @@ export interface SyncApi {
   getSnapshot(outlineId: string, expectedSha256: string): Promise<Uint8Array | null>;
   putSnapshot(outlineId: string, coversCursor: number, bytes: Uint8Array): Promise<PutResult>;
   deleteOutline(outlineId: string): Promise<DeleteResult>;
+  /** Optional long-poll for remote cursor changes (HTTP server provides this). */
+  waitForChanges?(outlineId: string, since: number, timeoutMs: number): Promise<WaitResult>;
 }
 
 export interface SyncHttpRequest {
@@ -174,6 +182,11 @@ const DeleteSchema = z.object({
   deleted: z.boolean(),
   deletedAt: z.number().nullable(),
 });
+const WaitSchema = z.object({
+  cursor: z.number().int().nonnegative(),
+  deletedAt: z.number().nullable(),
+  changed: z.boolean(),
+});
 
 function decodeJson(body: Uint8Array | null | undefined): unknown {
   if (!body || body.length === 0) return null;
@@ -293,6 +306,16 @@ export function createHttpSyncApi(
       const res = await request("DELETE", `/api/outlines/${encode(outlineId)}`);
       assertOk(res, "delete outline");
       return DeleteSchema.parse(decodeJson(res.body));
+    },
+
+    async waitForChanges(outlineId, since, timeoutMs) {
+      const res = await request(
+        "GET",
+        `/api/outlines/${encode(outlineId)}/wait?since=${since}&timeout=${Math.max(0, Math.floor(timeoutMs))}`,
+      );
+      if (res.status === 204) return { cursor: since, deletedAt: null, changed: false };
+      assertOk(res, "wait for changes");
+      return WaitSchema.parse(decodeJson(res.body));
     },
   };
 }

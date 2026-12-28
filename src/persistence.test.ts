@@ -16,6 +16,7 @@ class MemoryStorage implements OutlineStorage {
   appendCalls = 0;
   compactCalls = 0;
   failAppends = 0;
+  journal?: (id: string, record: Uint8Array) => void;
 
   async open(id: string): Promise<OpenOutlineData> {
     return {
@@ -144,6 +145,47 @@ describe("OutlineSession persistence", () => {
     ]);
     reopened.session.dispose();
     reopened.store.close();
+  });
+
+  it("journals edits made while an append is in flight", async () => {
+    const storage = new MemoryStorage();
+    const journaled: Uint8Array[] = [];
+    storage.journal = (_id, record) => {
+      journaled.push(record);
+    };
+    const { session, store } = await createOutline("o-journal", "Original", storage);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const originalAppend = storage.append.bind(storage);
+    storage.append = async (id, record) => {
+      await originalAppend(id, record);
+      entered();
+      await gate;
+    };
+    store.insertNode({ parentId: null, text: "first" });
+    const pending = session.flush();
+    await started;
+    store.setTitle("Renamed");
+    session.journalPending();
+    expect(journaled).toHaveLength(1);
+    storage.open = async (id) => ({
+      snapshot: storage.snapshots.get(id) ?? null,
+      records: [...(storage.logs.get(id) ?? []), ...journaled],
+    });
+    const recovered = await openOutline("o-journal", storage);
+    release();
+    await pending;
+    session.dispose();
+    expect(recovered.store.title()).toBe("Renamed");
+    expect(recovered.store.rows().map((r) => recovered.store.getText(r.id))).toEqual(["first"]);
+    recovered.session.dispose();
+    recovered.store.close();
   });
 
   it("autosaves on the debounce timer", async () => {

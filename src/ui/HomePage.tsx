@@ -84,10 +84,20 @@ export function HomePage({ onLogin, onSignup }: HomePageProps) {
     <main className="home-page" aria-labelledby="home-title">
       <header className="home-header">
         <span className="home-wordmark">au-outline</span>
-        <span className="home-header-note">Local-first outlines</span>
+        <nav className="home-nav" aria-label="Home sections">
+          <a href="#features">Features</a>
+          <a href="#sync">Sync</a>
+          <a href="#self-host">Self-host</a>
+        </nav>
+        <div className="home-header-right">
+          <span className="home-header-note">Local-first outlines</span>
+          <a className="home-header-link" href="#account">
+            Account
+          </a>
+        </div>
       </header>
 
-      <div className="home-layout">
+      <div className="home-layout" id="account">
         <section className="home-intro">
           <h1 id="home-title">A quiet desk for outlines.</h1>
           <p className="home-lede">
@@ -96,9 +106,9 @@ export function HomePage({ onLogin, onSignup }: HomePageProps) {
           </p>
           <ul className="home-facts" aria-label="Highlights">
             <li>Keyboard-first editing, search, history and inline Markdown.</li>
-            <li>Local-first desktop app — write without signing in.</li>
-            <li>Optional end-to-end encrypted sync on your own server.</li>
-            <li>Open sign-up on this server; your outlines stay yours.</li>
+            <li>Local-first desktop and web apps — write without signing in.</li>
+            <li>Instant sync when online, with offline merges and recovery history.</li>
+            <li>Self-hosted on your own server; optional end-to-end encryption.</li>
           </ul>
         </section>
 
@@ -218,6 +228,110 @@ export function HomePage({ onLogin, onSignup }: HomePageProps) {
               Using the desktop app? Start local-only, then sign in from Settings → Sync to turn on
               online sync.
             </p>
+          </div>
+        </section>
+      </div>
+
+      <div className="home-sections">
+        <section className="home-section" id="features" aria-labelledby="home-features-title">
+          <div className="home-section-head">
+            <h2 id="home-features-title">Write first. Sync second.</h2>
+            <p className="home-section-lede">
+              An outline editor built for long stretches at the keyboard: local-first storage,
+              instant rows, and tools that stay out of the way until you reach for them.
+            </p>
+          </div>
+          <div className="home-columns">
+            <article className="home-feature">
+              <span className="home-feature-label">Fast by construction</span>
+              <h3>Designed for 100k rows</h3>
+              <p>
+                Virtualized rows, an incremental row cache and Loro CRDT updates keep typing and
+                opening large outlines immediate. Nothing waits on the network while you write.
+              </p>
+            </article>
+            <article className="home-feature">
+              <span className="home-feature-label">Outline-native tools</span>
+              <h3>Everything in the page</h3>
+              <p>
+                Nested bullets, Markdown checkboxes, clickable tags, mirrors and backlinks,
+                inline math, full-text search, history checkpoints and deep-link node pages.
+              </p>
+            </article>
+            <article className="home-feature">
+              <span className="home-feature-label">Your own server</span>
+              <h3>Keep the desk yours</h3>
+              <p>
+                Run the Go + Postgres server on a small VPS, choose open or closed sign-up, and
+                opt into end-to-end encryption before syncing sensitive outlines.
+              </p>
+            </article>
+          </div>
+        </section>
+
+        <section className="home-section" id="sync" aria-labelledby="home-sync-title">
+          <div className="home-section-head">
+            <h2 id="home-sync-title">Your desk, everywhere.</h2>
+            <p className="home-section-lede">
+              The desktop and web clients share one sync protocol. When both are online, changes
+              land on the other screen as you finish typing; when you are offline, edits wait
+              locally and merge cleanly when the connection returns.
+            </p>
+          </div>
+          <dl className="home-sync-facts">
+            <div className="home-sync-fact">
+              <dt>Online</dt>
+              <dd>
+                Local edits upload after a short pause and the other clients wake through the
+                server’s long-poll cursor feed, so the same list is on both screens.
+              </dd>
+            </div>
+            <div className="home-sync-fact">
+              <dt>Offline</dt>
+              <dd>
+                Outlines stay fully editable on this device. Pending changes remain queued and
+                retry automatically when the server is reachable again.
+              </dd>
+            </div>
+            <div className="home-sync-fact">
+              <dt>Concurrent edits</dt>
+              <dd>
+                CRDT operations merge instead of overwriting each other. If you edited offline
+                while another device saved online, both sides converge and a “Before merging
+                remote changes” checkpoint is kept in History so either version can be previewed
+                and restored.
+              </dd>
+            </div>
+            <div className="home-sync-fact">
+              <dt>Encryption</dt>
+              <dd>
+                Optional end-to-end encryption wraps sync blobs on the client before they leave
+                this device; the server stores ciphertext, sizes and cursors only.
+              </dd>
+            </div>
+          </dl>
+        </section>
+
+        <section className="home-section" id="self-host" aria-labelledby="home-host-title">
+          <div className="home-host-grid">
+            <div className="home-section-head">
+              <h2 id="home-host-title">Self-host in one command.</h2>
+              <p className="home-section-lede">
+                Bring your own Linux VPS and domain. The deploy script downloads the prebuilt
+                server binary, sets up PostgreSQL and Caddy with HTTPS, and keeps other sites on
+                the same server untouched.
+              </p>
+              <pre className="home-code" aria-label="Deploy command">
+                <code>sudo bash deploy/deploy.sh notes.example.com</code>
+              </pre>
+            </div>
+            <ul className="home-host-list" aria-label="Server capabilities">
+              <li>Web app, API and admin insights served from one origin</li>
+              <li>Open sign-up or closed accounts; superadmin roles and storage quotas</li>
+              <li>Postgres metadata, filesystem blobs, snapshots and tombstones</li>
+              <li>Prebuilt Linux binaries for amd64 and arm64 — no build on the VPS</li>
+              <li>Existing Caddy domains preserved; public HTTPS via automatic Caddy certs</li>
+            </ul>
           </div>
         </section>
       </div>

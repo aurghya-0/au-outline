@@ -2,7 +2,7 @@ import { VersionVector } from "loro-crdt";
 import type { OutlineStore } from "../store/outlineStore";
 import { frameBlob, unframeBlob } from "./blob";
 import { SyncApiError } from "./transport";
-import type { RemoteOutline, SyncApi } from "./transport";
+import type { RemoteOutline, SyncApi, WaitResult } from "./transport";
 
 export interface SyncStateStore {
   read(): Promise<string | null>;
@@ -106,6 +106,10 @@ export interface SyncEngineOptions {
   snapshotUpdates?: number;
   snapshotBytes?: number;
   onStatus?: (status: SyncStatus) => void;
+  /** Long-poll timeout (ms) for remote cursor changes; 0 disables the live watcher. */
+  waitTimeoutMs?: number;
+  /** Called before remote changes are merged over local pending edits; save a recovery checkpoint here. */
+  onConflictMerge?: () => void | Promise<void>;
 }
 
 function vvFromRecord(record: Record<string, number>): VersionVector {
@@ -142,6 +146,8 @@ export class OutlineSyncEngine {
   readonly #snapshotBytes: number;
   readonly #onStatus: ((status: SyncStatus) => void) | undefined;
   readonly #fallbackDeviceId: string;
+  readonly #waitTimeoutMs: number;
+  readonly #onConflictMerge: (() => void | Promise<void>) | undefined;
 
   #state: SyncState | null = null;
   #localChanges = 0;
@@ -158,6 +164,9 @@ export class OutlineSyncEngine {
   #disposed = false;
   #compactQueued = false;
   #lastStatus: SyncStatus | null = null;
+  #waitError: string | undefined;
+  #watching = false;
+  #ownPushCursors = new Set<number>();
 
   constructor(opts: SyncEngineOptions) {
     this.outlineId = opts.outlineId;
@@ -172,6 +181,8 @@ export class OutlineSyncEngine {
     this.#snapshotBytes = opts.snapshotBytes ?? 2 * 1024 * 1024;
     this.#onStatus = opts.onStatus;
     this.#fallbackDeviceId = opts.deviceId;
+    this.#waitTimeoutMs = opts.waitTimeoutMs ?? 0;
+    this.#onConflictMerge = opts.onConflictMerge;
   }
 
   /** Load persisted sync state, subscribe to local edits and start timers. */
@@ -199,12 +210,14 @@ export class OutlineSyncEngine {
         void this.pull();
       }, this.#pullIntervalMs);
     }
+    this.#startWatcher();
     this.#emitStatus();
   }
 
   status(): SyncStatus {
     const pending = Math.max(0, this.#localChanges - this.#pushedChanges);
     if (this.#lastError) return { phase: "offline", pending, error: this.#lastError };
+    if (this.#waitError) return { phase: "offline", pending };
     if (this.#inFlight > 0) return { phase: "syncing", pending };
     if (pending > 0) return { phase: "pending", pending };
     return { phase: "synced", pending: 0 };
@@ -214,17 +227,21 @@ export class OutlineSyncEngine {
   syncNow(): Promise<void> {
     this.#clearRetry();
     return this.#enqueue(async () => {
-      await this.#push();
-      await this.#pull();
+      const hadLocal = this.#hasLocalPending();
+      const ownCursor = await this.#push();
+      await this.#pull(hadLocal, ownCursor);
     });
   }
 
   pushNow(): Promise<void> {
-    return this.#enqueue(() => this.#push());
+    return this.#enqueue(async () => {
+      await this.#push();
+    });
   }
 
   pull(): Promise<void> {
-    return this.#enqueue(() => this.#pull());
+    const hadLocal = this.#hasLocalPending();
+    return this.#enqueue(() => this.#pull(hadLocal, null));
   }
 
   /** Upload a fresh snapshot at the last applied cursor; server prunes covered updates. */
@@ -242,6 +259,52 @@ export class OutlineSyncEngine {
     this.#pushTimer = null;
     this.#retryTimer = null;
     this.#pullTimer = null;
+  }
+
+  #hasLocalPending(): boolean {
+    if (this.#state === null) return false;
+    return this.#store.hasChangesSince(vvFromRecord(this.#state.lastPushedVV));
+  }
+
+  #startWatcher(): void {
+    if (this.#watching || this.#waitTimeoutMs <= 0 || !this.#api.waitForChanges) return;
+    this.#watching = true;
+    void (async () => {
+      while (!this.#disposed && this.#state !== null) {
+        const state = this.#state;
+        try {
+          const result: WaitResult = await this.#api.waitForChanges!(
+            this.outlineId,
+            state.cursor,
+            this.#waitTimeoutMs,
+          );
+          if (this.#disposed) return;
+          if (this.#waitError) {
+            this.#waitError = undefined;
+            this.#emitStatus();
+          }
+          if (result.changed || result.cursor > state.cursor || result.deletedAt !== null) {
+            await this.pull();
+          }
+        } catch (error) {
+          if (this.#disposed) return;
+          if (error instanceof SyncApiError && error.status === 404) {
+            await this.#waitDelay(250);
+            continue;
+          }
+          this.#waitError = error instanceof Error ? error.message : String(error);
+          this.#emitStatus();
+          await this.#waitDelay(Math.min(Math.max(this.#retryBaseMs, 1000), 5000));
+        }
+      }
+    })();
+  }
+
+  #waitDelay(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      (timer as { unref?: () => void }).unref?.();
+    });
   }
 
   // ---- internals -----------------------------------------------------------
@@ -328,10 +391,10 @@ export class OutlineSyncEngine {
     }
   }
 
-  async #push(): Promise<void> {
+  async #push(): Promise<number | null> {
     const state = this.#stateOrThrow();
     const from = vvFromRecord(state.lastPushedVV);
-    if (!this.#store.hasChangesSince(from)) return;
+    if (!this.#store.hasChangesSince(from)) return null;
     const captured = this.#localChanges;
     const seq = state.seq + 1;
     const available = this.#store.exportUpdate(from);
@@ -339,7 +402,8 @@ export class OutlineSyncEngine {
     // the upload is in flight must stay pending for the next update.
     const exportedVV = recordFromVV(this.#store.versionVector());
     const blob = frameBlob(available);
-    await this.#api.putUpdate(this.outlineId, state.deviceId, seq, blob);
+    const result = await this.#api.putUpdate(this.outlineId, state.deviceId, seq, blob);
+    this.#ownPushCursors.add(result.cursor);
 
     // state.cursor intentionally does not jump to the returned cursor: another device
     // may have written updates between old cursor and this ack; pull advances contiguously.
@@ -358,6 +422,7 @@ export class OutlineSyncEngine {
       void this.pull();
     }
     if (this.#localChanges > this.#pushedChanges) this.#schedulePush();
+    return result.cursor;
   }
 
   async #compact(): Promise<void> {
@@ -382,8 +447,20 @@ export class OutlineSyncEngine {
     }
   }
 
-  async #pull(): Promise<void> {
+  async #notifyConflict(already: boolean, localPending: boolean): Promise<boolean> {
+    if (already || !localPending || !this.#onConflictMerge) return already;
+    try {
+      await this.#onConflictMerge();
+    } catch {
+      // A failed recovery checkpoint must not block applying remote CRDT updates.
+    }
+    return true;
+  }
+
+  async #pull(localPending = false, ownCursor: number | null = null): Promise<void> {
     const state = this.#stateOrThrow();
+    const mergeRisk = localPending || this.#ownPushCursors.size > 0;
+    let conflictNotified = false;
     for (let pageCount = 0; pageCount < 10_000; pageCount++) {
       let page;
       try {
@@ -395,6 +472,7 @@ export class OutlineSyncEngine {
       let progressed = false;
 
       if (page.snapshot && page.snapshot.cursor > state.cursor) {
+        conflictNotified = await this.#notifyConflict(conflictNotified, mergeRisk);
         const raw = await this.#api.getSnapshot(this.outlineId, page.snapshot.sha256);
         if (raw === null) throw new Error(`snapshot download failed: ${page.snapshot.sha256}`);
         await this.#importRemote(raw);
@@ -412,6 +490,11 @@ export class OutlineSyncEngine {
             `missing sync update cursor ${expectedCursor} (received ${update.cursor})`,
           );
         }
+        const isOwnPush =
+          update.cursor === ownCursor || this.#ownPushCursors.has(update.cursor);
+        if (!isOwnPush) {
+          conflictNotified = await this.#notifyConflict(conflictNotified, mergeRisk);
+        }
         const raw = await this.#api.getUpdate(this.outlineId, update.cursor, update.sha256);
         if (raw === null) throw new Error(`missing sync update ${update.cursor}`);
         await this.#importRemote(raw);
@@ -427,6 +510,7 @@ export class OutlineSyncEngine {
         throw new Error(`sync cursor did not advance (at ${state.cursor}, server ${page.cursor})`);
       }
     }
+    this.#ownPushCursors.clear();
     if (this.#compactQueued) {
       this.#compactQueued = false;
       await this.#compact();
