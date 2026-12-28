@@ -155,6 +155,23 @@ pub fn outline_delete(id: String, dir: State<'_, DataDir>) -> Result<(), String>
 }
 
 #[tauri::command]
+pub fn outline_trash(id: String, dir: State<'_, DataDir>) -> Result<String, String> {
+    let d = outline_dir(&dir.0, &id)?;
+    if !d.is_dir() {
+        return Err(format!("outline not found: {id}"));
+    }
+    let trash = dir.0.join("trash");
+    fs::create_dir_all(&trash).map_err(|e| format!("create trash: {e}"))?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let name = format!("{id}-{millis}-{}", std::process::id());
+    fs::rename(&d, trash.join(&name)).map_err(|e| format!("trash outline: {e}"))?;
+    Ok(format!("trash/{name}"))
+}
+
+#[tauri::command]
 pub fn index_read(dir: State<'_, DataDir>) -> Result<Option<String>, String> {
     match fs::read_to_string(dir.0.join("index.json")) {
         Ok(s) => Ok(Some(s)),

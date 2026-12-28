@@ -13,6 +13,8 @@ export interface OutlineStorage {
   append(id: string, record: Uint8Array): Promise<void>;
   compact(id: string, snapshot: Uint8Array): Promise<void>;
   remove(id: string): Promise<void>;
+  /** Optional recoverable delete; IpcStorage/FsOutlineStorage move to trash. */
+  trashOutline?(id: string): Promise<string>;
   readIndex(): Promise<string | null>;
   writeIndex(json: string): Promise<void>;
   /** Local history checkpoints; optional so simple test storage can skip it. */
@@ -40,6 +42,10 @@ export class IpcStorage implements OutlineStorage {
 
   async remove(id: string): Promise<void> {
     await invoke("outline_delete", { id });
+  }
+
+  async trashOutline(id: string): Promise<string> {
+    return invoke<string>("outline_trash", { id });
   }
 
   async readIndex(): Promise<string | null> {

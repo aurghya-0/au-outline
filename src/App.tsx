@@ -1,8 +1,22 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { initCrdt } from "./crdt";
-import { isTauri } from "./ipc";
+import { invoke, isTauri } from "./ipc";
+import { readHistory, recordHistoryFrontiers, frontiersOfStore } from "./history";
+import {
+  applyEdits,
+  changedBetween,
+  checkExpectedVersion,
+  editForTool,
+  frontierOf,
+  parseExpectedVersion,
+  previewEdits,
+  validateBatch,
+} from "./mcp/operations";
+import { WriteError } from "./mcp/codes";
+import { OutlineStore } from "./store/outlineStore";
 import { buildClipboardNodes, toOpml } from "./model/clipboard";
 import { newId } from "./model/id";
 import { detectImportFormat, MAX_IMPORT_BYTES, parseImport } from "./model/importers";
@@ -11,6 +25,7 @@ import {
   createOutline,
   emptyIndex,
   openOutline,
+  openStore,
   readIndex,
   readTextFile,
   writeIndex,
@@ -160,6 +175,7 @@ export default function App() {
   const syncGenerationRef = useRef(0);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const importModeRef = useRef<"new" | "append">("new");
+  const bridgeCheckpointedRef = useRef(new Set<string>());
 
   const sessionOptions = useRef<SessionOptions>({
     onStatus: (s) => {
@@ -476,6 +492,11 @@ export default function App() {
       activateSessionState(opened, idx, { sessionRef, indexRef }, { setIndex, setSession, setTitle });
       const currentId = opened.session.id;
       getGlobalSearch().attachLive(currentId, opened.store);
+      if (isTauri) {
+        void invoke("outline_lock_acquire", { id: currentId }).catch((e) => {
+          pushToast(`Outline lock: ${e instanceof Error ? e.message : String(e)}`);
+        });
+      }
       void opened.session.captureCheckpoint("Opened");
       titleUnsubRef.current = opened.store.subscribe(() => {
         const t = opened.store.title();
@@ -494,11 +515,11 @@ export default function App() {
       });
       if (!readyMarkedRef.current) {
         readyMarkedRef.current = true;
-        markStartup("outline_ready");
+        requestAnimationFrame(() => requestAnimationFrame(() => markStartup("outline_ready")));
       }
       void refreshSync();
     },
-    [getGlobalSearch, refreshSync, writeIndexSoon],
+    [getGlobalSearch, pushToast, refreshSync, writeIndexSoon],
   );
 
   const closeCurrent = useCallback(async () => {
@@ -512,6 +533,7 @@ export default function App() {
       await prev.flush();
       prev.dispose();
       prev.store.close();
+      if (isTauri) await invoke("outline_lock_release", { id: prev.id }).catch(() => {});
     }
   }, [getGlobalSearch, stopSync]);
 
@@ -615,6 +637,15 @@ export default function App() {
 
   useEffect(() => {
     if (!isTauri) return;
+    const timer = window.setInterval(() => {
+      const current = sessionRef.current;
+      if (current) void invoke("outline_lock_heartbeat", { id: current.id }).catch(() => {});
+    }, 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri) return;
     let disposed = false;
     let unlisten: (() => void) | null = null;
     let closing = false;
@@ -628,6 +659,8 @@ export default function App() {
         commitRef.current?.();
         try {
           await Promise.all([flushIndexNow(), sessionRef.current?.flush()]);
+          const current = sessionRef.current;
+          if (current) await invoke("outline_lock_release", { id: current.id }).catch(() => {});
         } finally {
           if (!disposed) await win.destroy().catch(() => {});
         }
@@ -871,6 +904,264 @@ export default function App() {
     },
     [discoverOutlines, refreshSync],
   );
+
+  const setMcpWrites = useCallback(async (enabled: boolean): Promise<void> => {
+    const current = settingsRef.current;
+    if (!current) throw new Error("settings are not ready yet");
+    commitRef.current?.();
+    await sessionRef.current?.flush();
+    const next: AppSettings = { ...current, ...(enabled ? { mcpAllowWrites: true } : { mcpAllowWrites: undefined }) };
+    if (!enabled) delete next.mcpAllowWrites;
+    await saveSettings(next);
+    settingsRef.current = next;
+    setSettings(next);
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    const handleBridgeRequest = async (payload: {
+      id: string;
+      operation: string;
+      args?: Record<string, unknown>;
+    }): Promise<void> => {
+      const args = payload.args ?? {};
+      const run = async (): Promise<Record<string, unknown>> => {
+        if (settingsRef.current?.mcpAllowWrites !== true) {
+          throw new WriteError("writes_disabled", "MCP writes are disabled in Settings");
+        }
+        const storage = storageRef.current;
+        const requireCurrent = (id: string) => {
+          const cur = sessionRef.current;
+          if (!cur || cur.id !== id) {
+            throw new WriteError("outline_not_open", `Outline ${id} is not open in the running app`);
+          }
+          return cur;
+        };
+        const persistIndex = async (next: OutlineIndexFile): Promise<void> => {
+          indexRef.current = next;
+          setIndex(next);
+          await writeIndexNow(next);
+        };
+        const checkpointFirst = async (id: string, pre: ReturnType<typeof frontiersOfStore>): Promise<void> => {
+          if (bridgeCheckpointedRef.current.has(id)) return;
+          bridgeCheckpointedRef.current.add(id);
+          await recordHistoryFrontiers(storage, id, pre, "Before MCP edit", Date.now()).catch(() => {});
+        };
+        const touchIndex = async (id: string, nextTitle: string): Promise<void> => {
+          const idx = indexRef.current;
+          if (!idx) return;
+          const entry = idx.outlines.find((o) => o.id === id);
+          if (!entry) return;
+          await persistIndex({
+            ...idx,
+            outlines: idx.outlines.map((o) =>
+              o.id === id ? { ...o, title: nextTitle || o.title, updatedAt: Date.now() } : o,
+            ),
+          });
+        };
+
+        if (payload.operation === "create_outline") {
+          const title = typeof args.title === "string" ? args.title : "";
+          if (title.length > 1000) throw new WriteError("invalid_argument", "title is too long");
+          const markdown = typeof args.markdown === "string" ? args.markdown : "";
+          const id = newId();
+          const store = OutlineStore.create(title);
+          try {
+            let changedNodeIds: string[] = [];
+            let createdNodeIds: string[] = [];
+            if (markdown.trim() !== "") {
+              const result = applyEdits(store, [{ op: "append_markdown", markdown }]);
+              changedNodeIds = result.changedNodeIds;
+              createdNodeIds = result.createdNodeIds;
+            }
+            await storage.compact(id, store.save());
+            const idx = indexRef.current;
+            if (!idx) throw new WriteError("storage_error", "Outline index is not loaded");
+            const next: OutlineIndexFile = {
+              ...idx,
+              outlines: [...idx.outlines, { id, title, updatedAt: Date.now() }],
+              lastOpenedId: idx.lastOpenedId ?? id,
+            };
+            await persistIndex(next);
+            return {
+              outlineId: id,
+              tool: payload.operation,
+              title,
+              created: true,
+              version: frontierOf(store),
+              changedNodeIds,
+              createdNodeIds,
+            };
+          } finally {
+            store.close();
+          }
+        }
+
+        if (payload.operation === "delete_outline") {
+          const id = typeof args.outlineId === "string" ? args.outlineId : "";
+          if (!id) throw new WriteError("invalid_argument", "outlineId is required");
+          const idx = indexRef.current;
+          if (!idx) throw new WriteError("storage_error", "Outline index is not loaded");
+          const entry = idx.outlines.find((o) => o.id === id);
+          if (!entry) throw new WriteError("outline_not_found", `Outline not found: ${id}`);
+          let version: Record<string, number> = {};
+          const cur = sessionRef.current;
+          if (cur && cur.id === id) {
+            commitRef.current?.();
+            version = frontierOf(cur.store);
+            setSession(null);
+            await closeCurrent();
+          } else {
+            const store = await openStore(id, storage);
+            try {
+              version = frontierOf(store);
+            } finally {
+              store.close();
+            }
+          }
+          const trashedTo = storage.trashOutline
+            ? await storage.trashOutline(id)
+            : (await storage.remove(id), `trash/${id}`);
+          const hidden = idx.hiddenRemoteIds ?? [];
+          let next: OutlineIndexFile = {
+            ...idx,
+            outlines: idx.outlines.filter((o) => o.id !== id),
+            lastOpenedId: idx.lastOpenedId === id ? null : idx.lastOpenedId,
+            hiddenRemoteIds: hidden.includes(id) ? hidden : [...hidden, id],
+          };
+          if (next.outlines.length === 0) {
+            const nid = newId();
+            const ntitle = "My outline";
+            const created = await createOutline(nid, ntitle, storage, sessionOptions);
+            next = {
+              version: 1,
+              hiddenRemoteIds: next.hiddenRemoteIds,
+              outlines: [{ id: nid, title: ntitle, updatedAt: Date.now() }],
+              lastOpenedId: nid,
+            };
+            await persistIndex(next);
+            activate(created, next);
+          } else {
+            const target = next.lastOpenedId ?? next.outlines[0]!.id;
+            next = { ...next, lastOpenedId: target };
+            await persistIndex(next);
+            if (!sessionRef.current) {
+              const opened = await openOutline(target, storage, sessionOptions);
+              activate(opened, next);
+            }
+          }
+          return {
+            outlineId: id,
+            tool: payload.operation,
+            deleted: true,
+            trashedTo,
+            version,
+            changedNodeIds: [],
+            warnings: ["R2 objects are untouched; recover with the local trash or checkpoints"],
+          };
+        }
+
+        const outlineId = typeof args.outlineId === "string" ? args.outlineId : "";
+        if (!outlineId) throw new WriteError("invalid_argument", "outlineId is required");
+        const cur = requireCurrent(outlineId);
+        commitRef.current?.();
+        const expected = parseExpectedVersion(args.expectedVersion);
+        checkExpectedVersion(cur.store, expected);
+        if (payload.operation === "apply_edits") {
+          const edits = validateBatch(args.edits);
+          if (args.dryRun === true) {
+            return {
+              outlineId,
+              ...previewEdits(cur.store, edits),
+              version: frontierOf(cur.store),
+            };
+          }
+          const pre = frontiersOfStore(cur.store);
+          const result = applyEdits(cur.store, edits);
+          await checkpointFirst(outlineId, pre);
+          await cur.flush();
+          await touchIndex(outlineId, cur.store.title());
+          void engineRef.current?.pushNow();
+          return {
+            outlineId,
+            tool: payload.operation,
+            version: frontierOf(cur.store),
+            changedNodeIds: result.changedNodeIds,
+            createdNodeIds: result.createdNodeIds,
+          };
+        }
+        if (payload.operation === "restore_checkpoint") {
+          const checkpointId = typeof args.checkpointId === "string" ? args.checkpointId : "";
+          const history = await readHistory(storage, outlineId);
+          const checkpoint = history.checkpoints.find((c) => c.id === checkpointId);
+          if (!checkpoint) throw new WriteError("checkpoint_not_found", `Checkpoint not found: ${checkpointId}`);
+          const before = OutlineStore.load(cur.store.save());
+          try {
+            const pre = frontiersOfStore(cur.store);
+            if (!cur.store.revertToFrontiers(checkpoint.frontiers)) {
+              throw new WriteError("storage_error", "Unable to restore checkpoint");
+            }
+            const changedNodeIds = changedBetween(before, cur.store);
+            await checkpointFirst(outlineId, pre);
+            await cur.flush();
+            await touchIndex(outlineId, cur.store.title());
+            void engineRef.current?.pushNow();
+            return {
+              outlineId,
+              tool: payload.operation,
+              restoredCheckpointId: checkpointId,
+              version: frontierOf(cur.store),
+              changedNodeIds,
+              createdNodeIds: [],
+            };
+          } finally {
+            before.close();
+          }
+        }
+        const edit = editForTool(payload.operation, args);
+        const pre = frontiersOfStore(cur.store);
+        const result = applyEdits(cur.store, [edit]);
+        await checkpointFirst(outlineId, pre);
+        await cur.flush();
+        await touchIndex(outlineId, cur.store.title());
+        void engineRef.current?.pushNow();
+        return {
+          outlineId,
+          tool: payload.operation,
+          version: frontierOf(cur.store),
+          changedNodeIds: result.changedNodeIds,
+          createdNodeIds: result.createdNodeIds,
+        };
+      };
+      let response: Record<string, unknown>;
+      try {
+        response = { ok: true, result: await run() };
+      } catch (error) {
+        const detail =
+          error instanceof WriteError
+            ? { code: error.code, message: error.message, ...(error.details ?? {}) }
+            : { code: "storage_error", message: error instanceof Error ? error.message : String(error) };
+        response = { ok: false, error: detail };
+      }
+      await invoke("mcp_bridge_respond", {
+        id: payload.id,
+        responseJson: JSON.stringify(response),
+      }).catch(() => {});
+    };
+    void listen<{ id: string; operation: string; args?: Record<string, unknown> }>(
+      "mcp_bridge_request",
+      (event) => void handleBridgeRequest(event.payload),
+    ).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [activate, closeCurrent, sessionOptions, setIndex, writeIndexNow]);
 
   const syncSettingsNow = useCallback(
     async (url: string, tokenInput: string) => {
@@ -1247,6 +1538,8 @@ export default function App() {
           encryptionEnabled={encryptionEnabled}
           encryptionUnlocked={encryptionUnlocked}
           hiddenRemoteIds={index?.hiddenRemoteIds ?? []}
+          mcpAllowWrites={settings.mcpAllowWrites === true}
+          onSetMcpWrites={setMcpWrites}
           onSave={applySyncSettings}
           onSyncNow={syncSettingsNow}
           onSignIn={signInWithSync}

@@ -8,6 +8,8 @@ export interface AppSettings {
   deviceId: string;
   /** Optional E2E encryption metadata; the master key itself lives in the OS keychain. */
   encryption?: SyncEncryptionMeta;
+  /** Opt-in for MCP write tools/bridge mutations (off by default). */
+  mcpAllowWrites?: boolean;
 }
 
 export function parseEncryptionMeta(value: unknown): SyncEncryptionMeta | undefined {
@@ -54,6 +56,7 @@ export async function loadSettings(): Promise<AppSettings> {
     };
     const encryption = parseEncryptionMeta(data.encryption);
     if (encryption) settings.encryption = encryption;
+    if (data.mcpAllowWrites === true) settings.mcpAllowWrites = true;
     if (settings.deviceId !== data.deviceId) await saveSettings(settings);
     return settings;
   } catch {

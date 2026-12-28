@@ -108,17 +108,18 @@ test("sync propagates edits, titles, and new outlines across multiple outlines",
   await openApp(b);
   await configure(b);
   const sidebarB = b.getByRole("complementary", { name: "Outlines" });
-  await expect(sidebarB.getByRole("button", { name: "Synced outline", exact: true })).toHaveCount(2, {
+  // Background sync may replace the "Synced outline" placeholders with real titles.
+  await expect(sidebarB.getByRole("button", { name: "Work", exact: true })).toHaveCount(1, {
+    timeout: 10_000,
+  });
+  await expect(sidebarB.getByRole("button", { name: "Personal", exact: true })).toHaveCount(1, {
     timeout: 10_000,
   });
   // Open both so B has local copies with sync state.
-  while ((await sidebarB.getByRole("button", { name: "Synced outline", exact: true }).count()) > 0) {
-    await sidebarB.getByRole("button", { name: "Synced outline", exact: true }).first().click();
-    await expect
-      .poll(async () => b.getByLabel("Outline title").inputValue(), { timeout: 10_000 })
-      .toMatch(/^(Work|Personal)$/);
-  }
+  await sidebarB.getByRole("button", { name: "Work", exact: true }).click();
+  await expect.poll(async () => b.getByLabel("Outline title").inputValue(), { timeout: 10_000 }).toBe("Work");
   await sidebarB.getByRole("button", { name: "Personal", exact: true }).click();
+  await expect.poll(async () => b.getByLabel("Outline title").inputValue(), { timeout: 10_000 }).toBe("Personal");
   await expectLines(b, ["Personal base"]);
 
   // A edits Personal and immediately switches to Work. The blur+switch push

@@ -600,6 +600,16 @@ export class OutlineStore {
     return null;
   }
 
+  /** Run several mutations as one undo step. */
+  transaction<T>(fn: () => T): T {
+    this.#undo.groupStart();
+    try {
+      return fn();
+    } finally {
+      this.#undo.groupEnd();
+    }
+  }
+
   /** Selected ids in order, dropping deleted ids and any node whose selected ancestor covers it. */
   selectedRoots(ids: readonly NodeId[]): NodeId[] {
     const seen = new Set<NodeId>();

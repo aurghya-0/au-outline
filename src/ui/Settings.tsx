@@ -7,6 +7,16 @@ import {
   parseClient,
 } from "../mcp/clientConfig";
 import type { McpClient } from "../mcp/clientConfig";
+import { invoke, isTauri } from "../ipc";
+
+interface BridgeStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  path: string;
+  url: string;
+  version: string;
+}
 
 interface SettingsProps {
   syncUrl: string;
@@ -14,6 +24,8 @@ interface SettingsProps {
   encryptionEnabled: boolean;
   encryptionUnlocked: boolean;
   hiddenRemoteIds?: string[];
+  mcpAllowWrites: boolean;
+  onSetMcpWrites: (enabled: boolean) => Promise<void>;
   onSave: (url: string, token: string) => Promise<void>;
   onSyncNow: (url: string, token: string) => Promise<void>;
   onSignIn: (url: string) => Promise<void>;
@@ -36,6 +48,8 @@ export function Settings({
   encryptionEnabled,
   encryptionUnlocked,
   hiddenRemoteIds = [],
+  mcpAllowWrites,
+  onSetMcpWrites,
   onSave,
   onSyncNow,
   onSignIn,
@@ -60,10 +74,13 @@ export function Settings({
   const [confirmRemoteDelete, setConfirmRemoteDelete] = useState(false);
   const [mcpClient, setMcpClient] = useState<McpClient>("claude");
   const [mcpCopied, setMcpCopied] = useState(false);
+  const [bridge, setBridge] = useState<BridgeStatus | null>(null);
+  const [sidecarPath, setSidecarPath] = useState("au-outline-mcp");
+  const [writesBusy, setWritesBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const mcpConfig = generateMcpConfig(mcpClient, { command: "au-outline-mcp", args: [] });
+  const mcpConfig = generateMcpConfig(mcpClient, { command: sidecarPath, args: [] });
   const mcpText = [
     `Client: ${mcpConfig.label}`,
     `Config: ${mcpConfig.configPath}`,
@@ -80,10 +97,40 @@ export function Settings({
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     urlRef.current?.focus();
+    if (isTauri) {
+      void invoke<BridgeStatus>("mcp_bridge_status").then(setBridge).catch(() => setBridge(null));
+      void invoke<string>("mcp_sidecar_path").then(setSidecarPath).catch(() => {});
+    }
     return () => {
       if (previous?.isConnected) previous.focus();
     };
   }, []);
+
+  const toggleWrites = async (enabled: boolean) => {
+    setWritesBusy(true);
+    setError(null);
+    try {
+      await onSetMcpWrites(enabled);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWritesBusy(false);
+    }
+  };
+
+  const toggleBridge = async () => {
+    if (!isTauri || !bridge) return;
+    setWritesBusy(true);
+    setError(null);
+    try {
+      const next = await invoke<BridgeStatus>("mcp_bridge_set_enabled", { enabled: !bridge.enabled });
+      setBridge(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWritesBusy(false);
+    }
+  };
 
   const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
     if (e.key === "Escape") {
@@ -476,13 +523,48 @@ export function Settings({
           </section>
         )}
         <section className="encryption-section" aria-label="MCP server">
-          <h3>MCP server (read-only)</h3>
+          <h3>MCP server</h3>
           <p className="hint">
             Coding agents can read all local outlines over stdio with{" "}
             <code>au-outline-mcp</code> (tools: list_outlines, get_outline, get_node,
-            search_outlines, export_outline; resources: outline://…). Build the standalone
-            sidecar with <code>pnpm mcp:build</code> or point configs at the binary path.
+            search_outlines, export_outline; resources: outline://…). Writes are opt-in and
+            off by default; the sidecar never sees sync tokens or keychain entries.
           </p>
+          <label className="inline-check">
+            <input
+              type="checkbox"
+              name="mcpAllowWrites"
+              aria-label="Allow MCP writes"
+              checked={mcpAllowWrites}
+              disabled={writesBusy}
+              onChange={(e) => void toggleWrites(e.target.checked)}
+            />
+            Allow MCP writes (mutating tools + live app bridge)
+          </label>
+          {isTauri && bridge && (
+            <div className="mcp-bridge">
+              <p className="hint" data-testid="mcp-bridge-status">
+                Bridge: {bridge.enabled ? "running" : "stopped"} · 127.0.0.1:{bridge.port} ·{" "}
+                <code>{bridge.path}</code>
+              </p>
+              <div className="maintenance-row">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={writesBusy}
+                  onClick={() => void toggleBridge()}
+                >
+                  {bridge.enabled ? "Stop MCP bridge" : "Start MCP bridge"}
+                </button>
+              </div>
+            </div>
+          )}
+          {!isTauri && (
+            <p className="hint" data-testid="mcp-bridge-status">
+              App bridge is available in the desktop app; this browser view can read/write local
+              storage only.
+            </p>
+          )}
           <label className="field">
             <span>Agent client</span>
             <select
@@ -496,11 +578,14 @@ export function Settings({
             >
               {MCP_CLIENTS.map((client) => (
                 <option key={client} value={client}>
-                  {generateMcpConfig(client, { command: "au-outline-mcp", args: [] }).label}
+                  {generateMcpConfig(client, { command: sidecarPath, args: [] }).label}
                 </option>
               ))}
             </select>
           </label>
+          <p className="hint" data-testid="mcp-sidecar-path">
+            Sidecar path: <code>{sidecarPath}</code>
+          </p>
           <pre className="mcp-snippet" data-testid="mcp-snippet">{mcpText}</pre>
           <div className="maintenance-row">
             <button type="button" className="secondary" onClick={() => void copyMcpConfig()}>

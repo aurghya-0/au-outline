@@ -618,12 +618,13 @@ tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlin
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + in-memory R2 fake (Playwright + Tauri smoke)
 sync-worker/               Cloudflare Worker: src/index.ts (+test), src/fake-r2.ts, src/fake-d1.ts, schema.sql, wrangler.toml
-src/mcp/                   stdio MCP sidecar: fsStorage, service, server, config/cli, (M10) bridge client
-docs/mcp.md                MCP tool/resource reference, client setup matrix/snippets, packaging, performance and limits
-scripts/build-mcp.ts       esbuild + Bun compile self-contained au-outline-mcp executable
+src/mcp/                   stdio MCP sidecar: fsStorage, service, server, operations, writer, lock, bridgeClient, audit, codes, config/cli
+src-tauri/src/bridge.rs    authenticated loopback bridge, app outline lock, sidecar path command
+docs/mcp.md                MCP tools/resources/writes/bridge/locks reference, client matrix, packaging, performance and limits
+scripts/build-mcp.ts       esbuild + Bun compile self-contained au-outline-mcp executable + Tauri binaries copy
 scripts/mcp-bench.ts       100k MCP sidecar measurements/gates (initialize/list/pages/search)
 tests/fixtures/mcp-storage shared TS/Rust log-frame fixture + Loro snapshot/log outline
-tests/e2e/mcp.spec.ts      Settings MCP panel snippet switching E2E
+tests/e2e/mcp.spec.ts      Settings MCP panel snippets + write opt-in toggle E2E
 ```
 
 ## Milestones
@@ -641,7 +642,7 @@ tests/e2e/mcp.spec.ts      Settings MCP panel snippet switching E2E
 | M7 Organization, search & data maintenance | **Done.** Lazy rebuildable `GlobalSearchIndex` with live-outline incremental text updates + cross-outline search modal (outline title, breadcrumb, depth, match focus/open); inline `#tag` parsing with reserved status words excluded and `tag:` filter in local/global search; inline node mirrors `((id|alias))` with missing-target rendering, backlinks panel and tag chips; local frontier-checkpoint history (`history.json`, 50-cap, `forkAt` preview, `revertTo` undoable restore); local tombstone GC via Settings maintenance; Worker `DELETE` API + gated remote shard/snapshot pruning via Settings maintenance; Worker split evaluated and not needed (measured budgets green); `pnpm bench:10k` wired into CI | **Evidence:** `pnpm typecheck`; `pnpm test` 168 pass (22 files, including global search/live refresh, tags/refs, history preview/restore/cap, tombstone convergence, mirror/tag CRDT convergence, Worker DELETE, sync prune blocked/allowed); `pnpm e2e` 46 pass (m7 global search/open focus, mirror/backlinks/tags, history preview/restore); `pnpm bench` PASS (narrow 1182.7 ms load / 25.1 ms search / 384.5 MB; wide 1209.1 ms / 26.4 ms / 360.4 MB); `pnpm bench:10k` PASS (127–128 ms load / 2.3–2.5 ms search); cargo fmt/clippy/test 9 pass; cross-outline index first load measured ~233 ms for two 10k outlines, warm no-hit 20k scan 1.8 ms |
 | M8 Sync, security & release | **Implemented; deployment/CI pending.** Deploy real Cloudflare Worker/R2 bucket + `AUTH_TOKEN`/`USER_ID`; multi-user OAuth + D1 token table + revocation; E2E encryption (XChaCha20-Poly1305 payloads, Argon2id key derivation, reserved blob flag, unlock/setup UI); remote outline delete/list versioning + un-hide UI for `hiddenRemoteIds`; background push/pull for all outlines; Worker CORS for a future browser client; platform validation (Windows/macOS build, Linux best-effort keychain/plugins), native IME/clipboard matrix, native Tauri E2E automation; bundled Windows/macOS installers; execute CI workflow | Real Worker smoke from two devices; OAuth/revocation + encrypted two-device sync tests; remote delete/unhide tests; green CI (Windows native + compile checks); installers produced and documented; plan/README updated |
 | M9 Local MCP server (read-only) | **Done.** Standalone stdio MCP sidecar (`src/mcp/`, official TypeScript MCP SDK + zod) reusing model/store/search and the app-data snapshot/log layout; `FsOutlineStorage` validates ids/symlinks/caps, parses CRC-framed logs, tolerant torn tail, never reads settings/tokens, no writes; read-only tools (`list_outlines`, `get_outline` paginated/subtree/depth/byte caps, `get_node` tags/backlinks, `search_outlines` filters/pagination/cache invalidation, `export_outline` markdown/OPML/JSON) with structured errors and cancellation check; `outline://{id}` and `outline://{id}/node/{nodeId}` Markdown resources/templates; config generator + CLI (`config <codex\|claude\|antigravity\|pi\|omp>`) and Settings copyable MCP panel; `pnpm mcp:build` bundles with esbuild + `loro-crdt/base64` then Bun compile (Node SEA not needed; 147 MB Windows exe); `docs/mcp.md` client matrix | **Evidence:** 215 Vitest tests (28 files; 33 new MCP tests + Rust parity test on shared log fixture); 51 Playwright tests; real built exe via MCP Inspector CLI (tools/list, get_outline, resources/list, resources/read) and stdio SDK client; Claude Code 2.1.332 `mcp list` Connected and Pi 1.11.0 `mcp list` connected 5 tools in isolated temp configs; Codex/Antigravity not installed (config/docs checked); omp 19.8.15 config docs checked, non-interactive render-system smoke did not load MCP entries; 100k benchmark: initialize 237.2 ms, list 603.5 ms, first page 266.0 ms, second page 16.1 ms, warm search 9.7 ms (gates pass); read-only mtime/content assertions pass; no TCP/HTTP server or network imports |
-| M10 MCP writes, live bridge & distribution | **Planned.** Opt-in write tools and `apply_edits` batches with expected-version conflicts/idempotency; per-outline locks + authenticated loopback bridge to the running app (single writer), standalone file writes when app is closed; pre-write checkpoints, tombstones/trash, audit log and tool safety annotations; resource update notifications, packaged sidecar in installers, per-client config generator, `docs/mcp.md` | App-open bridge edits update UI and undo/sync; closed-app edits load on next open; concurrent/conflict/lock/crash tests; writes disabled by default and recoverable destructive ops tested; installer includes sidecar; all listed clients smoke-tested where installed |
+| M10 MCP writes, live bridge & distribution | **Done.** Opt-in write tools (`create_outline`, `rename_outline`/`set_outline_title`, `delete_outline` → local trash, `append_markdown`/`paste_outline`, `add_node`, `set_node_text`, `set_node_status`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `apply_edits` dryRun/idempotency/expectedVersion, `list_history`, `restore_checkpoint`); shared browser-safe `operations.ts`; per-outline `outline.lock` (app/sidecar, dead-PID/30 s lease recovery) + authenticated `127.0.0.1` Rust bridge (`mcp-bridge.json`, random token, version handshake, event→frontend live-store edits); standalone writer with atomic compaction/index/trash, pre-write checkpoint (first write per session, 50 cap), idempotency cache, metadata-only rotating `mcp.log`; resource update notifications; writes off by default (`settings.json` `mcpAllowWrites`, Settings toggle), `--read-only`; sidecar shipped via Tauri `externalBin` (`src-tauri/binaries`), Settings sidecar path/bridge status/controls; docs + README updated | **Evidence:** 24 new M10 Vitest tests (operations, writer lock/bridge/idempotency/dry-run/audit/trash/restore, MCP server tool annotations/conflicts/notifications); full suite 239 tests; native release smoke: app bridge file+lock, sidecar bridge write appeared in UI and UI undo removed it, killed-app standalone write loaded on relaunch, dead app lock recovered, audit 37.5 ms first bridge write; standalone write benchmark 29.3 ms avg (16.3–182.7) `set_node_text`, 10.9 ms avg `create_outline`; `pnpm tauri build --no-bundle` produced release app + `au-outline-mcp.exe` sidecar; full `pnpm tauri build` produced MSI (79.96 MiB) and NSIS (56.08 MiB) installers containing the sidecar via `externalBin` (required alternate TEMP dir on this host due Tauri bundler WinAPI NUL error with default TEMP) |
 
 ### Planned milestone details
 
@@ -987,6 +988,26 @@ note text/secrets; resource update notifications; installer includes working sid
 smoke test each listed client where installed (Codex, Claude Code, Antigravity, Pi,
 Oh My Pi) plus MCP Inspector; write latency recorded.
 
+**M10 implementation status (done).** Shared `src/mcp/operations.ts` implements all
+edit primitives for both the sidecar writer and the live app bridge; batch edits use
+one undo grouping and dry-run clones the store without disk writes. `OutlineWriter`
+enforces opt-in writes, routes app-locked/open-outline mutations through the Rust
+loopback bridge (bridge auth token + appVersion handshake), and otherwise locks,
+validates, checkpoints (first write/session/outline), persists atomically, updates the
+index, and releases. `delete_outline` moves the directory to `trash/` and hides the id;
+R2 is untouched. Audit lines contain only metadata (no text/settings/secrets) and
+rotate at 1 MiB. Rust bridge/lock normalization/symbols: `src-tauri/src/bridge.rs`;
+Tauri `externalBin` ships `au-outline-mcp.exe` next to the app executable. Verified:
+239 Vitest tests (31 files; 24 new M10), 52 Playwright tests, native release bridge/
+undo/relaunch smoke (app data backed up/restored), standalone latency 29.3 ms avg
+`set_node_text` / 10.9 ms `create_outline`, native bridge first write 37.5 ms audit
+duration. Full `pnpm tauri build` produced MSI (79.96 MiB) and NSIS (56.08 MiB)
+installers including the sidecar; the bundler needed an alternate TEMP directory on
+this host (default TEMP hit WinAPI NUL errors during main-binary temp copy). Installer
+signing/notarization and actual install/launch were not run. Installed client smokes
+carry from M9 (Claude Code, Pi); Codex/Antigravity not installed; omp non-interactive
+session smoke still not recorded.
+
 ### Still out of scope after M10
 
 Real-time multiplayer/cursors/sharing/permissions, web/mobile/iOS/Android clients,
@@ -1051,10 +1072,15 @@ MCP server is local stdio only.
   pagination/subtree/depth/byte caps/node errors/filter search/cache invalidation/
   exports/resources/read-only mtime+bytes; in-memory MCP initialize/tools/resources/
   structured errors/stdio CLI; config generation for all five clients and CLI output.
-  M10 adds write tools, batch dry-run, expectedVersion conflicts, idempotency, lock/
-  bridge single-writer concurrency, stale lock recovery, undo/checkpoint/trash recovery
-  and metadata-only audit log.
-- **E2E (Playwright vs Vite, 51 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **MCP M10 (Vitest, 24 new tests)** — shared edit operations (undo batch, dry-run,
+  cycle rejection, changed ids); writer opt-in/`--read-only`, standalone create/edit/
+  rename/delete-trash, expectedVersion conflicts/currentVersion, idempotency cache,
+  checkpoint/restore, audit redaction, lock contention/stale recovery, app-lock
+  without bridge refusal, authenticated mock bridge routing, bridge version mismatch;
+  MCP server write-tool annotations, writes_disabled→opt-in flow, conflict, batch
+  dry-run/idempotency/history restore, create/rename/delete tools, resource updated
+  notifications with subscription.
+- **E2E (Playwright vs Vite, 52 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1130,9 +1156,9 @@ MCP server is local stdio only.
 | M7 mirrors/backlinks scope | `((nodeId|alias))` reserves plain text references; currently rendered/resolved only within the open outline and backlinks panel is current-outline-only. Cross-outline mirror resolution/backlinks would need the global index and a target outline opener; missing/deleted targets render as missing without cycles |
 | M7 history/GC boundaries | History checkpoints are local (not synced) and capped at 50; remote/tombstone GC is manual/bounded and history can still restore pre-GC states. Remote prune deletes old snapshots only after every discovered device index is covered by the current snapshot; a reader mid-download of an older snapshot file could race with deletion, so retain/grace policy remains a follow-up |
 | M7 worker split decision | No Web Worker introduced: measured load/search/memory remain inside gates on the main thread and a worker would need the same text cache plus structured-clone copies. Revisit if outlines grow substantially past 100k or cross-outline queries over many large outlines become slow |
-| MCP dual writers (app + sidecar) | Per-outline lock plus authenticated loopback bridge to the running app as the single writer; standalone writes only when lock is free; stale locks expire only on dead process/lease; bridge unavailable while locked returns `outline_in_use`. Tested with concurrent edit/conflict/crash cases; never blind-append the log |
-| MCP write safety / agent mistakes | Writes disabled by default and force-read-only flag; expectedVersion conflicts and idempotency keys; batch dry-run; destructive ops recoverable via tombstones/trash/checkpoints; metadata-only audit log; no settings/keychain/sync access. Batch/text/node caps prevent accidental bulk damage; resource update subscriptions are opt-in |
-| MCP sidecar packaging and schema drift | TypeScript sidecar reuses desktop model/store/search and shared storage fixtures; self-contained executable avoids Node/tsx PATH dependency; version handshake fails loudly on app/sidecar mismatch; M9 resolved packaging with esbuild + `loro-crdt/base64` + Bun compile (~147 MB), Node SEA not needed. M10 still to package it in installers |
+| MCP dual writers (app + sidecar) | M10 implemented per-outline `outline.lock` + authenticated loopback app bridge (Rust 127.0.0.1 ephemeral port, token, appVersion handshake, Tauri event to live store) and standalone writer when lock free; stale lock recovery by dead PID/30 s lease; bridge unavailable while app-locked returns `outline_in_use`. Native release smoke verified bridge write→UI→undo and killed-app lock recovery; 24 M10 tests cover lock/bridge/conflict. Reads still disk-snapshot based and can lag in-app autosave debounce briefly |
+| MCP write safety / agent mistakes | M10 implemented off-by-default `mcpAllowWrites` + `--read-only`, expectedVersion conflicts with currentVersion, idempotency cache (file capped), batch dry-run no writes, first-write checkpoints + `restore_checkpoint`, `delete_outline` local trash + hidden id, rotating metadata-only `mcp.log` (verified no note text/settings in tests), 200-edit/1 MiB/64 KiB/5000-node caps, opt-in resource subscriptions. `delete_outline` has no MCP restore tool (manual trash/checkpoint); R2 untouched; local files are not encrypted so no `outline_locked` state |
+| MCP sidecar packaging and schema drift | M10 ships the M9 Bun-compiled (~147 MB) sidecar through Tauri `externalBin` (`src-tauri/binaries/au-outline-mcp-<host-triple>` copied by `pnpm mcp:build`); release build places `au-outline-mcp.exe` next to app exe and Settings resolves that path. Version mismatch fails with `version_mismatch`. Only Windows arm64 sidecar runtime verified; macOS/Linux sidecar build/signing pending |
 | MCP client config drift | All listed clients use the same stdio server contract; config snippets generated by app and verified against current installed releases in `docs/mcp.md`; MCP Inspector plus per-client smoke matrix; no client-specific protocol forks. Remote/hosted MCP and OAuth are explicitly outside M9–M10 |
 | M8 E2E key recovery / lost passphrase | Master key is wrapped by Argon2id from the passphrase and stored unlocked in the OS keychain; setup displays a one-time recovery code (`aur1:...`) to import on another device. Losing both passphrase and recovery code makes remote ciphertext unrecoverable; no server-side escrow. `lock` drops only the keychain key, not remote data. Changing passphrase re-wraps the key without re-uploading blobs |
 | M8 migration from unencrypted remote data | Enabling encryption wraps new writes; legacy flags-0/raw-JSON objects remain readable and are not re-encrypted automatically, so old plaintext shards/snapshots remain in R2 until rotated/deleted. Wrapper preserves inner engine frames for compatibility (`decryptBlob` flags 0 passthrough) and tests cover both encrypted and plaintext shards |

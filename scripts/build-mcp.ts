@@ -6,7 +6,7 @@
  * bundle into a standalone executable with no runtime Node/tsx dependency.
  */
 import { spawnSync } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { build } from "esbuild";
 
@@ -44,3 +44,18 @@ if (smoke.error || smoke.status !== 0) {
   process.exit(1);
 }
 console.log(`Built ${path.relative(root, outFile)} (version ${smoke.stdout.trim()})`);
+if (!targetArg) {
+  const rustc = spawnSync("rustc", ["-vV"], { cwd: root, encoding: "utf8" });
+  const host = rustc.stdout
+    ?.split("\n")
+    .find((line) => line.startsWith("host:"))
+    ?.slice("host:".length)
+    .trim();
+  if (rustc.status === 0 && host) {
+    const binDir = path.join(root, "src-tauri", "binaries");
+    await mkdir(binDir, { recursive: true });
+    const sidecarPath = path.join(binDir, `au-outline-mcp-${host}${ext}`);
+    await copyFile(outFile, sidecarPath);
+    console.log(`Copied ${path.relative(root, sidecarPath)} for Tauri externalBin`);
+  }
+}

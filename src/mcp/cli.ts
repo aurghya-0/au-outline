@@ -14,33 +14,40 @@ export interface ParsedCli {
   dataDir: string;
   client?: string;
   json: boolean;
+  readOnly: boolean;
 }
 
-export const CLI_HELP = `Usage: ${MCP_SERVER_NAME} [serve] [--data-dir <path>]
+export const CLI_HELP = `Usage: ${MCP_SERVER_NAME} [serve] [--data-dir <path>] [--read-only]
        ${MCP_SERVER_NAME} config <client> [--data-dir <path>] [--json]
        ${MCP_SERVER_NAME} --version | --help
 
 Commands:
-  serve                  Run the read-only MCP stdio server (default).
+  serve                  Run the MCP stdio server (default; reads always work, writes require Settings opt-in).
   config <client>        Print the config/CLI invocation for an agent.
                          Clients: ${MCP_CLIENTS.join(", ")}
 Options:
   --data-dir <path>      au-outline app data directory (default: platform app-data dir or AU_OUTLINE_DATA_DIR)
+  --read-only            Force all write tools off for this process.
   --json                 With config, print machine-readable JSON.
 `;
 
 export function parseCliArgs(argv: string[]): ParsedCli {
   let dataDir = process.env.AU_OUTLINE_DATA_DIR ?? "";
   let json = false;
+  let readOnly = false;
   let command: ParsedCli["command"] = "serve";
   let commandSeen = false;
   let client: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--help" || arg === "-h") return { command: "help", dataDir, json };
-    if (arg === "--version" || arg === "-V") return { command: "version", dataDir, json };
+    if (arg === "--help" || arg === "-h") return { command: "help", dataDir, json, readOnly };
+    if (arg === "--version" || arg === "-V") return { command: "version", dataDir, json, readOnly };
     if (arg === "--json") {
       json = true;
+      continue;
+    }
+    if (arg === "--read-only") {
+      readOnly = true;
       continue;
     }
     if (arg === "--data-dir") {
@@ -70,7 +77,7 @@ export function parseCliArgs(argv: string[]): ParsedCli {
     throw new Error(`Unexpected argument: ${arg}`);
   }
   if (command === "config" && !client) throw new Error("config requires a client name");
-  return { command, dataDir: dataDir || defaultDataDir(), client, json };
+  return { command, dataDir: dataDir || defaultDataDir(), client, json, readOnly };
 }
 
 export function runConfigCommand(cli: ParsedCli): string {

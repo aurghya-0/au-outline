@@ -90,6 +90,38 @@ export async function writeHistory(
   await storage.writeHistory(outlineId, JSON.stringify(file));
 }
 
+export function frontiersOfStore(store: OutlineStore): HistoryFrontier[] {
+  return store.doc
+    .oplogFrontiers()
+    .map((f) => ({ peer: String(f.peer), counter: Number(f.counter) }));
+}
+
+/** Append a checkpoint for already-captured pre-mutation frontiers (capped). */
+export async function recordHistoryFrontiers(
+  storage: OutlineStorage,
+  outlineId: string,
+  frontiers: readonly HistoryFrontier[],
+  label: string,
+  now = Date.now(),
+): Promise<HistoryCheckpoint | null> {
+  if (!storage.readHistory || !storage.writeHistory) return null;
+  const file = await readHistory(storage, outlineId);
+  const last = file.checkpoints.at(-1);
+  if (last && sameFrontiers(last.frontiers, frontiers)) return null;
+  const checkpoint: HistoryCheckpoint = {
+    id: newId(),
+    timestamp: now,
+    label,
+    frontiers: frontiers.map((f) => ({ peer: f.peer, counter: f.counter })),
+  };
+  file.checkpoints.push(checkpoint);
+  if (file.checkpoints.length > MAX_HISTORY_CHECKPOINTS) {
+    file.checkpoints.splice(0, file.checkpoints.length - MAX_HISTORY_CHECKPOINTS);
+  }
+  await writeHistory(storage, outlineId, file);
+  return checkpoint;
+}
+
 /** Append a checkpoint if frontiers are new; keeps the newest MAX_HISTORY_CHECKPOINTS. */
 export async function recordHistoryCheckpoint(
   storage: OutlineStorage,
@@ -98,25 +130,7 @@ export async function recordHistoryCheckpoint(
   label: string,
   now = Date.now(),
 ): Promise<HistoryCheckpoint | null> {
-  if (!storage.readHistory || !storage.writeHistory) return null;
-  const frontiers: HistoryFrontier[] = store.doc
-    .oplogFrontiers()
-    .map((f) => ({ peer: String(f.peer), counter: Number(f.counter) }));
-  const file = await readHistory(storage, outlineId);
-  const last = file.checkpoints.at(-1);
-  if (last && sameFrontiers(last.frontiers, frontiers)) return null;
-  const checkpoint: HistoryCheckpoint = {
-    id: newId(),
-    timestamp: now,
-    label,
-    frontiers,
-  };
-  file.checkpoints.push(checkpoint);
-  if (file.checkpoints.length > MAX_HISTORY_CHECKPOINTS) {
-    file.checkpoints.splice(0, file.checkpoints.length - MAX_HISTORY_CHECKPOINTS);
-  }
-  await writeHistory(storage, outlineId, file);
-  return checkpoint;
+  return recordHistoryFrontiers(storage, outlineId, frontiersOfStore(store), label, now);
 }
 
 export interface PreviewRow {

@@ -1,4 +1,4 @@
-import { lstat, readFile, realpath } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ToolError } from "./errors";
@@ -8,6 +8,7 @@ export const MAX_RECORD_BYTES = 64 * 1024 * 1024;
 export const MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024;
 export const MAX_LOG_BYTES = 512 * 1024 * 1024;
 export const MAX_INDEX_BYTES = 4 * 1024 * 1024;
+export const MAX_LOCK_BYTES = 64 * 1024;
 
 const OUTLINE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HEADER_BYTES = 8;
@@ -96,13 +97,77 @@ export function defaultDataDir(): string {
  * It validates ids, rejects symlinks/path escapes, ignores torn log tails, and
  * never touches settings, keychain data, sync state, or files outside `outlines/`.
  */
-export class FsOutlineStorage implements OutlineStorage {
+ export class FsOutlineStorage implements OutlineStorage {
   readonly dataDir: string;
   readonly outlinesDir: string;
+  readonly writable: boolean;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options: { writable?: boolean } = {}) {
     this.dataDir = path.resolve(dataDir);
     this.outlinesDir = path.join(this.dataDir, "outlines");
+    this.writable = options.writable === true;
+  }
+
+  #assertWritable(): void {
+    if (!this.writable) throw new ToolError("read_only", "au-outline-mcp is read-only unless writes are enabled");
+  }
+
+  async #ensureRoot(): Promise<string> {
+    try {
+      const dataStat = await lstat(this.dataDir);
+      if (dataStat.isSymbolicLink()) throw new ToolError("storage_error", "data directory must not be a symlink");
+      if (!dataStat.isDirectory()) throw new ToolError("storage_error", "data path is not a directory");
+    } catch (error) {
+      if (error instanceof ToolError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ToolError("storage_error", "Unable to access data directory");
+      }
+      await mkdir(this.dataDir, { recursive: true, mode: 0o700 });
+    }
+    await mkdir(this.outlinesDir, { recursive: true, mode: 0o700 });
+    const stat = await lstat(this.outlinesDir);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new ToolError("storage_error", "outlines directory is not a safe directory");
+    }
+    return realpath(this.outlinesDir);
+  }
+
+  async #ensureOutlineDir(id: string): Promise<string> {
+    requireOutlineId(id);
+    const root = await this.#ensureRoot();
+    const candidate = path.join(root, id);
+    try {
+      const stat = await lstat(candidate);
+      if (stat.isSymbolicLink()) throw new ToolError("storage_error", "outline directory symlinks are not allowed");
+      if (!stat.isDirectory()) throw new ToolError("storage_error", "outline path is not a directory");
+      const real = await realpath(candidate);
+      if (real !== candidate) throw new ToolError("storage_error", "outline path escapes the data directory");
+      return real;
+    } catch (error) {
+      if (error instanceof ToolError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ToolError("storage_error", "Unable to access outline directory");
+      }
+      await mkdir(candidate, { recursive: true, mode: 0o700 });
+      return candidate;
+    }
+  }
+
+  async #atomicWrite(file: string, data: Uint8Array | string): Promise<void> {
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const handle = await open(tmp, "w", 0o600);
+    try {
+      await handle.writeFile(data);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    try {
+      await rename(tmp, file);
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => {});
+      throw error;
+    }
   }
 
   async #rootReal(): Promise<string | null> {
@@ -213,20 +278,189 @@ export class FsOutlineStorage implements OutlineStorage {
     return bytes ? new TextDecoder().decode(bytes) : null;
   }
 
-  async append(_id: string, _record: Uint8Array): Promise<void> {
-    throw new ToolError("read_only", "au-outline-mcp M9 is read-only");
+  async append(id: string, record: Uint8Array): Promise<void> {
+    this.#assertWritable();
+    if (record.length === 0 || record.length > MAX_RECORD_BYTES) {
+      throw new ToolError("invalid_argument", "record size out of range");
+    }
+    const dir = await this.#ensureOutlineDir(id);
+    const logPath = path.join(dir, "log.bin");
+    try {
+      const stat = await lstat(logPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) throw new ToolError("storage_error", "log.bin must be a regular file");
+    } catch (error) {
+      if (error instanceof ToolError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ToolError("storage_error", "Unable to access log.bin");
+      }
+    }
+    const framed = frameRecord(record);
+    const handle = await open(logPath, "a", 0o600);
+    try {
+      await handle.writeFile(framed);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
   }
 
-  async compact(_id: string, _snapshot: Uint8Array): Promise<void> {
-    throw new ToolError("read_only", "au-outline-mcp M9 is read-only");
+  async compact(id: string, snapshot: Uint8Array): Promise<void> {
+    this.#assertWritable();
+    if (snapshot.length > MAX_SNAPSHOT_BYTES) {
+      throw new ToolError("outline_too_large", "snapshot exceeds size limit");
+    }
+    const dir = await this.#ensureOutlineDir(id);
+    for (const name of ["snap.loro", "log.bin"]) {
+      try {
+        const stat = await lstat(path.join(dir, name));
+        if (stat.isSymbolicLink() || !stat.isFile()) {
+          throw new ToolError("storage_error", `${name} must be a regular file`);
+        }
+      } catch (error) {
+        if (error instanceof ToolError) throw error;
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw new ToolError("storage_error", `Unable to access ${name}`);
+        }
+      }
+    }
+    await this.#atomicWrite(path.join(dir, "snap.loro"), snapshot);
+    await this.#atomicWrite(path.join(dir, "log.bin"), new Uint8Array());
   }
 
-  async remove(_id: string): Promise<void> {
-    throw new ToolError("read_only", "au-outline-mcp M9 is read-only");
+  async trashOutline(id: string): Promise<string> {
+    this.#assertWritable();
+    const dir = await this.#outlineDirReal(id);
+    if (dir === null) throw new ToolError("outline_not_found", `Outline not found: ${id}`);
+    const trashRoot = path.join(this.dataDir, "trash");
+    await mkdir(trashRoot, { recursive: true, mode: 0o700 });
+    const stat = await lstat(trashRoot);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new ToolError("storage_error", "trash directory is not a safe directory");
+    }
+    const name = `${id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const target = path.join(trashRoot, name);
+    await rename(dir, target);
+    return `trash/${name}`;
   }
 
-  async writeIndex(_json: string): Promise<void> {
-    throw new ToolError("read_only", "au-outline-mcp M9 is read-only");
+  async remove(id: string): Promise<void> {
+    this.#assertWritable();
+    await this.trashOutline(id);
+  }
+
+  async writeIndex(json: string): Promise<void> {
+    this.#assertWritable();
+    await this.#ensureRoot();
+    const indexPath = path.join(this.dataDir, "index.json");
+    try {
+      const stat = await lstat(indexPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) {
+        throw new ToolError("storage_error", "index.json must be a regular file");
+      }
+    } catch (error) {
+      if (error instanceof ToolError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ToolError("storage_error", "Unable to access index.json");
+      }
+    }
+    await this.#atomicWrite(indexPath, json);
+  }
+
+  async readHistory(id: string): Promise<string | null> {
+    const dir = await this.#outlineDirReal(id);
+    if (dir === null) return null;
+    const bytes = await this.#readRegularFile(dir, "history.json", MAX_INDEX_BYTES);
+    return bytes ? new TextDecoder().decode(bytes) : null;
+  }
+
+  async writeHistory(id: string, json: string): Promise<void> {
+    this.#assertWritable();
+    const dir = await this.#ensureOutlineDir(id);
+    const file = path.join(dir, "history.json");
+    try {
+      const stat = await lstat(file);
+      if (stat.isSymbolicLink() || !stat.isFile()) throw new ToolError("storage_error", "history.json must be a regular file");
+    } catch (error) {
+      if (error instanceof ToolError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ToolError("storage_error", "Unable to access history.json");
+      }
+    }
+    await this.#atomicWrite(file, json);
+  }
+
+  /** Read only the mcpAllowWrites boolean from settings.json; never expose other fields. */
+  async readAllowWrites(): Promise<boolean> {
+    try {
+      const dataStat = await lstat(this.dataDir);
+      if (dataStat.isSymbolicLink() || !dataStat.isDirectory()) return false;
+      const bytes = await this.#readRegularFile(this.dataDir, "settings.json", 1024 * 1024);
+      if (!bytes) return false;
+      const parsed = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false;
+      return (parsed as { mcpAllowWrites?: unknown }).mcpAllowWrites === true;
+    } catch {
+      return false;
+    }
+  }
+
+  async readLock(id: string): Promise<string | null> {
+    const dir = await this.#outlineDirReal(id);
+    if (dir === null) return null;
+    const bytes = await this.#readRegularFile(dir, "outline.lock", MAX_LOCK_BYTES);
+    return bytes ? new TextDecoder().decode(bytes) : null;
+  }
+
+  async tryCreateLock(id: string, json: string): Promise<boolean> {
+    this.#assertWritable();
+    const dir = await this.#ensureOutlineDir(id);
+    const lockPath = path.join(dir, "outline.lock");
+    try {
+      const handle = await open(lockPath, "wx", 0o600);
+      try {
+        await handle.writeFile(json);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw new ToolError("storage_error", "Unable to create outline lock");
+    }
+  }
+
+  async writeLock(id: string, json: string): Promise<void> {
+    this.#assertWritable();
+    const dir = await this.#ensureOutlineDir(id);
+    const lockPath = path.join(dir, "outline.lock");
+    try {
+      const stat = await lstat(lockPath);
+      if (stat.isSymbolicLink() || !stat.isFile()) throw new ToolError("storage_error", "outline.lock must be a regular file");
+    } catch (error) {
+      if (error instanceof ToolError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ToolError("storage_error", "Unable to access outline.lock");
+      }
+    }
+    await this.#atomicWrite(lockPath, json);
+  }
+
+  async removeLock(id: string): Promise<void> {
+    this.#assertWritable();
+    const dir = await this.#outlineDirReal(id);
+    if (dir === null) return;
+    const lockPath = path.join(dir, "outline.lock");
+    try {
+      const stat = await lstat(lockPath);
+      if (stat.isSymbolicLink()) throw new ToolError("storage_error", "outline.lock must not be a symlink");
+      await rm(lockPath, { force: true });
+    } catch (error) {
+      if (error instanceof ToolError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new ToolError("storage_error", "Unable to remove outline.lock");
+      }
+    }
   }
 }
 

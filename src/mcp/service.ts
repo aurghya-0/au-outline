@@ -10,6 +10,7 @@ import { GlobalSearchIndex } from "../search/globalSearch";
 import type { GlobalSearchHit } from "../search/globalSearch";
 import type { OutlineStore } from "../store/outlineStore";
 import { ToolError } from "./errors";
+import { frontierOf } from "./operations";
 import { isValidOutlineId } from "./fsStorage";
 import type { FsOutlineStorage } from "./fsStorage";
 
@@ -180,6 +181,17 @@ export class OutlineService {
     for (const cached of this.#cache.values()) cached.store.close();
     this.#cache.clear();
     this.#search.clear();
+  }
+
+  /** Drop cached store/search state after a write (bridge or standalone). */
+  invalidate(outlineId: string): void {
+    const cached = this.#cache.get(outlineId);
+    if (cached) {
+      cached.store.close();
+      this.#cache.delete(outlineId);
+    }
+    this.#search.invalidate(outlineId);
+    this.#searchSignatures.delete(outlineId);
   }
 
   async #entries(): Promise<OutlineIndexEntry[]> {
@@ -437,6 +449,7 @@ export class OutlineService {
         nodeCount: cached.store.state.liveCount,
         localOnly: !(await this.#storage.hasSyncState(outlineId)),
       },
+      version: frontierOf(cached.store),
       rows,
       nextCursor,
       hasMore,
@@ -500,6 +513,7 @@ export class OutlineService {
     const tags = [...new Set(parseTags(fullText).map((t) => t.tag))];
     const response: Record<string, unknown> = {
       outlineId: entry.id,
+      version: frontierOf(cached.store),
       node: {
         id: nodeId,
         parentId: row.parentId,

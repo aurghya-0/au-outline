@@ -3,11 +3,18 @@ import { CLI_HELP, parseCliArgs, runConfigCommand } from "./cli";
 import { FsOutlineStorage } from "./fsStorage";
 import { createOutlineMcpServer, MCP_SERVER_VERSION } from "./server";
 import { OutlineService } from "./service";
+import { OutlineWriter } from "./writer";
 
-async function serve(dataDir: string): Promise<void> {
-  const storage = new FsOutlineStorage(dataDir);
+async function serve(dataDir: string, readOnly: boolean): Promise<void> {
+  const storage = new FsOutlineStorage(dataDir, { writable: true });
   const service = new OutlineService(storage);
-  const server = createOutlineMcpServer(service);
+  const writer = new OutlineWriter({
+    storage,
+    dataDir,
+    forceReadOnly: readOnly,
+    onChanged: (outlineId) => service.invalidate(outlineId),
+  });
+  const server = createOutlineMcpServer(service, { writer });
   const transport = new StdioServerTransport();
   const shutdown = (): void => {
     service.close();
@@ -44,7 +51,7 @@ async function main(): Promise<void> {
     }
     return;
   }
-  await serve(cli.dataDir);
+  await serve(cli.dataDir, cli.readOnly);
 }
 
 main().catch((error) => {

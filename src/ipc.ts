@@ -135,6 +135,33 @@ function browserFallback(cmd: string, args: Record<string, unknown>): unknown {
     case "outline_delete":
       localStorage.removeItem(OUTLINE_KEY + String(args.id));
       return null;
+    case "outline_trash": {
+      const id = String(args.id);
+      const key = OUTLINE_KEY + id;
+      const raw = localStorage.getItem(key);
+      if (raw !== null) {
+        localStorage.setItem(`au-outline:trash:${id}:${Date.now()}`, raw);
+        localStorage.removeItem(key);
+      }
+      return `trash/${id}`;
+    }
+    case "outline_lock_acquire":
+    case "outline_lock_heartbeat":
+    case "outline_lock_release":
+    case "mcp_bridge_respond":
+      return null;
+    case "mcp_sidecar_path":
+      return "au-outline-mcp";
+    case "mcp_bridge_status":
+    case "mcp_bridge_set_enabled":
+      return {
+        enabled: false,
+        running: false,
+        port: 0,
+        path: "",
+        url: "",
+        version: "0.1.0",
+      };
     case "index_read":
       return localStorage.getItem(INDEX_KEY);
     case "index_write":

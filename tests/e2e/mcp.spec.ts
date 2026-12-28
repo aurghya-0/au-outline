@@ -15,3 +15,22 @@ test("Settings shows copyable MCP config per agent client", async ({ page }) => 
   await expect(snippet).toContainText("codex mcp add au-outline -- au-outline-mcp");
   await expect(dialog.getByRole("button", { name: "Copy MCP config" })).toBeVisible();
 });
+
+test("MCP writes are opt-in and the toggle persists in settings", async ({ page }) => {
+  await openApp(page);
+  await page.getByRole("button", { name: "Settings" }).click();
+  let dialog = page.getByRole("dialog", { name: "Sync settings" });
+  const checkbox = dialog.getByLabel("Allow MCP writes");
+  await expect(checkbox).not.toBeChecked();
+  await expect(dialog.getByTestId("mcp-bridge-status")).toContainText("desktop app");
+  await checkbox.check();
+  await expect(checkbox).toBeChecked();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("au-outline:settings") ?? "")).toContain(
+    '"mcpAllowWrites":true',
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Settings" }).click();
+  dialog = page.getByRole("dialog", { name: "Sync settings" });
+  await expect(dialog.getByLabel("Allow MCP writes")).toBeChecked();
+});

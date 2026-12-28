@@ -2,13 +2,15 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import type { CallToolResult, ReadResourceResult } from "@modelcontextprotocol/sdk/types.js";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
+import { SubscribeRequestSchema, UnsubscribeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { errorResult, okResult, resourceError, toToolResult, ToolError } from "./errors";
 import { isValidOutlineId } from "./fsStorage";
 import type { OutlineService } from "./service";
+import type { OutlineWriter } from "./writer";
+import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "./version";
 
-export const MCP_SERVER_NAME = "au-outline-mcp";
-export const MCP_SERVER_VERSION = "0.1.0";
+export { MCP_SERVER_NAME, MCP_SERVER_VERSION };
 
 const READ_ONLY_ANNOTATIONS = {
   readOnlyHint: true,
@@ -16,6 +18,22 @@ const READ_ONLY_ANNOTATIONS = {
   idempotentHint: true,
   openWorldHint: false,
 };
+
+const WRITE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+const DESTRUCTIVE_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: true,
+  idempotentHint: false,
+  openWorldHint: false,
+};
+
+const expectedVersion = z.record(z.string(), z.number().int().min(0)).optional();
 
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
@@ -38,14 +56,40 @@ function variablesString(value: string | string[] | undefined): string {
   return value ?? "";
 }
 
-export function createOutlineMcpServer(service: OutlineService): McpServer {
+export interface McpServerOptions {
+  /** When present, opt-in write tools are registered and route through the lock/bridge controller. */
+  writer?: OutlineWriter;
+}
+
+export function createOutlineMcpServer(service: OutlineService, options: McpServerOptions = {}): McpServer {
+  const writer = options.writer;
   const server = new McpServer(
     { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
     {
-      instructions:
-        "Read-only access to local au-outline notes. Use list_outlines, get_outline (paginated), get_node, search_outlines and export_outline. Resources outline://{outlineId} and outline://{outlineId}/node/{nodeId} return Markdown snapshots. This server never writes outlines, runs a network listener, or reads settings/tokens.",
+      capabilities: { resources: { subscribe: true, listChanged: true } },
+      instructions: writer
+        ? "Local au-outline notes over stdio. Read tools: list_outlines, get_outline, get_node, search_outlines, export_outline. Opt-in write tools are disabled unless 'Allow MCP writes' is enabled in au-outline Settings and are rejected with --read-only. Resources outline://{outlineId} and outline://{outlineId}/node/{nodeId} return Markdown snapshots; live bridge writes emit resource updated notifications. No network listener; never reads sync tokens/keychain."
+        : "Read-only access to local au-outline notes. Use list_outlines, get_outline (paginated), get_node, search_outlines and export_outline. Resources outline://{outlineId} and outline://{outlineId}/node/{nodeId} return Markdown snapshots. This server never writes outlines, runs a network listener, or reads settings/tokens.",
     },
   );
+  const subscriptions = new Set<string>();
+  const notifyOutline = async (outlineId: string): Promise<void> => {
+    for (const uri of [...subscriptions]) {
+      if (uri === `outline://${outlineId}` || uri.startsWith(`outline://${outlineId}/`)) {
+        await server.server.sendResourceUpdated({ uri }).catch(() => {});
+      }
+    }
+  };
+  if (writer) {
+    server.server.setRequestHandler(SubscribeRequestSchema, async (request) => {
+      subscriptions.add(request.params.uri);
+      return {};
+    });
+    server.server.setRequestHandler(UnsubscribeRequestSchema, async (request) => {
+      subscriptions.delete(request.params.uri);
+      return {};
+    });
+  }
 
   server.registerTool(
     "list_outlines",
@@ -132,6 +176,193 @@ export function createOutlineMcpServer(service: OutlineService): McpServer {
       },
     },
   });
+
+  if (writer) {
+    const runWrite = async (tool: string, args: Record<string, unknown>, extra: Extra): Promise<CallToolResult> => {
+      if (extra.signal.aborted) return errorResult("cancelled", "Request was cancelled");
+      try {
+        const clientInfo = server.server.getClientVersion();
+        const client = clientInfo ? { name: clientInfo.name, version: clientInfo.version } : null;
+        const result = await writer.execute(tool, args, client);
+        if (extra.signal.aborted) return errorResult("cancelled", "Request was cancelled");
+        const isDryRun = tool === "apply_edits" && args.dryRun === true;
+        if (tool !== "list_history" && !isDryRun && typeof result.outlineId === "string") {
+          await notifyOutline(result.outlineId);
+        }
+        return okResult(result);
+      } catch (error) {
+        return toToolResult(error);
+      }
+    };
+    const writeDefs: Array<{
+      name: string;
+      title: string;
+      description: string;
+      inputSchema: Record<string, z.ZodType>;
+      annotations: typeof WRITE_ANNOTATIONS | typeof DESTRUCTIVE_ANNOTATIONS;
+    }> = [
+      {
+        name: "create_outline",
+        title: "Create outline",
+        description: "Create a new outline with a title and optional Markdown tree. Returns the new outline id and frontier. Optimistic: does not switch the app's open outline.",
+        inputSchema: { title: z.string().max(1000), markdown: z.string().optional() },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "rename_outline",
+        title: "Rename outline",
+        description: "Rename an outline (alias: set_outline_title). Supports expectedVersion.",
+        inputSchema: { outlineId: z.string(), title: z.string().max(1000), expectedVersion },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "set_outline_title",
+        title: "Set outline title",
+        description: "Rename an outline (alias of rename_outline). Supports expectedVersion.",
+        inputSchema: { outlineId: z.string(), title: z.string().max(1000), expectedVersion },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "delete_outline",
+        title: "Delete outline (trash)",
+        description: "Move a local outline to the recoverable local trash directory and remove it from the index. R2 remote objects are never deleted. Supports expectedVersion.",
+        inputSchema: { outlineId: z.string(), expectedVersion },
+        annotations: DESTRUCTIVE_ANNOTATIONS,
+      },
+      {
+        name: "append_markdown",
+        title: "Append Markdown",
+        description: "Parse a Markdown heading/list tree and append nodes under the root or parentId, after optional afterId. Max 5000 nodes, 5 MB/1 MB text caps.",
+        inputSchema: {
+          outlineId: z.string(),
+          markdown: z.string(),
+          parentId: z.string().nullable().optional(),
+          afterId: z.string().nullable().optional(),
+          expectedVersion,
+        },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "paste_outline",
+        title: "Paste outline text",
+        description: "Alias for append_markdown accepting text (Markdown/plain list). Appends under root or parentId/afterId.",
+        inputSchema: {
+          outlineId: z.string(),
+          text: z.string(),
+          parentId: z.string().nullable().optional(),
+          afterId: z.string().nullable().optional(),
+          expectedVersion,
+        },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "add_node",
+        title: "Add node",
+        description: "Insert one node with text under parentId (null = root) after optional afterId.",
+        inputSchema: {
+          outlineId: z.string(),
+          parentId: z.string().nullable().optional(),
+          afterId: z.string().nullable().optional(),
+          text: z.string(),
+          expectedVersion,
+        },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "set_node_text",
+        title: "Set node text",
+        description: "Replace a node's text as a minimal Loro splice.",
+        inputSchema: { outlineId: z.string(), nodeId: z.string(), text: z.string(), expectedVersion },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "set_node_status",
+        title: "Set node status",
+        description: "Set structured todo status to todo, doing, done or null.",
+        inputSchema: {
+          outlineId: z.string(),
+          nodeId: z.string(),
+          status: z.enum(["todo", "doing", "done"]).nullable(),
+          expectedVersion,
+        },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "move_node",
+        title: "Move node",
+        description: "Move one node before/after/inside targetId; rejects cycles and invalid moves without writing.",
+        inputSchema: {
+          outlineId: z.string(),
+          nodeId: z.string(),
+          targetId: z.string(),
+          position: z.enum(["before", "after", "inside"]),
+          expectedVersion,
+        },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "indent_node",
+        title: "Indent node",
+        description: "Indent a node under its previous sibling.",
+        inputSchema: { outlineId: z.string(), nodeId: z.string(), expectedVersion },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "outdent_node",
+        title: "Outdent node",
+        description: "Outdent a node to after its parent.",
+        inputSchema: { outlineId: z.string(), nodeId: z.string(), expectedVersion },
+        annotations: WRITE_ANNOTATIONS,
+      },
+      {
+        name: "delete_node",
+        title: "Delete node",
+        description: "Tombstone a node and its descendants in one undoable transaction (recoverable via history/checkpoint).",
+        inputSchema: { outlineId: z.string(), nodeId: z.string(), expectedVersion },
+        annotations: DESTRUCTIVE_ANNOTATIONS,
+      },
+      {
+        name: "apply_edits",
+        title: "Apply edit batch",
+        description:
+          "Apply an ordered batch of edits in one undo step. Edit ops: add_node{parentId?,afterId?,text}, set_node_text{nodeId,text}, set_node_status{nodeId,status}, move_node{nodeId,targetId,position}, indent_node/outdent_node/delete_node{nodeId}, append_markdown{markdown,parentId?,afterId?}, rename_outline{title}. Max 200 edits / 1 MB text. dryRun predicts changed ids without writing. idempotencyKey makes retries safe.",
+        inputSchema: {
+          outlineId: z.string(),
+          edits: z.array(z.record(z.string(), z.unknown())),
+          dryRun: z.boolean().optional(),
+          idempotencyKey: z.string().optional(),
+          expectedVersion,
+        },
+        annotations: DESTRUCTIVE_ANNOTATIONS,
+      },
+      {
+        name: "list_history",
+        title: "List history checkpoints",
+        description: "List local history checkpoints for an outline (ids, timestamps, labels, frontiers).",
+        inputSchema: { outlineId: z.string() },
+        annotations: READ_ONLY_ANNOTATIONS,
+      },
+      {
+        name: "restore_checkpoint",
+        title: "Restore history checkpoint",
+        description: "Restore an outline to a local history checkpoint as a new undoable version. Supports expectedVersion.",
+        inputSchema: { outlineId: z.string(), checkpointId: z.string(), expectedVersion },
+        annotations: DESTRUCTIVE_ANNOTATIONS,
+      },
+    ];
+    for (const def of writeDefs) {
+      server.registerTool(
+        def.name,
+        {
+          title: def.title,
+          description: def.description,
+          inputSchema: def.inputSchema,
+          annotations: def.annotations,
+        },
+        async (args, extra) => runWrite(def.name, args as Record<string, unknown>, extra),
+      );
+    }
+  }
 
   server.registerResource(
     "outline",

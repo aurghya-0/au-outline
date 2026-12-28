@@ -1,25 +1,19 @@
 import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { ErrorDetails, ToolErrorCode } from "./codes";
+import { WriteError } from "./codes";
 
-export type McpToolErrorCode =
-  | "outline_not_found"
-  | "node_not_found"
-  | "invalid_outline_id"
-  | "invalid_cursor"
-  | "outline_too_large"
-  | "unsupported_format"
-  | "invalid_argument"
-  | "cancelled"
-  | "read_only"
-  | "storage_error";
+export type McpToolErrorCode = ToolErrorCode;
 
 export class ToolError extends Error {
   readonly code: McpToolErrorCode;
+  readonly details: ErrorDetails | undefined;
 
-  constructor(code: McpToolErrorCode, message: string) {
+  constructor(code: McpToolErrorCode, message: string, details?: ErrorDetails) {
     super(message);
     this.name = "ToolError";
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -30,8 +24,12 @@ export function okResult(data: Record<string, unknown>): CallToolResult {
   };
 }
 
-export function errorResult(code: McpToolErrorCode, message: string): CallToolResult {
-  const data = { error: { code, message } };
+export function errorResult(
+  code: McpToolErrorCode,
+  message: string,
+  details?: ErrorDetails,
+): CallToolResult {
+  const data = { error: { code, message, ...(details ?? {}) } };
   return {
     isError: true,
     content: [{ type: "text", text: JSON.stringify(data) }],
@@ -40,8 +38,9 @@ export function errorResult(code: McpToolErrorCode, message: string): CallToolRe
 }
 
 export function toToolResult(error: unknown): CallToolResult {
-  if (error instanceof ToolError) return errorResult(error.code, error.message);
-  return errorResult("storage_error", "Unable to read local outlines");
+  if (error instanceof ToolError) return errorResult(error.code, error.message, error.details);
+  if (error instanceof WriteError) return errorResult(error.code, error.message, error.details);
+  return errorResult("storage_error", "Unable to access local outlines");
 }
 
 export function resourceError(code: McpToolErrorCode, message: string): McpError {
