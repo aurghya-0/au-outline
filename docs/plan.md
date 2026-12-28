@@ -1,9 +1,10 @@
 # Plan: outline notes app (`au-outline`)
 
 Desktop + web, local-first outline editor in the spirit of Workflowy / Dynalist.
-Rust + Tauri v2 desktop shell and React + TypeScript UI. The v0.2.0 web client
+Rust + Tauri v2 desktop shell and React + TypeScript UI. The v0.2.x web client
 is served by a first-party self-hosted sync server (Go + Postgres metadata +
-filesystem blobs, Docker Compose); the earlier v0.1.x Cloudflare Worker/R2 sync stack
+filesystem blobs; prebuilt Linux server tarballs + systemd/host PostgreSQL/Caddy
+for small VPS or Docker Compose); the earlier v0.1.x Cloudflare Worker/R2 sync stack
 was removed and remains only as implementation history below.
 
 Optimisation targets, in order:
@@ -431,10 +432,11 @@ outline open):
   Failed push never drops local data; shard content is never rewritten at a published
   seq (state advances only after the index write).
 
-## Web version and first-party sync server (implemented in v0.2.0)
+## Web version and first-party sync server (implemented in v0.2.0; prebuilt binary deploy in v0.2.1)
 
-Implemented in v0.2.0: a same-origin web client plus a first-party self-hosted sync
-server (**Go** + Postgres + filesystem blobs, Docker Compose; the earlier Bun/TS
+Implemented in v0.2.0/v0.2.1: a same-origin web client plus a first-party self-hosted sync
+server (**Go** + Postgres + filesystem blobs; prebuilt Linux server tarballs + systemd/host
+PostgreSQL/Caddy for small VPS, or Docker Compose; the earlier Bun/TS
 server was rewritten in Go for public-exposure hardening and open signup). The
 Cloudflare Worker + R2 + D1 + GitHub OAuth stack was removed from the tree; its
 v0.1.x history remains above. Cross-device sync still needs a server (no P2P-only
@@ -482,20 +484,26 @@ Docker layout (files at repo root; schema/migrations under `sync-server/`):
 | `compose.yaml` `db` | `postgres:17-alpine`, `pg-data:/var/lib/postgresql/data`, `pg_isready` healthcheck, `POSTGRES_*` from `.env`; no published port |
 | `compose.yaml` `app` | Builds the image; `depends_on: db: service_healthy`; `DATABASE_URL`, `AU_OUTLINE_DATA_DIR=/data`, `AU_OUTLINE_PUBLIC_URL`, `AU_OUTLINE_SIGNUP=open`, `AU_OUTLINE_TRUST_PROXY=1`; `blob-data:/data`; app port bound to loopback `127.0.0.1:8787` for local/behind-host-proxy use |
 | `compose.yaml` `caddy` (profile `proxy`) | Optional `caddy:2` terminating TLS and reverse-proxying `app:8787`; `deploy/Caddyfile` + `caddy-data`/`caddy-config` volumes; ports 80/443 |
-| `deploy/deploy.sh` | One-click Ubuntu/Debian VPS deploy: prompts for/accepts a domain, installs Docker + host Caddy when missing, writes `.env` (random hex `POSTGRES_PASSWORD`, free loopback `APP_PORT`), builds/starts only `db`+`app`, writes `/etc/caddy/conf.d/au-outline.caddy` imported from `/etc/caddy/Caddyfile`, validates/reloads Caddy; preserves other Caddy domains and refuses ports 80/443 held by non-Caddy processes |
-| `.env.example` | `POSTGRES_PASSWORD`, `AU_OUTLINE_PUBLIC_URL`, `AU_OUTLINE_SIGNUP`, `AU_OUTLINE_TRUST_PROXY`, `AU_OUTLINE_DOMAIN`, optional `AU_OUTLINE_QUOTA_BYTES`, `AU_OUTLINE_MAX_UPDATE_BYTES`, `AU_OUTLINE_MAX_SNAPSHOT_BYTES`, `AU_OUTLINE_TOMBSTONE_DAYS`; no secrets baked into the image |
+| `deploy/deploy.sh` | One-click Ubuntu/Debian VPS deploy (no Docker/Go/Node build on VPS): prompts for/accepts a domain, downloads `au-outline-sync-linux-<amd64|arm64>.tar.gz` from the matching GitHub Release and verifies `SHA256SUMS.txt`, installs PostgreSQL + host Caddy when missing, writes `.env` (random hex `POSTGRES_PASSWORD`, free loopback `APP_PORT`, derived `DATABASE_URL`/`AU_OUTLINE_LISTEN`/data/web dirs), creates the Postgres role/database, installs binary + web SPA to `/opt/au-outline` with blobs in `/var/lib/au-outline/blobs`, runs `au-outline.service` via systemd on loopback, writes `/etc/caddy/conf.d/au-outline.caddy` imported from `/etc/caddy/Caddyfile`, validates/reloads Caddy; preserves other Caddy domains and refuses ports 80/443 held by non-Caddy processes; `AU_OUTLINE_RELEASE_TAG`/`AU_OUTLINE_SERVER_TARBALL`/`AU_OUTLINE_CADDYFILE` overrides |
+| `.env.example` | `POSTGRES_PASSWORD`, `AU_OUTLINE_PUBLIC_URL`, `AU_OUTLINE_SIGNUP`, `AU_OUTLINE_TRUST_PROXY`, `AU_OUTLINE_DOMAIN`, optional `AU_OUTLINE_QUOTA_BYTES`, `AU_OUTLINE_MAX_UPDATE_BYTES`, `AU_OUTLINE_MAX_SNAPSHOT_BYTES`, `AU_OUTLINE_TOMBSTONE_DAYS`; `deploy/deploy.sh` also writes `DATABASE_URL`, `AU_OUTLINE_LISTEN`, `AU_OUTLINE_DATA_DIR`, `AU_OUTLINE_WEB_DIR`; no secrets baked into the image |
 
  - Local/dev: `docker compose up -d --build` → `http://localhost:8787` (HTTP allowed
    only for localhost; `AU_OUTLINE_PUBLIC_URL` drives `Secure` cookies, origin checks
-   and links). VPS public HTTPS: `sudo bash deploy/deploy.sh <domain>` (host Caddy
-   drop-in/import; coexists with existing Caddy domains and refuses non-Caddy 80/443
-   conflicts). Dedicated-host alternative: set `.env`, then
-   `docker compose --profile proxy up -d`. `deploy/deploy.sh` supports a non-default
-   Caddyfile with `AU_OUTLINE_CADDYFILE`; DNS A/AAAA and TCP 80/443 must reach the VPS
-   for ACME issuance.
+   and links). VPS public HTTPS (lightweight, no VPS build): `sudo bash deploy/deploy.sh <domain>`
+   downloads the prebuilt release tarball, installs host PostgreSQL + Caddy, runs the
+   binary as systemd `au-outline.service` on loopback with blobs in `/var/lib/au-outline/blobs`
+   (host PostgreSQL owns metadata), and adds an imported Caddy site; coexists with existing
+   Caddy domains and refuses non-Caddy 80/443 conflicts. Dedicated-host Docker alternative:
+   set `.env`, then `docker compose --profile proxy up -d`. `deploy/deploy.sh` supports a
+   non-default Caddyfile with `AU_OUTLINE_CADDYFILE` and local/custom tarballs with
+   `AU_OUTLINE_SERVER_TARBALL`/`AU_OUTLINE_SERVER_URL`; DNS A/AAAA and TCP 80/443 must
+   reach the VPS for ACME issuance. Release workflow builds the Linux server tarballs
+   (`amd64`, `arm64`) with `dist-web` for this path.
 - Never mount a single SQLite-style file or NFS/SMB into `/data`; use the named volume
-  or a local bind mount owned by the container user. Postgres is never exposed to the
-  host; use managed Postgres by overriding `DATABASE_URL`.
+  or a local bind mount owned by the container user. Compose Postgres is never exposed
+  to the host; binary/VPS deploy uses host PostgreSQL on loopback (`127.0.0.1:5432`)
+  with blobs in `/var/lib/au-outline/blobs`. Managed Postgres remains available via
+  `DATABASE_URL`.
 - Images target `linux/amd64` + `linux/arm64`; CI builds/smoke-tests the image. Publish
   to GHCR (`ghcr.io/aurghya-0/au-outline-sync:<version>`) only on an explicitly
   authorized release; local `docker compose up --build` is the default dev path.
@@ -931,7 +939,7 @@ tests/e2e/outline-system.spec.ts hierarchy banking line, clickable inline tags, 
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts disposable Docker Postgres + Go sync server harness (`__reset`/`__dump` for E2E)
 sync-server/               Go API + CLI (`cmd/au-outline-sync`, `internal/{auth,blobs,config,ratelimit,server,store}`), embedded Postgres migrations, filesystem blobs, open signup/account APIs, cursor sync, hardening + tests
-Dockerfile, .dockerignore, compose.yaml, .env.example, deploy/deploy.sh, deploy/Caddyfile   web + sync-server + Postgres + VPS/host or Compose Caddy
+ Dockerfile, .dockerignore, compose.yaml, .env.example, deploy/deploy.sh, deploy/Caddyfile   web + sync-server + Postgres + prebuilt-binary/systemd or Docker VPS + Caddy
 src/mcp/                   stdio MCP sidecar (desktop only): fsStorage, service, server, operations, writer, lock, bridgeClient, audit, codes, config/cli
 src-tauri/src/bridge.rs    authenticated loopback bridge, app outline lock, sidecar path command
 src-tauri/windows/         NSIS installer hooks (stop sidecar on install/uninstall) + WiX fragment custom action
@@ -1179,13 +1187,16 @@ M8 implementation status (code complete; external deployment/CI pending):
   Installer signing/notarization and launch verification were not run.
   `.github/workflows/release.yml` (added after M10) verifies tag/app versions,
   cross-builds the MCP sidecar and installers for Windows x64/ARM64
-  (MSI/NSIS) and Linux x64 (`deb`/AppImage), and publishes a GitHub Release with
-  `SHA256SUMS.txt` on `v*` tags or manual dispatch. Unsigned. Release history:
+  (MSI/NSIS) and Linux x64 (`deb`/AppImage), builds prebuilt Linux server tarballs
+  (`au-outline-sync-linux-amd64.tar.gz`, `au-outline-sync-linux-arm64.tar.gz` with
+  `dist-web`), and publishes a GitHub Release with `SHA256SUMS.txt` on `v*` tags or
+  manual dispatch. Unsigned. Release history:
   - `v0.1.0` — M10 MCP reads/writes foundation and first Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage artifacts with `SHA256SUMS.txt`.
   - `v0.1.1` — light/dark theme switch (persisted `theme` setting, OS color-scheme default) plus CI/E2E stabilization; same asset matrix.
   - `v0.1.2` (tag `v0.1.2`, commit `9f8b47f7`) — node pages with hash routes/deep links/browser back and editable breadcrumb/title headers, MathJax inline/display rendering, optional status placeholders revealed on row hover/focus, full-screen sectioned Settings (Sync, Encryption, MCP server, Maintenance), and Windows installer sidecar shutdown hooks; same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2`). The hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/component ref) stop a running `au-outline-mcp.exe` before file replacement/uninstall; local MSI table inspection confirmed `KillMcpSidecar` in `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
   - `v0.1.3` — Markdown `[ ]`/`[x]` checkboxes visible while editing (body-only textarea, live conversion, page-title support); separate optional `progress`/`horizon` CRDT maps with clickable TODO/DOING/DONE and NOW/LATER chips on rows/page titles; inline clickable `#tag` chips; focused-node hierarchy banking line; sidebar masthead icon removed; reference-setting ruled-page redesign with blue/grey/red/purple palettes in light/dark (8 total), banking row motion and a sidebar index ledger; MCP reads expose progress/horizon; `PRODUCT.md` and `DESIGN.md` added. Same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.3`).
   - `v0.2.0` (tag `v0.2.0`) — removed Cloudflare Worker/R2/D1/GitHub OAuth sync and rewrote the first-party self-hosted `sync-server/` in Go (Postgres + filesystem blobs, Docker Compose/Caddy + optional direct TLS, open signup, account/session/password/delete settings, Argon2id, rate limits, hardened streaming uploads, cookie web sessions, device tokens, cursor feed/snapshots/tombstones); added a distinct responsive web shell with home/sign-up/login gate, mobile outline drawer, web account centre, IndexedDB owner-scoped storage, Web Locks, memory-only E2E key, and unchanged desktop UI + local-only startup with Settings sign-in. Release assets: unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.0`). Server/web deploy: checkout the tag and run `sudo ./deploy/deploy.sh <domain>` (local Docker build; GHCR publishing not wired yet); back up `pg-data` + `blob-data` before upgrades.
+  - `v0.2.1` (tag `v0.2.1`) — release workflow builds prebuilt static Linux server tarballs (`au-outline-sync-linux-amd64.tar.gz`, `au-outline-sync-linux-arm64.tar.gz` with `dist-web`) included in `SHA256SUMS.txt`; `deploy/deploy.sh` now deploys the prebuilt binary with systemd + host PostgreSQL + host Caddy (download + checksum verification, random DB password, role/database bootstrap, loopback systemd service, backups in `/var/lib/au-outline/blobs`), removing VPS-side Docker/Go/Node builds for small/low-RAM servers; Docker Compose remains an optional local/dedicated-host path.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1195,8 +1206,8 @@ M8 implementation status (code complete; external deployment/CI pending):
   and real two-device smoke (no Cloudflare credentials/wrangler auth in this
   environment), automated Windows native smoke, macOS/Linux keychain/runtime
   validation, real installer install/launch, and the full OS IME/clipboard/a11y
-  matrix. GitHub Actions CI (web + Rust) is green and the `v0.1.0` / `v0.1.1` / `v0.1.2` / `v0.1.3` / `v0.2.0`
-  tags publish unsigned Windows x64/ARM64 and Linux x64 installers; the historical
+  matrix. GitHub Actions CI (web + Rust) is green and the `v0.1.0` / `v0.1.1` / `v0.1.2` / `v0.1.3` / `v0.2.0` / `v0.2.1`
+  tags publish unsigned Windows x64/ARM64 and Linux x64 installers (plus Linux server tarballs from v0.2.1); the historical
   Cloudflare M8 milestone was superseded by the v0.2.0 self-hosted server cutover,
   while installer signing and platform validation remain pending.
 
@@ -1369,13 +1380,13 @@ non-interactive session smoke still not recorded.
 
 Real-time multiplayer/cursors/sharing/permissions, mobile/iOS/Android clients,
 plugins, attachments/images, and a rich-text block editor remain explicit non-goals.
-The web client is implemented in v0.2.0; remote/hosted MCP (HTTP/OAuth, multi-user
+The web client is implemented in v0.2.x; remote/hosted MCP (HTTP/OAuth, multi-user
 permissions), arbitrary filesystem/terminal tools, and agent-triggered sync/deploy
 control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.0 Go server + responsive web shell): 245 Vitest tests in 34 files, 71
+**Current suite (v0.2.1 Go server + responsive web shell): 245 Vitest tests in 34 files, 71
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
@@ -1560,10 +1571,10 @@ and include tests for the removed Cloudflare Worker where noted.
 | M8 OAuth/D1 deployment config | OAuth requires D1 binding + `OAUTH_CLIENT_ID/SECRET/STATE_SECRET` + `PUBLIC_URL` and a GitHub callback `<PUBLIC_URL>/auth/callback`; missing config returns 503 and legacy static-token mode remains available without D1. Token revoke deletes credentials only after server 204; device polling rows expire after 10 min. Real Cloudflare/D1 deployment still pending credentials |
 | M8 remote deletion semantics | `POST /v1/delete-outline` removes all `o/{id}/` objects immediately; no manifest/tombstone means another device with a local copy can re-upload the outline on its next sync, and concurrent readers may see 404 mid-download. Local delete remains remote-preserving with `hiddenRemoteIds` and Settings Restore. Full versioned manifest/tombstones remains follow-up |
 | M8 background sync race/persistence | BackgroundSync persists pulls through `OutlineSession` — including partially applied pulls in `finally` before disposing — and propagates engine errors; pauses during outline switches and App waits for an in-flight job before opening that outline. Sequential per-outline loading bounds memory (one doc at a time), but large idle outlines can make a background pass slow; failures retry on the next 30 s interval/manual sync |
-| M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage (`v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.2.0` with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, production two-device deploy/backup drill, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
+| M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage plus prebuilt Linux `au-outline-sync` tarballs (`v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.2.0`, `v0.2.1` with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, production two-device deploy/backup drill, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
 | Web/sync server: snapshot/prune and cutover safety | Server assigns per-outline cursors in Postgres; snapshot upload must be monotonic, blob fsynced before pointer/prune transaction, covered updates deleted only with a durable committed snapshot (tests cover monotonic rejection/prune/delta). Sync state v1/old Cloudflare remote objects are not migrated; local outlines are preserved and re-uploaded after server URL/account setup. |
-| Web/sync server: Postgres + blob backup consistency | Back up Postgres (`pg_dump -Fc`) and `/data/blobs` as one coordinated procedure (quiesce writes or manifest); restore both together and verify health + sync read. No in-process backup CLI; migrations are forward-only under Postgres advisory lock; backup before upgrades; restore drill still pending. |
+| Web/sync server: Postgres + blob backup consistency | Back up Postgres (`pg_dump -Fc`) and blobs (`/var/lib/au-outline/blobs` for binary/systemd deploy, `/data/blobs` or `blob-data` volume for Compose) as one coordinated procedure (quiesce writes or manifest); restore both together and verify health + sync read. No in-process backup CLI; migrations are forward-only under Postgres advisory lock; backup before upgrades; restore drill still pending. |
 | Web: browser storage eviction and unload | Production web uses IndexedDB (`Uint8Array`, no base64) + Web Locks single-writer; requests `navigator.storage.persist()` and keeps a bounded localStorage emergency unload journal only. Browser site-data clear/eviction can still lose local-only outlines; quota/usage display and BroadcastChannel index invalidation remain deferred. |
 | Web: auth, XSS and E2E key | Web auth is same-origin `HttpOnly; Secure; SameSite=Lax` session cookie + Origin/CSRF checks + per-IP/account rate limits; no sync token in JS/IndexedDB. Open signup is rate-limited (5/10min/IP) and can be closed; no email recovery (admin reset). Account password change revokes other sessions + all devices. E2E master key is memory-only on web (passphrase/recovery on reload), keychain on desktop; server sees metadata/ciphertext sizes only. CSP allows self-hosted scripts/styles + `wasm-unsafe-eval`, no third-party scripts; local IndexedDB remains plaintext under browser-profile compromise. |
-| Docker/Postgres operations | One Go app container + Postgres + blob volume (+ optional host Caddy via `deploy/deploy.sh`, Compose Caddy profile or direct TLS cert/key); Postgres not published to host; DB password via `.env`; healthcheck `/api/health`; logs omit tokens/cookies/payloads; CI builds/tests the Go image but GHCR publish is not wired (explicit release/deploy action); local Docker image build + Compose app/db stack smoke verified via PowerShell (health, home/login/sign-up gate, CLI admin user, cookie + desktop device login/revocation, update/blob API and Playwright gate/login/edit/sync/reload/sign-out); direct Go TLS self-signed listener tested (HSTS/secure cookie); `deploy/deploy.sh` syntax, mocked Linux flow and generated Caddy config validated, not yet run on a public VPS with real DNS/ACME; Compose Caddy profile only Compose-rendered, not live-tested; single-node v1 (horizontal scaling needs shared/object blobs + Postgres notifications; rate limits are per-process in-memory). |
+| Docker/Postgres operations | Lightweight VPS path: prebuilt static Linux server tarball (`au-outline-sync-linux-amd64/arm64.tar.gz` from release) installed to `/opt/au-outline`, systemd `au-outline.service`, host PostgreSQL on loopback, blobs in `/var/lib/au-outline/blobs`, host Caddy drop-in/import; no Docker/Go/Node build on VPS, `SHA256SUMS.txt` verified, `.env` mode 600, logs omit tokens/cookies/payloads, backups `pg_dump -Fc` + blobs. Docker/Compose path remains for local/dedicated hosts (app container + Postgres + blob volume + Compose Caddy profile or direct TLS). Binary path verified in an Ubuntu resolute container with real PostgreSQL, systemd unit generation, API signup/health, web SPA and Caddy config validation; local Docker image + Compose stack smoke verified via PowerShell; direct Go TLS self-signed listener tested (HSTS/secure cookie). Still pending: live public VPS DNS/ACME rollout and backup/restore drill, Compose Caddy TLS live test, GHCR publish (explicit release only); single-node v1 (horizontal scaling needs shared/object blobs + Postgres notifications; rate limits are per-process in-memory). |
 | Public exposure with open signup | Argon2id (64 MiB/t=2/p=4) with 2-slot hash gate, dummy verify for unknown users, login 10/5min IP+user + 30/5min IP, signup 5/10min IP (close with `AU_OUTLINE_SIGNUP=closed`), global 600/min/IP API cap, bounded streaming bodies, per-user quota locked on user row, orphan blob/temp sweep, security headers/CSP/HSTS, Origin checks, optional direct TLS or Caddy profile, trusted-proxy opt-in for XFF/XFP. Behind hostile traffic, add the reverse proxy's own rate limiting/WAF; no email verification/recovery or MFA yet. |

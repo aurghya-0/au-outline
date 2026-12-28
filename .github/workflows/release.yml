@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to publish (must match app version, e.g. v0.2.0)"
+        description: "Release tag to publish (must match app version, e.g. v0.2.1)"
         required: true
         type: string
 
@@ -26,6 +26,50 @@ jobs:
           node-version: 22
       - name: Check release tag and app versions match
         run: node scripts/check-release-version.mjs
+
+  server:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: sync-server/go.mod
+          cache-dependency-path: sync-server/go.sum
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build web SPA
+        run: pnpm build:web
+      - name: Build Linux server tarballs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets stage
+          for arch in amd64 arm64; do
+            name="au-outline-sync-linux-${arch}"
+            rm -rf "stage/${name}"
+            mkdir -p "stage/${name}"
+            (
+              cd sync-server
+              CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" \
+                go build -trimpath -ldflags="-s -w" \
+                -o "../stage/${name}/au-outline-sync" ./cmd/au-outline-sync
+            )
+            cp -R dist-web "stage/${name}/dist-web"
+            tar -C "stage/${name}" -czf "release-assets/${name}.tar.gz" au-outline-sync dist-web
+          done
+          ls -lh release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-linux
+          path: release-assets/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
 
   build:
     needs: check-version
@@ -100,7 +144,7 @@ jobs:
           retention-days: 7
 
   release:
-    needs: [check-version, build]
+    needs: [check-version, build, server]
     runs-on: ubuntu-latest
     permissions:
       contents: write

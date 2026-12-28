@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One-click Ubuntu/Debian VPS deployment:
-#   Docker Compose (Postgres + app on loopback) + host Caddy HTTPS for one domain.
+# One-click Ubuntu/Debian VPS deployment (lightweight, no Docker/Go/Node build on VPS):
+#   prebuilt Linux server tarball + host PostgreSQL + systemd + host Caddy HTTPS.
 # Existing Caddy sites for other domains are left untouched; ports 80/443 held by
 # another process are never stopped.
 set -Eeuo pipefail
@@ -12,22 +12,33 @@ CADDYFILE="${AU_OUTLINE_CADDYFILE:-/etc/caddy/Caddyfile}"
 CADDY_CONF_DIR="$(dirname -- "$CADDYFILE")/conf.d"
 SITE_FILE="$CADDY_CONF_DIR/au-outline.caddy"
 DOMAIN="${1:-${AU_OUTLINE_DOMAIN:-}}"
+APP_DIR="/opt/au-outline"
+DATA_DIR="/var/lib/au-outline"
+SERVICE_NAME="au-outline"
+SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+APP_USER="au-outline"
 
 usage() {
   cat <<'EOF'
 Usage: sudo bash deploy/deploy.sh [domain]
 
-Deploys Au Outline on an Ubuntu/Debian VPS with Docker Compose and host Caddy:
+Deploys Au Outline on an Ubuntu/Debian VPS from a prebuilt release tarball:
   - prompts for the domain when omitted
-  - installs Docker and Caddy when missing (apt-based systems)
+  - downloads au-outline-sync-linux-<amd64|arm64>.tar.gz from the matching GitHub
+    Release (override with AU_OUTLINE_SERVER_TARBALL=/path/to/tarball or
+    AU_OUTLINE_RELEASE_TAG=vX.Y.Z); verifies SHA256SUMS.txt
+  - installs PostgreSQL and Caddy when missing
   - writes/updates .env (random Postgres password, free loopback app port)
-  - starts Postgres + the app bound to 127.0.0.1
+  - creates the Postgres role/database and installs the binary + web SPA under
+    /opt/au-outline, with blobs in /var/lib/au-outline
+  - runs au-outline as a systemd service on 127.0.0.1
   - adds one Caddy site block and imports it into the existing /etc/caddy/Caddyfile
   - reloads Caddy and checks HTTPS when DNS already resolves
 
-Existing Caddy domains are preserved. If another process is listening on 80/443,
-the script exits without stopping it; put both services behind Caddy (or free the
-ports) first. Point the domain's A/AAAA record at this VPS and allow TCP 80/443.
+No Docker, Go, Node or VPS-side compilation is needed. Existing Caddy domains are
+preserved. If another process is listening on 80/443, the script exits without
+stopping it; put both services behind Caddy (or free the ports) first. Point the
+domain's A/AAAA record at this VPS and allow TCP 80/443.
 EOF
 }
 
@@ -49,9 +60,11 @@ if [[ "$(id -u)" -ne 0 ]]; then
   if command -v sudo >/dev/null 2>&1; then
     info "Requesting root privileges with sudo..."
     preserved_env=(AU_OUTLINE_DOMAIN="$DOMAIN")
-    if [[ -n "${AU_OUTLINE_CADDYFILE:-}" ]]; then
-      preserved_env+=(AU_OUTLINE_CADDYFILE="$AU_OUTLINE_CADDYFILE")
-    fi
+    for key in AU_OUTLINE_CADDYFILE AU_OUTLINE_RELEASE_TAG AU_OUTLINE_SERVER_TARBALL AU_OUTLINE_SERVER_URL AU_OUTLINE_SHA256; do
+      if [[ -n "${!key:-}" ]]; then
+        preserved_env+=("${key}=${!key}")
+      fi
+    done
     args=()
     if [[ -n "$DOMAIN" ]]; then
       args+=("$DOMAIN")
@@ -81,8 +94,29 @@ DOMAIN="$(normalize_domain "$DOMAIN")"
 [[ "$DOMAIN" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] \
   || die "Invalid domain '$DOMAIN' (use a DNS hostname like notes.example.com, without scheme, port or path)."
 
-[[ -f "$ROOT_DIR/compose.yaml" && -f "$ROOT_DIR/.env.example" ]] \
-  || die "Run this script from the Au Outline repository (compose.yaml/.env.example not found)."
+[[ -f "$ROOT_DIR/package.json" && -f "$ROOT_DIR/.env.example" ]] \
+  || die "Run this script from the Au Outline repository (package.json/.env.example not found)."
+command -v systemctl >/dev/null 2>&1 \
+  || die "systemd is required (Ubuntu/Debian VPS)."
+
+case "$(uname -m)" in
+  x86_64|amd64) server_arch="amd64" ;;
+  aarch64|arm64) server_arch="arm64" ;;
+  *) die "Unsupported CPU architecture '$(uname -m)'; release tarballs exist for amd64 and arm64." ;;
+esac
+SERVER_ASSET="au-outline-sync-linux-${server_arch}.tar.gz"
+
+release_tag="${AU_OUTLINE_RELEASE_TAG:-}"
+if [[ -z "$release_tag" ]]; then
+  version="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT_DIR/package.json" | head -n1 || true)"
+  [[ -n "$version" ]] || die "Could not read package.json version; set AU_OUTLINE_RELEASE_TAG=vX.Y.Z."
+  release_tag="v${version}"
+fi
+RELEASE_BASE_URL="https://github.com/aurghya-0/au-outline/releases/download/${release_tag}"
+
+WORK_TMP="$(mktemp -d)"
+cleanup_tmp() { rm -rf -- "$WORK_TMP"; }
+trap cleanup_tmp EXIT
 
 env_get() {
   local key="$1"
@@ -153,61 +187,129 @@ ensure_curl() {
     return 0
   fi
   command -v apt-get >/dev/null 2>&1 \
-    || die "curl is missing and apt-get is unavailable; install curl, Docker Compose and Caddy, then rerun."
+    || die "curl is missing and apt-get is unavailable; install curl, then rerun."
   info "Installing curl prerequisites..."
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -y
   apt-get install -y curl ca-certificates
 }
 
-ensure_docker() {
-  if ! command -v docker >/dev/null 2>&1; then
-    ensure_curl
+ensure_postgres() {
+  if ! command -v psql >/dev/null 2>&1 || ! command -v pg_isready >/dev/null 2>&1; then
     command -v apt-get >/dev/null 2>&1 \
-      || die "Docker is missing and apt-get is unavailable; install Docker + Compose plugin, then rerun."
-    info "Installing Docker Engine..."
-    local installer
-    installer="$(mktemp)"
-    curl -fsSL https://get.docker.com -o "$installer"
-    sh "$installer"
-    rm -f "$installer"
-  fi
-
-  if ! docker compose version >/dev/null 2>&1; then
-    ensure_curl
-    command -v apt-get >/dev/null 2>&1 \
-      || die "Docker Compose plugin is missing and apt-get is unavailable."
+      || die "PostgreSQL is missing and apt-get is unavailable; install PostgreSQL, then rerun."
+    info "Installing PostgreSQL..."
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -y
-    installed_compose=0
-    # get.docker.com adds Docker's own repo where supported; newer Ubuntu releases
-    # without that repo ship Compose as docker-compose-v2 in the distro repo.
-    for pkg in docker-compose-plugin docker-compose-v2 docker-compose; do
-      if apt-cache show "$pkg" >/dev/null 2>&1; then
-        info "Installing Docker Compose ($pkg)..."
-        if apt-get install -y "$pkg" && docker compose version >/dev/null 2>&1; then
-          installed_compose=1
-          break
-        fi
+    apt-get install -y postgresql
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now postgresql >/dev/null 2>&1 || systemctl start postgresql >/dev/null 2>&1 || true
+  fi
+  local ready=0
+  for _ in $(seq 1 30); do
+    if command -v pg_isready >/dev/null 2>&1 && pg_isready -q >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+  [[ "$ready" -eq 1 ]] || die "PostgreSQL is not accepting connections; check: systemctl status postgresql"
+}
+
+ensure_app_user() {
+  if ! id -u "$APP_USER" >/dev/null 2>&1; then
+    useradd --system --user-group --home-dir "$APP_DIR" --shell /usr/sbin/nologin "$APP_USER" \
+      || die "Could not create service user $APP_USER."
+  fi
+  install -d -m 0755 "$APP_DIR"
+  install -d -m 0750 -o "$APP_USER" -g "$APP_USER" "$DATA_DIR" "$DATA_DIR/blobs"
+  chown -R "$APP_USER:$APP_USER" "$DATA_DIR"
+}
+
+download_server() {
+  local dest="$WORK_TMP/$SERVER_ASSET" extract="$WORK_TMP/app"
+  rm -rf "$extract"
+  mkdir -p "$extract"
+  if [[ -n "${AU_OUTLINE_SERVER_TARBALL:-}" ]]; then
+    [[ -f "$AU_OUTLINE_SERVER_TARBALL" ]] \
+      || die "AU_OUTLINE_SERVER_TARBALL does not exist: $AU_OUTLINE_SERVER_TARBALL"
+    info "Using local server tarball: $AU_OUTLINE_SERVER_TARBALL"
+    cp -- "$AU_OUTLINE_SERVER_TARBALL" "$dest"
+  else
+    local url="${AU_OUTLINE_SERVER_URL:-$RELEASE_BASE_URL/$SERVER_ASSET}"
+    info "Downloading ${SERVER_ASSET} (${release_tag})..."
+    if ! curl -fsSL "$url" -o "$dest"; then
+      die "Could not download $url. Check the release exists, or set AU_OUTLINE_RELEASE_TAG / AU_OUTLINE_SERVER_TARBALL."
+    fi
+    if [[ -n "${AU_OUTLINE_SHA256:-}" ]]; then
+      local actual
+      actual="$(sha256sum "$dest" | awk '{print $1}')"
+      [[ "$actual" == "${AU_OUTLINE_SHA256,,}" ]] || die "SHA-256 mismatch for ${SERVER_ASSET}."
+    elif [[ -z "${AU_OUTLINE_SERVER_URL:-}" ]]; then
+      local sums="$WORK_TMP/SHA256SUMS.txt" expected actual
+      if ! curl -fsSL "$RELEASE_BASE_URL/SHA256SUMS.txt" -o "$sums"; then
+        die "Could not download SHA256SUMS.txt for ${release_tag}; refusing to install an unverified binary."
       fi
-    done
-    if [[ "$installed_compose" -ne 1 ]]; then
-      die "Could not install a working Docker Compose plugin via apt (tried docker-compose-plugin, docker-compose-v2, docker-compose). Install Compose manually and rerun."
+      expected="$(awk -v name="$SERVER_ASSET" '$2 == name { print $1; exit }' "$sums")"
+      [[ -n "$expected" ]] || die "No checksum entry for ${SERVER_ASSET} in SHA256SUMS.txt."
+      actual="$(sha256sum "$dest" | awk '{print $1}')"
+      [[ "$actual" == "$expected" ]] || die "SHA-256 mismatch for ${SERVER_ASSET}; download may be corrupted."
     fi
   fi
-
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl enable --now docker >/dev/null 2>&1 || true
+  if ! tar -xzf "$dest" -C "$extract"; then
+    die "Could not extract ${SERVER_ASSET}."
   fi
-  docker info >/dev/null 2>&1 \
-    || die "Docker daemon is not running. Start it (sudo systemctl start docker) and rerun."
+  [[ -x "$extract/au-outline-sync" ]] || die "${SERVER_ASSET} is missing the au-outline-sync binary."
+  [[ -f "$extract/dist-web/index.html" ]] || die "${SERVER_ASSET} is missing dist-web/index.html."
+}
+
+install_server() {
+  install -m 0755 "$WORK_TMP/app/au-outline-sync" "$APP_DIR/au-outline-sync.new"
+  mv -f "$APP_DIR/au-outline-sync.new" "$APP_DIR/au-outline-sync"
+  rm -rf "$APP_DIR/dist-web.new"
+  cp -a "$WORK_TMP/app/dist-web" "$APP_DIR/dist-web.new"
+  chmod -R a+rX "$APP_DIR/dist-web.new"
+  rm -rf "$APP_DIR/dist-web"
+  mv "$APP_DIR/dist-web.new" "$APP_DIR/dist-web"
+}
+
+write_service() {
+  local tmp
+  tmp="$(mktemp "${SERVICE_FILE}.XXXXXX")"
+  cat > "$tmp" <<EOF
+[Unit]
+Description=Au Outline sync server
+Documentation=https://github.com/aurghya-0/au-outline
+Wants=network-online.target
+After=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=${APP_USER}
+Group=${APP_USER}
+WorkingDirectory=${APP_DIR}
+EnvironmentFile=${ENV_FILE}
+ExecStart=${APP_DIR}/au-outline-sync
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=${DATA_DIR}
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  chmod 644 "$tmp"
+  mv -- "$tmp" "$SERVICE_FILE"
 }
 
 ensure_caddy() {
   if command -v caddy >/dev/null 2>&1; then
     return 0
   fi
-  ensure_curl
   command -v apt-get >/dev/null 2>&1 \
     || die "Caddy is missing and apt-get is unavailable; install Caddy 2, then rerun."
   info "Installing Caddy..."
@@ -245,9 +347,15 @@ if [[ -z "$db_password" || "$db_password" == "replace-with-a-long-random-hex-pas
   fi
   env_set POSTGRES_PASSWORD "$db_password"
 fi
+[[ "$db_password" =~ ^[A-Za-z0-9._~-]+$ ]] \
+  || die "POSTGRES_PASSWORD must contain only URL-safe characters (letters, digits, . _ ~ -); regenerate with openssl rand -hex 24."
 
 if [[ -z "$(env_get POSTGRES_USER)" ]]; then env_set POSTGRES_USER "au_outline"; fi
 if [[ -z "$(env_get POSTGRES_DB)" ]]; then env_set POSTGRES_DB "au_outline"; fi
+pg_user="$(env_get POSTGRES_USER)"
+pg_db="$(env_get POSTGRES_DB)"
+[[ "$pg_user" =~ ^[a-z_][a-z0-9_]*$ ]] || die "POSTGRES_USER must be a lowercase identifier (letters, digits, underscore)."
+[[ "$pg_db" =~ ^[a-z_][a-z0-9_]*$ ]] || die "POSTGRES_DB must be a lowercase identifier (letters, digits, underscore)."
 if [[ -z "$(env_get AU_OUTLINE_SIGNUP)" ]]; then env_set AU_OUTLINE_SIGNUP "open"; fi
 if [[ -z "$(env_get AU_OUTLINE_QUOTA_BYTES)" ]]; then env_set AU_OUTLINE_QUOTA_BYTES "1073741824"; fi
 if [[ -z "$(env_get AU_OUTLINE_TOMBSTONE_DAYS)" ]]; then env_set AU_OUTLINE_TOMBSTONE_DAYS "30"; fi
@@ -255,19 +363,43 @@ env_set APP_PORT "$app_port"
 env_set AU_OUTLINE_PUBLIC_URL "https://${DOMAIN}"
 env_set AU_OUTLINE_TRUST_PROXY "1"
 env_set AU_OUTLINE_DOMAIN "$DOMAIN"
+env_set AU_OUTLINE_LISTEN "127.0.0.1:${app_port}"
+env_set AU_OUTLINE_DATA_DIR "$DATA_DIR"
+env_set AU_OUTLINE_WEB_DIR "$APP_DIR/dist-web"
+env_set DATABASE_URL "postgres://${pg_user}:${db_password}@127.0.0.1:5432/${pg_db}?sslmode=disable"
 chmod 600 "$ENV_FILE"
 
 ensure_curl
-ensure_docker
-ensure_caddy
+download_server
+ensure_postgres
 
-info "Starting Postgres and Au Outline on 127.0.0.1:${app_port}..."
-(
-  cd "$ROOT_DIR"
-  docker compose up -d --build db app
-)
+info "Configuring PostgreSQL role '${pg_user}' and database '${pg_db}'..."
+if ! runuser --user postgres -- psql -v ON_ERROR_STOP=1 -X -q \
+  -v role="$pg_user" -v pass="$db_password" -v db="$pg_db" <<'SQL'
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'role', :'pass')
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec
+SELECT format('ALTER ROLE %I WITH LOGIN PASSWORD %L', :'role', :'pass') \gexec
+SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'role')
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'db') \gexec
+SQL
+then
+  die "Could not configure PostgreSQL role/database. Check PostgreSQL logs and rerun."
+fi
 
-info "Waiting for the app health check..."
+ensure_app_user
+info "Installing Au Outline to ${APP_DIR}..."
+install_server
+write_service
+
+info "Starting Au Outline (systemd service ${SERVICE_NAME}) on 127.0.0.1:${app_port}..."
+systemctl daemon-reload
+systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
+if ! systemctl restart "$SERVICE_NAME"; then
+  systemctl --no-pager status "$SERVICE_NAME" || true
+  journalctl -u "$SERVICE_NAME" -n 80 --no-pager || true
+  die "The ${SERVICE_NAME} service failed to start. Fix the error above and rerun."
+fi
+
 healthy=0
 for _ in $(seq 1 60); do
   if [[ "$(curl -fsS --max-time 2 "http://127.0.0.1:${app_port}/api/health" 2>/dev/null || true)" == *'"ok":true'* ]]; then
@@ -277,14 +409,16 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if [[ "$healthy" -ne 1 ]]; then
-  (cd "$ROOT_DIR" && docker compose logs --tail=80 app) || true
+  systemctl --no-pager status "$SERVICE_NAME" || true
+  journalctl -u "$SERVICE_NAME" -n 100 --no-pager || true
   die "The app did not become healthy on 127.0.0.1:${app_port}. Check the logs above, then rerun."
 fi
 
+ensure_caddy
+
 # Configure host Caddy without touching any other site blocks.
-backup_dir="$(mktemp -d)"
-cleanup_backup() { rm -rf -- "$backup_dir"; }
-trap cleanup_backup EXIT
+backup_dir="$WORK_TMP/caddy-backup"
+mkdir -p "$backup_dir"
 had_caddyfile=0
 had_site=0
 if [[ -f "$CADDYFILE" ]]; then
@@ -392,12 +526,16 @@ cat <<EOF
 
 Au Outline is deployed at https://${DOMAIN}
   Local app:   http://127.0.0.1:${app_port}
-  Env file:    ${ENV_FILE} (mode 600)
+  Version:     ${release_tag}
+  Env file:    ${ENV_FILE} (mode 600; edit AU_OUTLINE_SIGNUP etc., then rerun)
+  Binary/web:  ${APP_DIR}
+  Blob data:   ${DATA_DIR}/blobs
+  Database:    PostgreSQL ${pg_db} (user ${pg_user})
   Caddy site:  ${SITE_FILE}
-  Sign-up:     $(env_get AU_OUTLINE_SIGNUP) (edit AU_OUTLINE_SIGNUP in .env, then rerun this script)
-  Logs:        cd ${ROOT_DIR} && docker compose logs -f app
-  Admin user:  cd ${ROOT_DIR} && docker compose exec app au-outline-sync user add <name>
+  Service:     systemctl status au-outline / journalctl -u au-outline -f
+  Admin user:  sudo bash -c 'set -a; source ${ENV_FILE}; set +a; ${APP_DIR}/au-outline-sync user add <name>'
   Re-deploy:   cd ${ROOT_DIR} && sudo bash deploy/deploy.sh ${DOMAIN}
 
-Other Caddy sites on this server were left untouched. Back up the pg-data and blob-data volumes together.
+Other Caddy sites on this server were left untouched. Back up PostgreSQL (pg_dump -Fc)
+and ${DATA_DIR}/blobs together before upgrades.
 EOF
