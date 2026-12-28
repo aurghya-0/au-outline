@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="160" viewBox="0 0 640 160" role="img" aria-label="au-outline">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="0.55" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="0.55" stop-color="#6366f1"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="7" flood-color="#6366f1" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <!-- App tile -->
+  <g filter="url(#shadow)">
+    <rect x="80" y="32" width="96" height="96" rx="24" fill="url(#tile)"/>
+  </g>
+
+  <!-- Outline tree glyph -->
+  <g fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round">
+    <circle cx="106" cy="56" r="4.5" fill="#ffffff" stroke="none"/>
+    <line x1="122" y1="56" x2="150" y2="56"/>
+
+    <circle cx="106" cy="80" r="4.5" fill="#ffffff" stroke="none"/>
+    <line x1="122" y1="80" x2="150" y2="80"/>
+
+    <path d="M106 80 C106 96 118 102 130 102"/>
+    <circle cx="134" cy="102" r="4.5" fill="#ffffff" stroke="none"/>
+    <line x1="148" y1="102" x2="150" y2="102"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="200" y="106"
+        font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif"
+        font-size="66" font-weight="800" letter-spacing="-2.5"
+        fill="url(#word)">au-outline</text>
+</svg>

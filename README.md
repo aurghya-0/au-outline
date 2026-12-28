@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128.png" alt="au-outline icon" width="128" height="128" />
-
-# 🗂️ au-outline
+<img src="docs/assets/banner.svg" alt="au-outline" width="640" height="160" />
 
 ### ✍️ A local-first desktop outline editor in the spirit of Workflowy &amp; Dynalist
 
