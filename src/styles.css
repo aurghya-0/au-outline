@@ -13,6 +13,8 @@
   --row-hover: #ede7d9;
   --row-focus: #f1e8d8;
   --row-selected: #e9dfcb;
+  --control-hover: #e2d8c5;
+  --control-active: #d9cdb6;
   --highlight: #efd18a;
   --highlight-fg: #1f1d19;
   --tok-date-bg: #e8e1d1;
@@ -44,6 +46,8 @@
   --row-hover: #24211c;
   --row-focus: #282219;
   --row-selected: #30291f;
+  --control-hover: #302b23;
+  --control-active: #3a3328;
   --highlight: #6d5318;
   --highlight-fg: #fff8e7;
   --tok-date-bg: #2d2a23;
@@ -73,6 +77,8 @@
     --row-hover: #24211c;
     --row-focus: #282219;
     --row-selected: #30291f;
+    --control-hover: #302b23;
+    --control-active: #3a3328;
     --highlight: #6d5318;
     --highlight-fg: #fff8e7;
     --tok-date-bg: #2d2a23;
@@ -517,7 +523,13 @@ body {
   padding: 3px 10px 3px 8px;
   color: var(--fg);
   border-radius: 0;
-  transition: background-color 120ms ease;
+  transform-origin: left center;
+  transition: background-color 120ms ease, transform 180ms cubic-bezier(0.2, 0.7, 0.3, 1),
+    box-shadow 180ms ease;
+}
+
+.row-wrap.dragging-wrap {
+  z-index: 3;
 }
 
 .row:hover {
@@ -526,6 +538,17 @@ body {
 
 .row.focused {
   background: var(--row-focus);
+}
+
+.row.dragging {
+  background: var(--surface);
+  box-shadow: 0 1px 0 var(--border), 0 8px 18px -14px color-mix(in srgb, var(--fg) 55%, transparent);
+  transform: translateX(6px) rotate(-0.4deg);
+}
+
+.row.dragging .drag-handle {
+  color: var(--accent);
+  opacity: 1;
 }
 
 .row.focused::before,
@@ -582,16 +605,25 @@ body {
   opacity: 0;
   cursor: grab;
   user-select: none;
-  transition: opacity 120ms ease, color 120ms ease;
+  transform: translateX(-3px);
+  transition: opacity 140ms ease, color 120ms ease, transform 180ms cubic-bezier(0.2, 0.7, 0.3, 1),
+    background-color 120ms ease;
 }
 
 .row:hover .drag-handle,
 .row.focused .drag-handle {
-  opacity: 0.65;
+  opacity: 0.72;
+  transform: translateX(0);
 }
 
 .drag-handle:hover {
   color: var(--fg);
+  background: var(--control-hover);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+  background: var(--control-active);
 }
 
 .triangle,
@@ -609,17 +641,35 @@ body {
   color: var(--muted);
   background: transparent;
   border: none;
-  border-radius: 0;
+  border-radius: 2px;
 }
 
 .triangle,
 .bullet {
   cursor: pointer;
-  transition: color 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.triangle .icon {
+  transition: transform 180ms cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+.triangle[aria-expanded="true"] .icon {
+  transform: rotate(90deg);
 }
 
 .triangle:hover,
-.bullet:hover,
+.bullet:hover {
+  color: var(--fg);
+  background: var(--control-hover);
+}
+
+.triangle:active,
+.bullet:active {
+  background: var(--control-active);
+  transform: scale(0.92);
+}
+
 .row.focused .triangle,
 .row.focused .bullet {
   color: var(--fg);
@@ -644,7 +694,8 @@ body {
   background: var(--accent);
 }
 
-.row-text {
+.row-text,
+.row-edit {
   flex: 1;
   min-width: 0;
   min-height: 24px;
@@ -659,6 +710,17 @@ body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   cursor: text;
+}
+
+.row-edit .row-textarea {
+  padding: 0;
+}
+
+.row-edit.is-complete .row-textarea {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-strong);
 }
 
 .row-text-body {
@@ -899,8 +961,30 @@ body {
   border-bottom-color: var(--border);
 }
 
-.node-page-title-display .task-checkbox {
+.node-page-title-display .task-checkbox,
+.node-page-title-editing .task-checkbox {
   margin-top: 8px;
+}
+
+.node-page-title-editing {
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 4px;
+}
+
+.node-page-title-editing .node-page-title-input {
+  padding: 0;
+}
+
+.node-page-title-editing.is-complete .node-page-title-input {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-strong);
 }
 
 .node-page-title-body {
@@ -1930,6 +2014,7 @@ kbd {
   }
 
   .row-text,
+  .row-edit,
   .row-textarea {
     font-size: 15px;
   }

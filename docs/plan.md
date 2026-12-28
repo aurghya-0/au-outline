@@ -47,7 +47,8 @@ the blob format reserves room for it; no app name beyond the repo name.
 | Settings | Full-screen sectioned view (`Sync`, `Encryption`, `MCP server`, `Maintenance`) with left nav; only the active panel is mounted/scrollable; Back/Esc and focus trap preserve prior behavior | Avoids an endlessly scrolling modal; each task has its own focused screen; responsive horizontal nav on narrow windows | Stacked scrolling modal, multiple modal pages |
 | Windows installer lifecycle | NSIS `installerHooks` (`NSIS_HOOK_PREINSTALL`/`PREUNINSTALL`) and WiX fragment custom action (`KillMcpSidecar` before `InstallValidate`) stop `au-outline-mcp.exe` before replacing/removing files | MCP clients can keep the stdio sidecar alive independently of the desktop app, locking the exe; killing it makes updates/uninstalls reliable | Renaming locked binaries, requiring clients to close MCP sessions manually |
 | Math rendering | MathJax 3 (`mathjax-full` source modules, `liteAdaptor`, TeX→SVG, `html` package excluded + SVG sanitization), lazy dynamic import and cache | Self-contained offline SVG under the Tauri CSP with no network/font fetch; lazy chunk keeps startup unaffected | KaTeX/remote CDN (user asked MathJax; offline requirement) |
-| Task checkboxes | Leading Markdown `[ ]` / `[x]` markers in node text render as square checkboxes on idle rows and page titles; click or `Ctrl/Cmd+Shift+Enter` toggles by minimal text splice (prefixes `[ ]` when absent); checked rows are muted/struck | User rejected the tri-state todo status cycle as visually noisy; text markers keep CRDT sync, undo, history, search, import/export and MCP text tools; no extra map/schema; old snapshots retain the ignored legacy `status` map (no silent data loss) | Boolean CRDT map + new MCP mutation (status cycle already existed and was removed) |
+| Task checkboxes | Leading Markdown `[ ]` / `[x]` markers in node text render as square checkboxes on idle rows, page titles and the focused editor; the editor shows only the task body while checkboxes stay clickable/visible and typing a leading `[ ] ` converts live; click or `Ctrl/Cmd+Shift+Enter` toggles by minimal text splice (prefixes `[ ]` when absent); checked rows are muted/struck | User rejected the tri-state todo status cycle as visually noisy and requires checkboxes to remain visible while editing; text markers keep CRDT sync, undo, history, search, import/export and MCP text tools; no extra map/schema; old snapshots retain the ignored legacy `status` map (no silent data loss) | Boolean CRDT map + new MCP mutation (status cycle already existed and was removed) |
+| Row controls / banking motion | Drag handles bank in from the left on hover/focus, controls get paper-well hover/active backing, collapse chevrons rotate 90°, and dragged rows lift/bank (translate + subtle rotate + shadow); reduced-motion collapses transitions | Makes drag/collapse affordances legible without adding chrome; the tilt/lift communicates dragged state and row controls feel physically attached to the ruled page | Static icon swap, text buttons, always-visible handle clutter |
 | Visual direction | "Reference-setting ruled page": unbleached bone paper, iron-black ink, one vermilion rubric accent, serif prose rows/titles (system Sitka/Charter stack) with system-sans chrome, hairline left rail, bracket focus marks, authored SVG icons, square checkboxes; see `PRODUCT.md` and `DESIGN.md` | Writing-first identity for an Operate-mode tool; the rail and focus brackets are the signature move; both light and dark palettes derive from the desk scene | Default neutral Workflowy-like chrome, color-handled dashboard look |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
 | Export dialog | `tauri-plugin-dialog` save dialog + `write_text_file`; browser fallback uses a Blob download | Native save path with filters; same button works in Playwright | Hard-coded Downloads path |
@@ -706,12 +707,18 @@ start token with optional finite `xN`; import is capped at 5 MB / 100k nodes / d
   headings and OPML 2.0 outlines, size/depth/cycle guards, errors as toasts, import as
   new outline or append at root; round-trip tests against existing exporters.
 - **Markdown checkboxes**: a leading `[ ]` / `[x]` marker renders as a square
-  checkbox on idle rows and node page titles; click or `Ctrl/Cmd+Shift+Enter` toggles
-  it by rewriting only the marker (or prefixes `[ ]` when absent) in one undoable
-  text splice; checked rows are muted/struck; Markdown task-list import/export
-  round-trips; keyboard range toggles use one grouped undo. Replaces the earlier
-  tri-state structured `status` map, status-cycle button, `status:` search filters,
-  semantic status tokens and MCP `set_node_status` tool (removed as visually noisy).
+  checkbox on idle rows, node page titles and the focused editor; the focused
+  textarea edits only the task body while the checkbox stays visible/clickable
+  (typing a leading `[ ] ` converts live; Backspace on an empty task removes the
+  box). Click or `Ctrl/Cmd+Shift+Enter` toggles it by rewriting only the marker (or
+  prefixes `[ ]` when absent) in one undoable text splice; checked rows are
+  muted/struck; Markdown task-list import/export round-trips; keyboard range
+  toggles use one grouped undo. Replaces the earlier tri-state structured `status`
+  map, status-cycle button, `status:` search filters, semantic status tokens and
+  MCP `set_node_status` tool (removed as visually noisy).
+- **Row control motion**: drag handles bank into place on hover/focus, controls get
+  hover/active paper-well backing, collapse chevrons animate rotation, and dragged
+  rows bank/lift above siblings; transitions honor reduced motion.
 - **Highlight followups**: resolve date/time/reminder tokens to local due times using
   the default timezone and locale-aware month/weekday names (`Intl`); local reminder
   scheduling with in-app toast + Web Notification API when permission is available;
@@ -868,7 +875,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   - `v0.1.0` — M10 MCP reads/writes foundation and first Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage artifacts with `SHA256SUMS.txt`.
   - `v0.1.1` — light/dark theme switch (persisted `theme` setting, OS color-scheme default) plus CI/E2E stabilization; same asset matrix.
   - `v0.1.2` (tag `v0.1.2`, commit `9f8b47f7`) — node pages with hash routes/deep links/browser back and editable breadcrumb/title headers, MathJax inline/display rendering, optional status placeholders revealed on row hover/focus, full-screen sectioned Settings (Sync, Encryption, MCP server, Maintenance), and Windows installer sidecar shutdown hooks; same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2`). The hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/component ref) stop a running `au-outline-mcp.exe` before file replacement/uninstall; local MSI table inspection confirmed `KillMcpSidecar` in `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
-  - Post-v0.1.2 working tree (unreleased) — replaced the structured todo-status cycle (`status` map, button, shortcut, `status:` filter, semantic status tokens, MCP `set_node_status`) with Markdown `[ ]`/`[x]` checkboxes; redesigned the UI around the reference-setting ruled-page world (bone/ink/vermilion tokens, serif prose, hairline rail, focus brackets, authored SVG icons, square checkboxes); added `PRODUCT.md` and `DESIGN.md`.
+  - Post-v0.1.2 working tree (unreleased) — replaced the structured todo-status cycle (`status` map, button, shortcut, `status:` filter, semantic status tokens, MCP `set_node_status`) with Markdown `[ ]`/`[x]` checkboxes that stay visible while editing (body-only textarea, live `[ ] ` conversion, page-title editing support); redesigned the UI around the reference-setting ruled-page world (bone/ink/vermilion tokens, serif prose, hairline rail, focus brackets, authored SVG icons, square checkboxes); added banking motion/backing for row drag handles, collapse chevrons and drag lift; added `PRODUCT.md` and `DESIGN.md`.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1101,7 +1108,7 @@ MCP server is local stdio only.
   substring matches; store `revealNode` expands ancestors/leaves unrelated zoom and
   text-change subscriber notifications.
 - **Highlighting (Vitest, `src/model/highlight.test.ts`)** — table-driven relative/weekday/ISO/month dates (+ invalid/leap), 24h/12h/time ranges, reminders (date/time combinations, invalid, spacing), overlap order, URL/email exclusions, and todo words remaining plain; tokenizer cost ~0.008 ms/row measured locally.
-- **M6 additions (Vitest, 19 files / 156 tests; current full suite 252 tests / 34 files)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), checkbox parse/toggle + Markdown task-list round-trip, importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), checkbox toggles + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), reminder/tag search filters, locale-aware highlight names.
+- **M6 additions (Vitest, 19 files / 156 tests; current full suite 253 tests / 34 files)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), checkbox parse/split/toggle + Markdown task-list round-trip, importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), checkbox toggles + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), reminder/tag search filters, locale-aware highlight names.
 - **M7 additions (Vitest, 22 files / 167 tests)** — cross-outline lazy index/rebuild/live refresh/tag+reminder filters; #tag and node-ref parsers; history checkpoints (preview, undoable restore, dedupe/cap/corrupt); store tombstone GC + cross-replica convergence; Worker DELETE; sync prune blocked when a device frontier is ahead and allowed when covered; mirror/tag/backlink markup in markdown/rich text.
 - **M8 additions (Vitest, 25 files / 182 tests)** — sync crypto (XChaCha20-Poly1305, tamper/wrong-key, legacy pass-through, passphrase re-wrap, recovery import, encrypted two-device sync + encrypted snapshot hash); Worker D1 tokens/scoping/revoke/admin, GitHub OAuth device flow with fake provider, bad OAuth state, unconfigured OAuth, optional CORS, delete-outline; OAuth client helpers; BackgroundSync push/pull/title update, per-outline error isolation, persistence, locked-endpoint skip; remote delete helper.
 - **M8 E2E (Playwright, 4 new tests)** — two-device encrypted setup/lock/unlock/reload/recovery decrypt; GitHub OAuth sign-in/token storage/revoke; background sync of an idle outline + title update on second device; hidden remote restore and delete-everywhere. Existing sync/guardrails tests updated for auto-updated discovered titles.
@@ -1123,7 +1130,7 @@ MCP server is local stdio only.
   round-trips; inline/display TeX parsing, currency/escaped-dollar handling and semantic
   suppression inside math; MathJax TeX-to-SVG conversion and unsafe output stripping;
   children-only page flatten and store row-cache patches (collapse/insert/remove).
-- **E2E (Playwright vs Vite, 58 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **E2E (Playwright vs Vite, 59 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1147,7 +1154,8 @@ MCP server is local stdio only.
   URL validation, narrow 480 px layout, title-then-switch persistence, and semantic
   highlight spans on non-focused rows while editing. M6 spec adds: inline markdown
   rich rendering + raw focused textarea + semantic composition + unsafe-link
-  literal + HTML literal; checkbox click/shortcut/undo/reload/completed-style persistence;
+  literal + HTML literal; checkbox click/shortcut/undo/reload/completed-style persistence
+  and visible editing checkboxes/live marker conversion/page-title editing;
   multi-row selection bulk indent/outdent/move/copy/delete undo; shift-click range
   checkbox toggle; drag-and-drop inside + undo; Markdown new-outline and OPML append imports
   + invalid import toast; reminder token editor replacement; fake-clock reminder

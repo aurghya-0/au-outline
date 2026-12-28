@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toggleCheckboxText, parseCheckboxPrefix } from "./checkbox";
+import { splitCheckboxText, toggleCheckboxText, parseCheckboxPrefix } from "./checkbox";
 import { toMarkdown } from "./clipboard";
 import { parseMarkdownOutline } from "./importers";
 
@@ -23,6 +23,21 @@ describe("markdown checkboxes", () => {
     expect(parseCheckboxPrefix("[link](https://a.test)")).toBeNull();
     expect(parseCheckboxPrefix("[ ]todo")).toBeNull();
     expect(parseCheckboxPrefix("plain")).toBeNull();
+  });
+
+  it("splits the visual prefix from the editable body", () => {
+    expect(splitCheckboxText("  - [x] Done")).toEqual({
+      prefix: "  - [x] ",
+      body: "Done",
+      checkbox: {
+        checked: true,
+        markerStart: 4,
+        markerEnd: 7,
+        bodyStart: 8,
+        body: "Done",
+      },
+    });
+    expect(splitCheckboxText("Plain")).toEqual({ prefix: "", body: "Plain", checkbox: null });
   });
 
   it("toggles only the marker and prefixes plain rows with an unchecked box", () => {

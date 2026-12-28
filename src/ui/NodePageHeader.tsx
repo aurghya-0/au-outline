@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent } from "react";
-import { parseCheckboxPrefix } from "../model/checkbox";
+import { parseCheckboxPrefix, splitCheckboxText } from "../model/checkbox";
+import { clampOffset } from "../model/diff";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 import { RichText } from "./RichText";
@@ -86,6 +87,8 @@ function NodePageTitle({
   const [editing, setEditing] = useState(true);
   const valueRef = useRef(value);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const pendingCaretRef = useRef<number | null>(null);
+  const display = splitCheckboxText(value);
 
   const autoGrow = useCallback(() => {
     const el = taRef.current;
@@ -102,14 +105,24 @@ function NodePageTitle({
 
   useLayoutEffect(() => {
     autoGrow();
-  }, [value, autoGrow]);
+  }, [display.body, autoGrow]);
+
+  useLayoutEffect(() => {
+    const pending = pendingCaretRef.current;
+    if (pending === null) return;
+    pendingCaretRef.current = null;
+    const el = taRef.current;
+    if (!el) return;
+    const pos = clampOffset(splitCheckboxText(valueRef.current).body, pending);
+    el.setSelectionRange(pos, pos);
+  }, [value]);
 
   useLayoutEffect(() => {
     if (!editing) return;
     const el = taRef.current;
     if (!el) return;
     el.focus({ preventScroll: true });
-    const pos = valueRef.current.length;
+    const pos = splitCheckboxText(valueRef.current).body.length;
     el.setSelectionRange(pos, pos);
   }, [id, editing]);
 
@@ -133,6 +146,20 @@ function NodePageTitle({
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       onEnter();
+      return;
+    }
+    if (
+      e.key === "Backspace" &&
+      e.currentTarget.selectionStart === 0 &&
+      e.currentTarget.selectionEnd === 0
+    ) {
+      const current = splitCheckboxText(valueRef.current);
+      if (current.checkbox && current.body === "") {
+        e.preventDefault();
+        valueRef.current = "";
+        setValue("");
+        if (store.state.isLive(id)) store.setText(id, "");
+      }
     }
   };
 
@@ -180,22 +207,42 @@ function NodePageTitle({
   }
 
   return (
-    <textarea
-      ref={taRef}
-      className="node-page-title-input"
-      aria-label="Page title"
-      rows={1}
-      spellCheck
-      placeholder="Untitled node"
-      value={value}
-      onChange={(e) => {
-        const next = e.target.value;
-        valueRef.current = next;
-        setValue(next);
-        if (store.state.isLive(id)) store.setText(id, next);
-      }}
-      onBlur={() => setEditing(false)}
-      onKeyDown={onKeyDown}
-    />
+    <div className={`node-page-title-editing${display.checkbox?.checked ? " is-complete" : ""}`}>
+      {display.checkbox && (
+        <TaskCheckbox
+          checked={display.checkbox.checked}
+          onToggle={() => store.toggleCheckbox(id)}
+        />
+      )}
+      <textarea
+        ref={taRef}
+        className="node-page-title-input"
+        aria-label="Page title"
+        rows={1}
+        spellCheck
+        placeholder="Untitled node"
+        value={display.body}
+        onChange={(e) => {
+          const current = valueRef.current;
+          const currentSplit = splitCheckboxText(current);
+          const next = currentSplit.checkbox
+            ? currentSplit.prefix + e.target.value
+            : e.target.value;
+          const oldPrefixLen = currentSplit.prefix.length;
+          const nextSplit = splitCheckboxText(next);
+          if (nextSplit.prefix.length !== oldPrefixLen) {
+            pendingCaretRef.current = clampOffset(
+              nextSplit.body,
+              e.target.selectionStart - nextSplit.prefix.length,
+            );
+          }
+          valueRef.current = next;
+          setValue(next);
+          if (store.state.isLive(id)) store.setText(id, next);
+        }}
+        onBlur={() => setEditing(false)}
+        onKeyDown={onKeyDown}
+      />
+    </div>
   );
 }

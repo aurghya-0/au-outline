@@ -149,6 +149,7 @@ export function OutlineView({
   const [selectionFocus, setSelectionFocus] = useState<NodeId | null>(null);
   const [tokenEdit, setTokenEdit] = useState<{ rowId: NodeId; token: RichTokenClick } | null>(null);
   const dragSourceRef = useRef<NodeId | null>(null);
+  const [draggingId, setDraggingId] = useState<NodeId | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: NodeId; position: DropPosition } | null>(null);
   const [backlinks, setBacklinks] = useState<Array<{ id: NodeId; text: string }>>([]);
   const [focusedTags, setFocusedTags] = useState<string[]>([]);
@@ -675,12 +676,14 @@ export function OutlineView({
     const active = document.activeElement as HTMLElement | null;
     if (active?.tagName === "TEXTAREA") active.blur();
     dragSourceRef.current = id;
+    setDraggingId(id);
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", id);
   }, []);
 
   const onRowDragEnd = useCallback(() => {
     dragSourceRef.current = null;
+    setDraggingId(null);
     setDropTarget(null);
   }, []);
 
@@ -707,6 +710,7 @@ export function OutlineView({
       const sourceId = dragSourceRef.current;
       const position = dropTarget?.id === targetId ? dropTarget.position : "after";
       dragSourceRef.current = null;
+      setDraggingId(null);
       setDropTarget(null);
       if (sourceId === null) return;
       apiRef.current?.commit();
@@ -793,7 +797,8 @@ export function OutlineView({
             return;
           }
         }
-        const offset = el.selectionStart;
+        const prefixLen = parseCheckboxPrefix(store.getText(id))?.bodyStart ?? 0;
+        const offset = el.selectionStart + prefixLen;
         const newId = store.splitNode(id, offset);
         if (newId) focusNode(newId, { offset: 0 });
         else focusNode(id, { offset });
@@ -820,8 +825,18 @@ export function OutlineView({
         return;
       }
       if (key === "Backspace" && el.selectionStart === 0 && el.selectionEnd === 0) {
-        e.preventDefault();
         flush();
+        const prefix = parseCheckboxPrefix(store.getText(id));
+        if (prefix) {
+          // Empty task: first Backspace removes the checkbox; otherwise keep the
+          // hidden marker and let the native textarea no-op at body start.
+          if (el.value === "") {
+            e.preventDefault();
+            store.setText(id, "");
+          }
+          return;
+        }
+        e.preventDefault();
         const res = store.backspaceAtStart(id);
         if (res) focusNode(res.targetId, { offset: res.offset });
         return;
@@ -868,9 +883,10 @@ export function OutlineView({
         if (!target) return;
         e.preventDefault();
         const lineColumn = pos - (before.lastIndexOf("\n") + 1);
-        const column = columnRef.current ?? lineColumn;
-        columnRef.current = column;
         flush();
+        const prefixLen = parseCheckboxPrefix(store.getText(id))?.bodyStart ?? 0;
+        const column = columnRef.current ?? lineColumn + prefixLen;
+        columnRef.current = column;
         focusNode(target.id, { column: Math.min(column, store.getText(target.id).length) });
         return;
       }
@@ -1084,6 +1100,7 @@ export function OutlineView({
                 "row",
                 focused ? "focused" : "",
                 selected ? "selected" : "",
+                draggingId === row.id ? "dragging" : "",
                 drop,
               ]
                 .filter(Boolean)
@@ -1093,7 +1110,7 @@ export function OutlineView({
                   key={row.id}
                   data-index={vi.index}
                   ref={virtualizer.measureElement}
-                  className="row-wrap"
+                  className={`row-wrap${draggingId === row.id ? " dragging-wrap" : ""}`}
                   style={{ transform: `translateY(${vi.start}px)` }}
                 >
                   <div
@@ -1129,7 +1146,7 @@ export function OutlineView({
                           requestAnimationFrame(() => apiRef.current?.applyCaret({}));
                         }}
                       >
-                        <Icon name={row.collapsed ? "chevronRight" : "chevronDown"} size={14} />
+                        <Icon name="chevronRight" size={14} />
                       </button>
                     ) : (
                       <span className="triangle-spacer" aria-hidden="true" />
@@ -1155,6 +1172,7 @@ export function OutlineView({
                         onCopyNode={copyNode}
                         onCutNode={cutNode}
                         onPasteNode={pasteNode}
+                        onToggleCheckbox={() => toggleCheckbox(row.id)}
                       />
                     ) : (
                       <RowText

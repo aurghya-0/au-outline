@@ -11,7 +11,11 @@ export function outlineLines(page: Page): Promise<string[]> {
     rows.map((r) => {
       const depth = Number((r as HTMLElement).dataset.depth ?? "0");
       const ta = r.querySelector("textarea") as HTMLTextAreaElement | null;
-      const text = ta ? ta.value : (r.querySelector(".row-text")?.textContent ?? "");
+      const raw = ta ? ta.value : (r.querySelector(".row-text")?.textContent ?? "");
+      const checkbox = r.querySelector(".task-checkbox");
+      const text = checkbox
+        ? `[${checkbox.classList.contains("checked") ? "x" : " "}] ${raw}`
+        : raw;
       return "  ".repeat(depth) + text;
     }),
   );

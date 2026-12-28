@@ -32,6 +32,18 @@ export function parseCheckboxPrefix(text: string): CheckboxPrefix | null {
   };
 }
 
+/** Split leading checkbox prefix from the editable body. */
+export function splitCheckboxText(text: string): {
+  prefix: string;
+  body: string;
+  checkbox: CheckboxPrefix | null;
+} {
+  const checkbox = parseCheckboxPrefix(text);
+  return checkbox
+    ? { prefix: text.slice(0, checkbox.bodyStart), body: checkbox.body, checkbox }
+    : { prefix: "", body: text, checkbox: null };
+}
+
 /** Toggle a row's checkbox, or prefix an unchecked marker when it has none yet. */
 export function toggleCheckboxText(text: string): { text: string; checked: boolean } {
   const prefix = parseCheckboxPrefix(text);

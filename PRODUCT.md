@@ -29,8 +29,8 @@ Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux bu
 ## Capabilities and Constraints
 
 - Virtualized outline rows; 100k-node load/search/collapse memory and latency budgets are tested gates.
-- One focused `<textarea>` per outline, with raw Markdown while focused and rendered inline Markdown/MathJax on idle rows.
-- Markdown checkboxes (`[ ]` / `[x]` at the start of a row) are supported: click or press `Ctrl/Cmd+Shift+Enter` to toggle, with undo and persistence through the existing Loro document. The earlier tri-state todo status cycle (`todo` / `doing` / `done`) was removed at user request.
+- One focused `<textarea>` per outline, with raw Markdown while focused and rendered inline Markdown/MathJax on idle rows (task checkboxes remain rendered controls beside the focused editor).
+- Markdown checkboxes (`[ ]` / `[x]` at the start of a row) are supported: click or press `Ctrl/Cmd+Shift+Enter` to toggle, with undo and persistence through the existing Loro document. Checkboxes stay visible and clickable while a row or page title is being edited; the editor shows only the task body, and typing a leading `[ ] ` converts a plain row live. The earlier tri-state todo status cycle (`todo` / `doing` / `done`) was removed at user request.
 - Reminders, structured search, sync, MCP reads/writes, history, import/export, and themes are existing product scope and must keep working.
 - No real-time multiplayer, web/mobile clients, plugins, attachments, or arbitrary filesystem/terminal tools.
 

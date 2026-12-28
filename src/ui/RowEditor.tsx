@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ClipboardEvent, KeyboardEvent } from "react";
+import { parseCheckboxPrefix, splitCheckboxText } from "../model/checkbox";
 import { SUBTREE_MIME } from "../model/clipboard";
 import { clampOffset, diffText } from "../model/diff";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
+import { TaskCheckbox } from "./TaskCheckbox";
 
 export interface CaretRequest {
   id: NodeId;
@@ -28,12 +30,15 @@ interface RowEditorProps {
   onCopyNode: (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => void;
   onCutNode: (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => void;
   onPasteNode: (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => void;
+  onToggleCheckbox: () => void;
 }
 
 /**
- * The one focused row editor. Keeps a local text buffer while typing and commits
- * it to the store as a single splice (debounced), so one typing burst is one undo
- * step. IME composition is never committed until compositionend.
+ * The one focused row editor. Keeps full source text (including a leading
+ * Markdown checkbox marker) in a local debounced buffer while showing only the
+ * body next to the rendered checkbox, so a task stays a checkbox while editing.
+ * Carets/offsets between the outline and textarea stay in full-text coordinates.
+ * IME composition is never committed until compositionend.
  */
 export function RowEditor({
   store,
@@ -45,6 +50,7 @@ export function RowEditor({
   onCopyNode,
   onCutNode,
   onPasteNode,
+  onToggleCheckbox,
 }: RowEditorProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
@@ -54,6 +60,9 @@ export function RowEditor({
   const composingRef = useRef(false);
   const timerRef = useRef<number | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const pendingCaretRef = useRef<number | null>(null);
+  const display = splitCheckboxText(value);
+  const displayValue = display.body;
 
   const autoGrow = useCallback(() => {
     const el = taRef.current;
@@ -70,42 +79,58 @@ export function RowEditor({
     store.setText(id, valueRef.current);
   }, [store, id]);
 
-  // External text changes (undo/redo, remote edits) flow into the local buffer
-  // only when the user has no pending edit and is not composing.
+  // External text changes (undo/redo, remote edits, checkbox clicks) flow into
+  // the local buffer only when the user has no pending edit and is not composing.
   useEffect(() => {
     if (composingRef.current || dirtyRef.current) return;
     if (text === valueRef.current) return;
+    const oldFull = valueRef.current;
     const el = taRef.current;
-    const prevCaret = el ? el.selectionStart : 0;
-    const edit = diffText(valueRef.current, text);
+    const oldPrefix = parseCheckboxPrefix(oldFull);
+    const oldPrefixLen = oldPrefix?.bodyStart ?? 0;
+    const oldBodyCaret = el ? el.selectionStart : oldPrefix ? oldPrefix.body.length : oldFull.length;
+    const oldStoreCaret = oldPrefixLen + oldBodyCaret;
+    const edit = diffText(oldFull, text);
+    let nextStoreCaret = oldStoreCaret;
+    if (edit && edit.index < oldStoreCaret) {
+      nextStoreCaret = oldStoreCaret + edit.insert.length - edit.deleteCount;
+    }
+    nextStoreCaret = clampOffset(text, Math.max(0, nextStoreCaret));
+    const next = splitCheckboxText(text);
+    const nextBodyCaret = clampOffset(next.body, nextStoreCaret - next.prefix.length);
     valueRef.current = text;
     setValue(text);
-    if (el && edit) {
-      let next = prevCaret;
-      if (edit.index < prevCaret) next = prevCaret + edit.insert.length - edit.deleteCount;
-      next = clampOffset(text, Math.max(0, next));
-      queueMicrotask(() => {
-        if (taRef.current === el) el.setSelectionRange(next, next);
-      });
-    }
+    if (el) pendingCaretRef.current = nextBodyCaret;
   }, [text]);
+
+  useLayoutEffect(() => {
+    const pending = pendingCaretRef.current;
+    if (pending === null) return;
+    pendingCaretRef.current = null;
+    const el = taRef.current;
+    if (!el) return;
+    const pos = clampOffset(splitCheckboxText(valueRef.current).body, pending);
+    el.setSelectionRange(pos, pos);
+  }, [value]);
 
   useLayoutEffect(() => {
     const el = taRef.current;
     if (!el) return;
     el.focus({ preventScroll: true });
     const req = caretRef.current;
+    const split = splitCheckboxText(valueRef.current);
+    const prefixLen = split.prefix.length;
     let pos: number;
     if (req && req.id === id) {
       // Deliberately not cleared: StrictMode re-runs this effect on mount and
       // must apply the same requested caret again instead of falling back to end.
-      if (req.offset !== undefined) pos = req.offset;
-      else if (req.column !== undefined) pos = req.column;
-      else pos = valueRef.current.length;
+      if (req.offset !== undefined) pos = req.offset - prefixLen;
+      else if (req.column !== undefined) pos = req.column - prefixLen;
+      else pos = split.body.length;
     } else {
-      pos = valueRef.current.length;
+      pos = split.body.length;
     }
-    pos = clampOffset(valueRef.current, pos);
+    pos = clampOffset(split.body, pos);
     el.setSelectionRange(pos, pos);
     autoGrow();
     // Mount-only: the editor is keyed by node id.
@@ -118,9 +143,12 @@ export function RowEditor({
       applyCaret: ({ offset, column }) => {
         const el = taRef.current;
         if (!el) return;
+        const split = splitCheckboxText(valueRef.current);
         let pos = offset ?? column ?? valueRef.current.length;
-        if (offset === undefined && column !== undefined) pos = Math.min(column, valueRef.current.length);
-        pos = clampOffset(valueRef.current, pos);
+        if (offset === undefined && column !== undefined) {
+          pos = Math.min(column, valueRef.current.length);
+        }
+        pos = clampOffset(split.body, pos - split.prefix.length);
         el.focus({ preventScroll: true });
         el.setSelectionRange(pos, pos);
       },
@@ -133,7 +161,7 @@ export function RowEditor({
 
   useLayoutEffect(() => {
     autoGrow();
-  }, [value, autoGrow]);
+  }, [displayValue, autoGrow]);
 
   const scheduleCommit = () => {
     clearTimeout(timerRef.current ?? undefined);
@@ -147,7 +175,24 @@ export function RowEditor({
     // Chromium can emit an empty input when a dragged row's DOM node moves after
     // dragstart blurred this textarea; ignore events while it is not focused.
     if (document.activeElement !== e.currentTarget) return;
-    const next = e.currentTarget.value;
+    const el = e.currentTarget;
+    const nextBody = el.value;
+    const current = valueRef.current;
+    const currentSplit = splitCheckboxText(current);
+    const next = currentSplit.checkbox
+      ? currentSplit.prefix + nextBody
+      : nextBody;
+    const oldPrefixLen = currentSplit.prefix.length;
+    const nextSplit = splitCheckboxText(next);
+    const newPrefixLen = nextSplit.prefix.length;
+    if (newPrefixLen !== oldPrefixLen) {
+      // Typing a leading `[ ] ` turns the row into a task without moving the
+      // caret into the hidden marker.
+      pendingCaretRef.current = clampOffset(
+        nextSplit.body,
+        el.selectionStart - newPrefixLen,
+      );
+    }
     valueRef.current = next;
     setValue(next);
     dirtyRef.current = true;
@@ -180,29 +225,34 @@ export function RowEditor({
   };
 
   return (
-    <textarea
-      ref={taRef}
-      className="row-textarea"
-      aria-label="Outline item"
-      rows={1}
-      spellCheck
-      value={value}
-      onChange={handleChange}
-      onKeyDown={(e) => onKeyDown(e, id)}
-      onBlur={() => {
-        commit();
-        onBlur();
-      }}
-      onCompositionStart={() => {
-        composingRef.current = true;
-      }}
-      onCompositionEnd={(e) => {
-        composingRef.current = false;
-        handleChange(e);
-      }}
-      onCopy={handleCopy}
-      onCut={handleCut}
-      onPaste={handlePaste}
-    />
+    <div className={`row-edit${display.checkbox?.checked ? " is-complete" : ""}`}>
+      {display.checkbox && (
+        <TaskCheckbox checked={display.checkbox.checked} onToggle={onToggleCheckbox} />
+      )}
+      <textarea
+        ref={taRef}
+        className="row-textarea"
+        aria-label="Outline item"
+        rows={1}
+        spellCheck
+        value={displayValue}
+        onChange={handleChange}
+        onKeyDown={(e) => onKeyDown(e, id)}
+        onBlur={() => {
+          commit();
+          onBlur();
+        }}
+        onCompositionStart={() => {
+          composingRef.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          composingRef.current = false;
+          handleChange(e);
+        }}
+        onCopy={handleCopy}
+        onCut={handleCut}
+        onPaste={handlePaste}
+      />
+    </div>
   );
 }
