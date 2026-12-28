@@ -1,5 +1,9 @@
 node_modules/
 dist/
+dist-web/
+data/
+sync-data/
+.env
 src-tauri/target/
 src-tauri/gen/
 test-results/

@@ -14,7 +14,7 @@ export default defineConfig({
     },
     {
       command: "node --import tsx scripts/sync-test-server.ts",
-      url: "http://127.0.0.1:8787/health",
+      url: "http://127.0.0.1:8787/api/health",
       reuseExistingServer: !process.env.CI,
     },
   ],

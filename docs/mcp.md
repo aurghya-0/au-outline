@@ -62,7 +62,7 @@ Every write returns `{ outlineId, tool, version, changedNodeIds, createdNodeIds,
 |---|---|---|
 | `create_outline` | `title`, `markdown?` | Create a new outline (Markdown parsed to a tree), add to index; does not switch the app's open outline. |
 | `rename_outline` / `set_outline_title` | `outlineId`, `title`, `expectedVersion?` | Rename + update index title. |
-| `delete_outline` | `outlineId`, `expectedVersion?` | Move outline directory to local `trash/`, remove from index, add to `hiddenRemoteIds`. **Never deletes R2 objects.** Returns `trashedTo`. |
+| `delete_outline` | `outlineId`, `expectedVersion?` | Move outline directory to local `trash/`, remove from index, add to `hiddenRemoteIds`. **Never deletes remote sync data.** Returns `trashedTo`. |
 | `append_markdown` | `outlineId`, `markdown`, `parentId?`, `afterId?`, `expectedVersion?` | Markdown heading/list tree appended under root/parent after `afterId` (5000-node cap). |
 | `paste_outline` | `outlineId`, `text`, `parentId?`, `afterId?`, `expectedVersion?` | Alias accepting `text` as Markdown/plain list. |
 | `add_node` | `outlineId`, `text`, `parentId?`, `afterId?`, `expectedVersion?` | Insert one node. |
@@ -89,9 +89,9 @@ Annotations: read tools are read-only; `delete_outline`, `delete_node`, `apply_e
 - Writes require `mcpAllowWrites === true` (default off) and are force-disabled by `--read-only`.
 - Limits: 100k live nodes per outline, 64 KiB/row text, 1 MiB batch text/200 edits, 5000 nodes per Markdown append, 5 MiB export/resource cap, structured errors for limits/conflicts/locks.
 - Automatic checkpoint before the first write per sidecar session/outline; `restore_checkpoint` uses Loro `revertToFrontiers`.
-- `delete_outline` moves the outline directory to `trash/<id>-<timestamp>-<pid>`; R2 objects are never deleted by MCP.
+- `delete_outline` moves the outline directory to `trash/<id>-<timestamp>-<pid>`; remote sync data is never deleted by MCP.
 - `mcp.log` is JSONL metadata only: timestamp, client `{name, version}`, tool, outline id, changed node ids (max 200), frontier, durationMs, outcome. It never contains note text, arguments, tokens or settings values. Rotates at 1 MiB to `mcp.log.1`.
-- No sync/keychain/settings commands and no direct R2 access; sync remains the desktop engine. Local outlines are not encrypted at rest by M8 (E2E protects remote R2 blobs only), so there is no local `outline_locked` state in this implementation.
+- No sync/keychain/settings commands and no direct remote sync access; sync remains the desktop engine. Local outlines are not encrypted at rest (E2E protects remote sync blobs only), so there is no local `outline_locked` state in this implementation.
 
 ## Resources
 
@@ -142,8 +142,8 @@ Test suites: 57 MCP unit tests total (storage/service/server/config/stdio + oper
 
 ## Limits / follow-ups
 
-- Local outline files are plain (E2E encryption only protects remote R2 blobs); no local `outline_locked` state exists.
-- `delete_outline` has no MCP restore tool; recover from `trash/` or a pre-delete checkpoint manually. R2 remote objects are never touched by MCP (sync/delete-everywhere remain app features).
+- Local outline files are plain (E2E encryption only protects remote sync blobs); no local `outline_locked` state exists.
+- `delete_outline` has no MCP restore tool; recover from `trash/` or a pre-delete checkpoint manually. Remote sync data is never touched by MCP (sync/delete-everywhere remain app features).
 - Bridge covers the currently open outline for node edits; non-open outlines use standalone writes with their own lock. Reads can lag in-app edits by the autosave debounce noted above.
 - Sidecar exe is large (~140–160 MB). The GitHub release workflow cross-builds Windows x64/ARM64 and Linux x64 sidecars; only Windows arm64 runtime and installers were verified locally. macOS builds, signing/notarization and live-session smokes for Codex/Antigravity/omp remain unverified.
 - Windows installers stop `au-outline-mcp.exe` before install/upgrade/uninstall via NSIS hooks and a WiX custom action so an MCP client holding the stdio sidecar open cannot block file replacement or removal. Older installed builds without this hook need one update through the new installer before uninstall/update cleanup applies.

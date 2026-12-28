@@ -11,7 +11,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Rust](https://img.shields.io/badge/Rust-stable-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Loro CRDT](https://img.shields.io/badge/Loro-CRDT-8B5CF6?style=for-the-badge)](https://loro.dev/)
-[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers%20%2B%20R2-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://workers.cloudflare.com/)
+[![Postgres](https://img.shields.io/badge/Postgres-17-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-4CAF50?style=for-the-badge)
 [![No account required](https://img.shields.io/badge/account-optional-4CAF50?style=for-the-badge)](#-optional-sync)
 
@@ -23,13 +23,14 @@
 
 ## ✨ Overview
 
-> A local-first desktop outline editor built for speed, with optional personal sync to your own Cloudflare bucket.
+> A local-first desktop + web outline editor built for speed, with an optional self-hosted sync server (Postgres + Docker) that also serves the web app.
 
 | | Feature | Highlights |
 |---|---|---|
 | ⚡ | **Fast by construction** | Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows, incremental row cache — 100k nodes load in ≤ 1.5 s |
 | 🗂️ | **Multiple outlines** | Stored locally with crash-safe append logs and compacted snapshots |
-| ☁️ | **Optional sync** | Cloudflare Worker + R2 bucket (single personal token, device shards + snapshots) — off by default |
+| ☁️ | **Optional self-hosted sync** | First-party `sync-server/` (Bun + Postgres + filesystem blobs; Docker Compose with optional Caddy TLS): cursor-ordered opaque update feed, client snapshots, tombstones, cookie sessions and device tokens — off by default |
+| 🌐 | **Web app** | Same React + TypeScript + Loro UI served at the sync server origin; IndexedDB storage with crash journal, Web Locks multi-tab guard, HttpOnly cookie login, memory-only E2E key; desktop-only MCP panel hidden |
 | 🌳 | **Outline power tools** | Multi-row selection + bulk operations, drag-and-drop reorder, subtree copy/cut/paste, node pages, search, undo/redo, Markdown / OPML / JSON export |
 | 📄 | **Node pages** | Open any node as its own page (bullet click or `Ctrl/Cmd+]`) with breadcrumb navigation, editable page title, deep-link hash URL, reload and back/forward support |
 | 🪜 | **Hierarchy banking line** | Focusing a nested row draws a thin accent line from that row up through its ancestors to the top-level parent; updates on focus, scroll and resize |
@@ -50,19 +51,18 @@
 
 ## 🚀 Quick start
 
-**Requirements:** Rust (stable) with the [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and a WebView2 runtime on Windows.
+**Requirements:** Rust (stable) with the [Tauri v2 platform prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and a WebView2 runtime on Windows. Bun 1.5 and Docker Compose are needed for the self-hosted server/web build.
 
 ```bash
 pnpm install
 pnpm tauri dev        # 🖥️ desktop app, development mode
 pnpm tauri build      # 📦 release build + installers
 pnpm tauri build --no-bundle   # 🧱 release executable only
-```
 
-🌐 **Browser-only development without Tauri** (uses a `localStorage` fallback instead of native files/keychain):
-
-```bash
-pnpm dev              # Vite on http://localhost:1420
+pnpm build:web        # 🌐 static web bundle in dist-web/ (served by the sync server)
+pnpm sync:dev         # ⚙️ Bun sync server against DATABASE_URL (Postgres)
+node --import tsx scripts/sync-test-server.ts  # local PGlite harness on :8787
+pnpm dev              # Vite on http://localhost:1420 (proxies /api to :8787)
 ```
 
 ---
@@ -71,8 +71,11 @@ pnpm dev              # Vite on http://localhost:1420
 
 | Command | What it does |
 |---|---|
-| `pnpm dev` | 🌐 Vite dev server; browser fallback for storage/keychain/sync fetch |
+| `pnpm dev` | 🌐 Vite dev server (browser web shell with IndexedDB storage; proxies `/api` to `:8787`) |
 | `pnpm build` | 📦 `tsc --noEmit` + production frontend bundle |
+| `pnpm build:web` | 🌐 `tsc --noEmit` + production web SPA bundle in `dist-web/` |
+| `pnpm sync:dev` | ⚙️ Run `sync-server/` with Bun against Postgres (`DATABASE_URL`; migrations on start) |
+| `pnpm sync:test` | 🧪 Run the PGlite-backed sync server harness on `:8787` for web/desktop dev and Playwright (`tester` / `test-password`, `/__reset`, `/__dump`) |
 | `pnpm typecheck` | 🔎 TypeScript check only |
 | `pnpm test` | 🧪 Vitest unit/property tests |
 | `pnpm e2e` | 🎭 Playwright E2E tests against the app and local sync test server |
@@ -95,7 +98,7 @@ cargo test
 
 ## 🏗️ CI and releases
 
-- `.github/workflows/ci.yml` runs typecheck, Vitest, the 10k benchmark gate, frontend build, Playwright E2E and Rust fmt/clippy/tests on pushes and pull requests.
+- `.github/workflows/ci.yml` runs typecheck, Vitest, the 10k benchmark gate, frontend build, web build (`build:web`), Playwright E2E, a Docker image build, and Rust fmt/clippy/tests on pushes and pull requests.
 - `.github/workflows/release.yml` runs on `v*` tags (or manual dispatch with a matching tag): verifies the tag against `package.json`, `tauri.conf.json`, `Cargo.toml` and `src/mcp/version.ts`, builds the Bun sidecar and installers for **Windows x64** (MSI/NSIS), **Windows ARM64** (MSI/NSIS) and **Linux x64** (`deb`/AppImage), then publishes a GitHub Release with `SHA256SUMS.txt`. Installers are currently unsigned, and Windows installers stop the MCP sidecar process before replacing or removing files so updates/uninstalls are not blocked by a running `au-outline-mcp.exe`.
 - Releases: [`v0.1.0`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.0) (M10 MCP writes/live bridge foundation), [`v0.1.1`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.1) (light/dark theme switch + CI stabilization), [`v0.1.2`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2) (node pages/deep links, MathJax inline/display math, full-screen sectioned Settings, and Windows installer sidecar shutdown hooks), and [`v0.1.3`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.3) (Markdown checkboxes visible while editing, ruled-page redesign with four light/dark palettes and a sidebar index without masthead icon, clickable inline `#tags`, progress/horizon status cycles and the focused-node hierarchy banking line). Each release ships unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage and `SHA256SUMS.txt`.
 
@@ -147,50 +150,45 @@ index.json                     outline list, last opened id, hidden remote ids
 outlines/{id}/snap.loro        compacted Loro snapshot
 outlines/{id}/log.bin          append-only CRC-framed Loro update records
 outlines/{id}/history.json     local history checkpoints (Loro frontiers; max 50, not synced)
-outlines/{id}/sync.json        per-outline sync state (device id, seq, frontier, snapshot pointer)
+outlines/{id}/sync.json        per-outline sync state (v2: device id, cursor, seq, lastPushedVV, snapshot counters)
 settings.json                  sync server URL + device id + optional encryption metadata (never the token or master key)
 startup.log                    startup stage timings
 ```
 
-🔐 The sync token is stored in the OS keychain (service `au-outline`, account `sync-token`), never in files or logs. When end-to-end encryption is enabled, the unwrapped master key lives in the keychain (`sync-e2e-key`); `settings.json` stores only the Argon2id salt and wrapped key. Local saves are debounced, flushed on blur/hide/close, and protected against torn appends by CRC framing. Closing the Tauri window waits for pending local saves.
+🔐 On desktop the sync device token is stored in the OS keychain (service `au-outline`, account `sync-token`), never in files or logs. The web app signs in with a same-origin `HttpOnly` session cookie; no sync token is stored in JS/IndexedDB. With end-to-end encryption enabled, the desktop keeps the unwrapped master key in the keychain (`sync-e2e-key`); the web app keeps it only in memory and asks for the passphrase after reload (`settings.json`/IndexedDB stores only the Argon2id salt and wrapped key). Local saves are debounced, flushed on blur/hide/close, and protected against torn appends by CRC framing (desktop files) or IndexedDB records plus a bounded unload journal (web). Closing the Tauri window waits for pending local saves.
 
 ---
 
-## ☁️ Optional sync
+## ☁️ Optional self-hosted sync + web app
 
-The repo includes a Cloudflare Worker (`sync-worker/`) that fronts an R2 bucket with Bearer-token auth and per-user prefixes. It is **not deployed automatically**.
-
-```bash
-# Single-user legacy mode (no D1 needed):
-# 1. Create an R2 bucket and update bucket_name in sync-worker/wrangler.toml if needed.
-# 2. Deploy the Worker and set secrets (run from the repo root):
-wrangler deploy --config sync-worker/wrangler.toml
-wrangler secret put AUTH_TOKEN --config sync-worker/wrangler.toml
-wrangler secret put USER_ID --config sync-worker/wrangler.toml   # e.g. default
-# 3. In the app: Settings -> enter the Worker URL and token -> Save.
-
-# Multi-user mode (D1 tokens + GitHub OAuth device sign-in):
-wrangler d1 create au-outline-auth
-# put the returned database_id into the [[d1_databases]] block in sync-worker/wrangler.toml
-wrangler d1 execute au-outline-auth --remote --file=sync-worker/schema.sql
-wrangler secret put OAUTH_CLIENT_ID --config sync-worker/wrangler.toml
-wrangler secret put OAUTH_CLIENT_SECRET --config sync-worker/wrangler.toml
-wrangler secret put OAUTH_STATE_SECRET --config sync-worker/wrangler.toml
-# set [vars] PUBLIC_URL in wrangler.toml and configure GitHub OAuth callback:
-#   <PUBLIC_URL>/auth/callback
-# 4. In the app: paste the Worker URL -> Settings -> Sign in with GitHub.
-```
-
-- 🌐 Use `https://...` for the Worker URL; `http://` is accepted only for `localhost` / `127.0.0.1` / `[::1]`.
-- 🔑 Leave the token field blank to keep the saved keychain token; clear the URL to turn sync off. **Revoke token** revokes a D1 token server-side and removes it from the keychain.
-- 🔐 **End-to-end encryption** is optional: Settings → Encryption → enter a passphrase → Enable encryption. The passphrase wraps a random master key (Argon2id); remote blobs use XChaCha20-Poly1305 (`AUO1` flags bit 0). Save the one-time `aur1:...` recovery key to enable another device with **Use recovery key**. **Lock** removes the keychain key; **Change passphrase** re-wraps the same master key. Old unencrypted remote objects remain readable and are not automatically re-encrypted.
-- 🧪 Local test server for development and Playwright (no Cloudflare account needed; includes fake R2/D1 and fake GitHub OAuth endpoints):
+The repo ships a first-party sync server in `sync-server/`: Bun + TypeScript, Postgres metadata/cursors/auth, filesystem blobs, and a web SPA served from the same origin. Docker Compose runs Postgres + the app (+ an optional Caddy TLS profile). Cloudflare Worker/R2/D1/GitHub OAuth sync from v0.1.x was removed; existing local outlines are preserved and re-upload to the new server after sign-in.
 
 ```bash
-node --import tsx scripts/sync-test-server.ts   # http://127.0.0.1:8787, token test-token
+cp .env.example .env            # set POSTGRES_PASSWORD, AU_OUTLINE_PUBLIC_URL, optionally AU_OUTLINE_DOMAIN
+docker compose up -d --build    # web + API on http://localhost:8787 (loopback by default)
+docker compose exec app au-outline-sync user add alice
+
+# Public HTTPS deployment (Caddy profile):
+# AU_OUTLINE_PUBLIC_URL=https://notes.example.com
+# AU_OUTLINE_DOMAIN=notes.example.com
+# POSTGRES_PASSWORD=...
+docker compose --profile proxy up -d --build
+
+# Web:     open http://localhost:8787 (or https://notes.example.com) -> Settings -> Sign in
+# Desktop: create a device token in web Settings → Devices, then paste it into
+#          desktop Settings → Sync → Device token -> Save.
+
+# Local harness for development/Playwright (no Postgres container needed):
+node --import tsx scripts/sync-test-server.ts   # http://127.0.0.1:8787; tester / test-password
+pnpm dev                                        # Vite on :1420, proxies /api to :8787
 ```
 
- > 🔄 **Sync model:** each outline is a Loro document; local updates are appended as immutable per-device shards (`o/{outlineId}/dev/{deviceId}/{seq}.bin`), with periodic content-addressed snapshots (`snap/{sha256}.bin`). The open outline has a live engine; `BackgroundSync` catches up idle outlines sequentially on a 30 s interval and persists pulled changes. Remote deletion via Settings → **Delete open outline everywhere** removes `o/{id}/` objects; local delete hides the id (`hiddenRemoteIds`) with **Restore** in Settings. There is no remote manifest/tombstone yet: a device with a local copy can re-upload a remotely deleted outline.
+- 🐳 **Data layout:** `pg-data` volume (Postgres 17) + `blob-data` volume (`/data/blobs`: opaque update/snapshot blobs with SHA-256 refs in Postgres). Postgres is not published to the host. Back up both `pg_dump -Fc` and `/data/blobs` together; migrations run on app startup under a Postgres advisory lock.
+- 🔑 **Auth:** invite-only accounts created with `au-outline-sync user add`; passwords use Argon2id/scrypt. Web sessions are HttpOnly/Secure/SameSite=Lax cookies with Origin checks; desktop uses revocable device tokens (hashed in Postgres, stored in OS keychain). Settings → Devices in the web app lists/creates/revokes tokens.
+- 🔐 **End-to-end encryption:** Settings → Encryption → enter a passphrase → Enable encryption. The passphrase wraps a random master key (Argon2id); remote blobs use XChaCha20-Poly1305 (`AUO1` flags bit 0). Save the one-time `aur1:...` recovery key to enable another device with **Use recovery key**. Desktop keeps the unlocked key in the keychain; web keeps it in memory only (reload locks sync until passphrase/recovery entry). **Lock** drops the key; **Change passphrase** re-wraps the same master key. Old unencrypted blobs remain readable and are not automatically re-encrypted.
+- 🧪 Harness: `scripts/sync-test-server.ts` runs the same server app/SQL against in-process PGlite (`tester` / `test-password`); `/__reset` clears DB/blobs and `/__dump` exposes test metadata (dev/E2E only). `pnpm sync:test` is the package alias.
+- 🔄 **Sync model:** each outline is a Loro document; updates are opaque frames uploaded with `(deviceId, seq)` and ordered by a server-assigned per-outline cursor. Snapshots upload at the client’s applied cursor and the server prunes covered updates in a transaction. `GET /api/outlines` discovery and updates/snapshots power the active engine and `BackgroundSync` (idle outlines on a 30 s interval). Remote delete via Settings → **Delete open outline everywhere** writes a tombstone; other devices remove their local copy on discovery, and purged data expires after retention. Local delete hides the id (`hiddenRemoteIds`) with **Restore** in Settings.
+- 🌐 **Web storage:** IndexedDB stores outlines, snapshots/records, index/settings/history/sync state (binary, no base64) with a small localStorage emergency journal for unloads; Web Locks hold a single-writer lease per outline across tabs. Import/export falls back to file input/download; desktop-only MCP and keychain features stay hidden.
 
 ---
 
@@ -205,10 +203,10 @@ pnpm mcp:build                                  # dist-mcp/au-outline-mcp(.exe) 
 ```
 
 - 🔍 **Reads**: `list_outlines`, paginated `get_outline` (subtree/depth/byte caps + version frontier; rows include progress/horizon), `get_node` (progress/horizon, tags, backlinks), `search_outlines` (`tag:`, `has:reminder`, `due:`), `export_outline` (Markdown/OPML/JSON).
-- ✍️ **Opt-in writes**: `create_outline`, `rename_outline`/`set_outline_title`, `delete_outline` (moves to local `trash/`, never deletes R2), `append_markdown`/`paste_outline`, `add_node`, `set_node_text`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `apply_edits` (batch/dryRun/idempotencyKey/expectedVersion), `list_history`, `restore_checkpoint`.
+- ✍️ **Opt-in writes**: `create_outline`, `rename_outline`/`set_outline_title`, `delete_outline` (moves to local `trash/`, never deletes remote sync data), `append_markdown`/`paste_outline`, `add_node`, `set_node_text`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `apply_edits` (batch/dryRun/idempotencyKey/expectedVersion), `list_history`, `restore_checkpoint`.
 - 🔐 **Concurrency/safety**: per-outline `outline.lock` (app vs sidecar, stale recovery by dead PID/30 s lease), authenticated `127.0.0.1` app bridge (`mcp-bridge.json`, token, version handshake), expectedVersion conflicts (`version_conflict` with current frontier), idempotency cache, automatic pre-write checkpoint, 200-edit/1 MiB/64 KiB limits, metadata-only rotating `mcp.log`, resource-update notifications for subscribed `outline://` URIs.
 - 📄 **Resources**: `outline://{outlineId}` and `outline://{outlineId}/node/{nodeId}` (Markdown snapshots).
-- 🧩 **Settings → MCP server**: sidecar path, copyable configs for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi (omp), `Allow MCP writes` toggle (persisted as `mcpAllowWrites` in `settings.json`), bridge status/path and Stop/Start bridge. See [`docs/mcp.md`](docs/mcp.md) for the compatibility matrix, write semantics, limits and measured latency.
+- 🧩 **Settings → MCP server** (desktop app only; hidden in the web client): sidecar path, copyable configs for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi (omp), `Allow MCP writes` toggle (persisted as `mcpAllowWrites` in `settings.json`), bridge status/path and Stop/Start bridge. See [`docs/mcp.md`](docs/mcp.md) for the compatibility matrix, write semantics, limits and measured latency.
 - 📦 **Packaging**: `pnpm mcp:build` copies the sidecar to `src-tauri/binaries/au-outline-mcp-<target-triple>(.exe)`; `tauri.conf.json` `bundle.externalBin` ships it next to the app executable/installers. Windows NSIS hooks and a WiX custom action stop `au-outline-mcp.exe` before install/update/uninstall so a client-held sidecar cannot lock files. The GitHub release workflow cross-builds sidecars and installers for Windows x64/ARM64 and Linux x64 (local Windows ARM build produced 80 MiB MSI / 56 MiB NSIS with the sidecar bundled). `--read-only` forces writes off for a sidecar process.
 - 🛡️ Reads/writes only `<app-data>/index.json` + `outlines/<id>/{snap.loro,log.bin,history.json,outline.lock}`, `trash/`, `mcp.log`, `mcp-idempotency.json`, and only `mcpAllowWrites` from `settings.json`; id/symlink/traversal/cap checks; torn log tails ignored; sync tokens/keys never read.
 
@@ -221,15 +219,17 @@ src/                     React + TypeScript frontend
   model/                 outline model, diff, clipboard, semantic highlighting, locale dates, markdown/rich text, importers, reminders
   store/                 Loro-backed OutlineStore + OutlineState mirror
   search/                in-outline search + lazy cross-outline search index
-  sync/                  sync engine, background all-outline sync, Worker HTTP transport, blob framing, E2E crypto, OAuth device client
+  sync/                  cursor sync engine, background all-outline sync, HTTP sync API client, blob framing, E2E crypto, local auth/device client
+  webStorage.ts          IndexedDB outline storage, emergency unload journal, Web Locks outline lease
   mcp/                   stdio MCP sidecar: fsStorage, service, server, operations, writer, lock, bridge client, audit, config/CLI
   history.ts             local frontier checkpoints, preview and restore helpers
   ui/                    sidebar, virtualized outline view, editor, node pages, MathJax, global search, history modals, full-screen settings, toasts
   persistence.ts         save/log/compaction session
   App.tsx                app shell, sync lifecycle, export, close flush
 src-tauri/               Rust shell: file persistence, keychain, HTTP, Tauri plugins
-sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), schema.sql, fake R2/D1 test helpers
- scripts/                 benchmark, local sync test server, MCP build/bench, sidecar -> Tauri binaries copy
+sync-server/             Bun/TS API + CLI, Postgres migrations, filesystem blob store, auth, cursor sync protocol, PGlite test adapter
+Dockerfile, compose.yaml, .env.example, deploy/Caddyfile   web + sync-server + Postgres + optional Caddy TLS
+scripts/                 benchmark, local PGlite sync test harness, MCP build/bench, sidecar -> Tauri binaries copy
  tests/e2e/               Playwright end-to-end tests
  tests/fixtures/mcp-storage shared TS/Rust storage fixture bytes
  docs/plan.md             architecture, budgets, milestones and known limits
@@ -242,8 +242,8 @@ sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), 
 
 | Suite | Coverage |
 |---|---|
-| 🧪 `pnpm test` | **258 Vitest tests** (35 files) across model, row cache, CRDT convergence, persistence, history, cross-outline search, tags/refs, status cycles, sync engine/crypto/background/OAuth, Worker handler (D1 tokens + OAuth + CORS + delete), highlighting, markdown/rich-text, checkbox markers/splitting, TeX parsing, MathJax SVG/sanitization, node page routing, importers, reminders/scheduler, MCP storage/service/protocol/config/stdio (33 tests), and MCP operations/writer (locks, bridge, idempotency, dry-run, audit, trash, restore) |
-| 🎭 `pnpm e2e` | **64 Playwright tests** (run serially because sync tests share one local fake-R2 server; full Chromium channel for reliable downloads): editing/keymap, node pages/breadcrumbs/deep links, MathJax inline/display rendering, multi-outline workflows, persistence/reload, search, cross-outline search, mirrors/backlinks/tags, hierarchy banking line, clickable inline tags, progress/horizon status cycles, history restore, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, checkboxes visible while editing/live conversion/page-title editing, bulk selection, drag-and-drop, Markdown/OPML import, token editor, reminder toast, E2E encryption lock/unlock/recovery, OAuth sign-in/revoke, background all-outline sync, hidden-outline restore and delete-everywhere, full-screen Settings sections + MCP write opt-in toggle, theme persistence, and all four palettes in light/dark via sidebar and Settings |
+| 🧪 `pnpm test` | **250 Vitest tests** (34 files) across model, row cache, CRDT convergence, persistence/history, cross-outline search, tags/refs, status cycles, cursor sync engine/crypto/background/transport, sync server auth/updates/snapshots/waits/tombstones (PGlite Postgres), highlighting, markdown/rich-text, checkbox markers/splitting, TeX parsing, MathJax SVG/sanitization, node page routing, importers, reminders/scheduler, MCP storage/service/protocol/config/stdio and MCP operations/writer (locks, bridge, idempotency, dry-run, audit, trash, restore) |
+| 🎭 `pnpm e2e` | **66 Playwright tests** (run serially because sync tests share one local PGlite server; full Chromium channel for reliable downloads): editing/keymap, node pages/breadcrumbs/deep links, MathJax rendering, multi-outline workflows, IndexedDB persistence/reload, Web Locks multi-tab lease, search, mirrors/backlinks/tags, hierarchy banking line, clickable tags, progress/horizon cycles, history restore, IME composition, cursor sync convergence/snapshots/tombstones, cookie login and device tokens, E2E encryption lock/unlock/recovery, background sync/title discovery, hidden restore/delete everywhere, narrow layout, semantic highlighting, markdown/checkboxes, bulk selection, drag-and-drop, import/export, reminders, themes/palettes, and MCP hidden on web |
 | 📊 `pnpm bench` | Gates on 100k-node outlines: load **≤ 1.5 s**, flatten **≤ 300 ms**, collapse **≤ 5 ms**, search **≤ 100 ms**, RSS **≤ 500 MB**; `pnpm bench:10k` runs the same gates in CI |
 | 🔌 `pnpm mcp:bench` | 100k MCP sidecar gates: first page ≤ 500 ms, second page ≤ 500 ms, warm search ≤ 100 ms (initialize/list recorded) |
 | 🦀 Rust tests | **10 tests**: framed logs + shared MCP fixture parity, path validation, URL/method validation, keychain roundtrip and settings/sync state |
@@ -252,13 +252,13 @@ sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), 
 
 ## 🏁 Status and limits
 
-- v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance, **M8** sync/security/release (external deployment pending), **M9** MCP reads, **M10** MCP writes, **v0.1.2** node pages/MathJax/full-screen settings and **v0.1.3** the ruled-page UI redesign with Markdown checkboxes, clickable tags, status cycles and hierarchy banking line are implemented. Details in [`docs/plan.md`](docs/plan.md):
+- v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance, **M8** sync/security/release (self-hosted server cutover complete; external deployment/signing pending), **M9** MCP reads, **M10** MCP writes, **v0.1.2** node pages/MathJax/full-screen settings, **v0.1.3** the ruled-page UI redesign with Markdown checkboxes, clickable tags, status cycles and hierarchy banking line, and the post-v0.1.3 **web client + first-party Postgres/Docker sync server** are implemented. Details in [`docs/plan.md`](docs/plan.md):
 
-- 🚀 **M8 Sync, security & release** — **implemented, external deployment pending**: Worker multi-user OAuth/D1 tokens, E2E encryption, background all-outline sync, remote delete/restore; GitHub Actions CI is green and releases `v0.1.0`/`v0.1.1`/`v0.1.2`/`v0.1.3` publish unsigned Windows x64/ARM64 and Linux x64 installers. `v0.1.2` added node pages, MathJax math, full-screen Settings and Windows installer sidecar shutdown hooks; `v0.1.3` adds Markdown checkboxes, the ruled-page redesign/sidebar index (without masthead icon), clickable `#tags`, row progress/horizon cycles and the focused-node hierarchy banking line. Remaining: real Cloudflare deployment, signed installers, cross-platform native validation.
+- 🚀 **M8 Sync, security & release** — **implemented; self-hosted server/web cutover done; external deployment pending**: post-v0.1.3 replaces Cloudflare Worker/R2/D1/GitHub OAuth with `sync-server/` (Bun + Postgres + filesystem blobs, Docker Compose + optional Caddy), cookie sessions for web, device tokens for desktop, E2E encryption, background sync, tombstones/retention and a same-origin web SPA with IndexedDB/Web Locks. GitHub Actions CI runs web/Rust checks, `build:web`, E2E and a Docker image build; releases `v0.1.0`–`v0.1.3` publish unsigned Windows x64/ARM64 + Linux x64 installers. Remaining: production host deploy/backup drill, signed installers, cross-platform native validation.
 - 🔌 **M9 Local MCP server (read-only)** — **done**: standalone stdio MCP sidecar (`src/mcp/`, self-contained Bun-compiled exe), tools/resources/structured errors/limits, config CLI + Settings panel, `docs/mcp.md`; verified with MCP Inspector, Claude Code 2.1.332 and Pi 1.11.0, 100k latency gates pass. Codex/Antigravity not installed; omp config docs checked but non-interactive smoke did not load MCP entries.
-- ✍️ **M10 MCP writes, live bridge & distribution** — **done**: opt-in write tools with expectedVersion/conflict/idempotency/dryRun/checkpoints, per-outline lock + authenticated `127.0.0.1` app bridge, trash (never R2 delete), metadata-only audit log, resource notifications, sidecar packaged via Tauri `externalBin`, Settings path/write toggle/bridge controls. Native release smoke verified live bridge write → UI → undo and closed-app standalone write → relaunch; MCP Inspector + Claude Code/Pi smokes from M9 carry forward; Codex/Antigravity not installed and omp interactive session not smoke-tested.
+- ✍️ **M10 MCP writes, live bridge & distribution** — **done (desktop)**: opt-in write tools with expectedVersion/conflict/idempotency/dryRun/checkpoints, per-outline lock + authenticated `127.0.0.1` app bridge, trash (never deletes remote sync data), metadata-only audit log, resource notifications, sidecar packaged via Tauri `externalBin`, Settings path/write toggle/bridge controls; hidden in the web client. Native release smoke verified live bridge write → UI → undo and closed-app standalone write → relaunch; MCP Inspector + Claude Code/Pi smokes from M9 carry forward; Codex/Antigravity not installed and omp interactive session not smoke-tested.
 
- > ⚠️ **Known limits:** actual Cloudflare deployment, D1/OAuth secrets and installer signing are pending; end-to-end encryption protects new/blobs written after enabling (legacy plaintext objects are not automatically re-encrypted), and losing both passphrase and recovery key loses remote data; remote delete removes keys immediately and has no manifest tombstones (a device with a local copy can re-upload); only the open outline has a live sync engine while idle outlines sync sequentially in the background; MCP writes are opt-in and off by default (enable in Settings), caps outlines at 100k live nodes / 200 edits / 1 MiB batch, sidecar reads disk snapshots so reads may lag in-app autosave debounce briefly, delete_outline moves to local trash with no restore tool (R2 untouched), local outline files are not encrypted, bridge covers the currently open outline while other outlines write standalone under lock, and the built sidecar exe is ~147 MB on Windows; rich text is inline Markdown rendering with a raw focused textarea (no WYSIWYG block editor); reminder toasts fire only while the app is open and Web Notifications require existing permission (missed reminders are not replayed yet); relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; remote/tombstone cleanup is manual in Settings; Windows installer built unsigned, macOS/Linux native behavior is compile-tested only; M10 sidecar packaging uses Tauri externalBin and was verified with a local release build, but real OS installer signing/notarization and Linux/macOS sidecar runtime remain unverified; see [`docs/plan.md`](docs/plan.md) for the full risk list.
+ > ⚠️ **Known limits:** production Docker/Postgres hosting, backups/TLS rollout and installer signing are pending; end-to-end encryption protects new blobs written after enabling (legacy plaintext objects are not automatically re-encrypted; web E2E keys are memory-only), and losing both passphrase and recovery key loses remote data; Docker volume/site-data loss is permanent without backups; web local IndexedDB is plaintext under browser-profile compromise; tombstones are retained for `AU_OUTLINE_TOMBSTONE_DAYS` before purge; only the open outline has a live sync engine while idle outlines sync sequentially in the background; remote snapshot pruning deletes covered update rows; MCP writes are opt-in and desktop-only, capped at 100k live nodes / 200 edits / 1 MiB batch; local outlines are not encrypted; built sidecar exe is ~147 MB on Windows; rich text is inline Markdown rendering with a raw focused textarea; reminder toasts fire only while the app/tab is open and Web Notifications require existing permission; relative date/recurrence words are English while month/weekday names follow `Intl` locale; mirrors/backlinks resolve within the open outline only; history checkpoints are local and capped at 50; Windows installer built unsigned, macOS/Linux native and Docker image runtime remain unverified locally; see [`docs/plan.md`](docs/plan.md) for the full risk list.
 
 <div align="center">
 

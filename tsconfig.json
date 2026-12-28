@@ -15,5 +15,5 @@
     "noEmit": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["src", "tests", "scripts", "sync-worker", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "tests", "scripts", "sync-server", "sync-worker", "vite.config.ts", "playwright.config.ts"]
 }

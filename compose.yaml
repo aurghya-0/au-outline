@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-au_outline}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-au_outline}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-au_outline} -d ${POSTGRES_DB:-au_outline}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build: .
+    image: ghcr.io/aurghya-0/au-outline-sync:${VERSION:-latest}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-au_outline}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-au_outline}
+      AU_OUTLINE_DATA_DIR: /data
+      AU_OUTLINE_PUBLIC_URL: ${AU_OUTLINE_PUBLIC_URL:-http://localhost:8787}
+      AU_OUTLINE_QUOTA_BYTES: ${AU_OUTLINE_QUOTA_BYTES:-1073741824}
+      AU_OUTLINE_TOMBSTONE_DAYS: ${AU_OUTLINE_TOMBSTONE_DAYS:-30}
+    volumes:
+      - blob-data:/data/blobs
+    ports:
+      - "127.0.0.1:${APP_PORT:-8787}:8787"
+    restart: unless-stopped
+
+  caddy:
+    profiles: ["proxy"]
+    image: caddy:2
+    depends_on:
+      - app
+    environment:
+      AU_OUTLINE_DOMAIN: ${AU_OUTLINE_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  pg-data:
+  blob-data:
+  caddy-data:
+  caddy-config:

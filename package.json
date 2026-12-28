@@ -7,7 +7,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:web": "tsc --noEmit && vite build --outDir dist-web",
     "preview": "vite preview",
+    "sync:dev": "bun sync-server/src/main.ts",
+    "sync:test": "node --import tsx scripts/sync-test-server.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "bench": "node --expose-gc --import tsx scripts/bench.ts",
