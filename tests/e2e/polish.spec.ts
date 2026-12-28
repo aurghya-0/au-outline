@@ -225,8 +225,9 @@ test("semantic highlighting renders on non-focused rows while editing", async ({
   }
 
   // Focusing another row blurs the third into highlighted text, while the first
-  // row becomes a plain textarea with no token spans.
-  await first.locator(".row-text").click();
+  // row becomes a plain textarea with no token spans. Target the container so the
+  // click never lands on a clickable inline token at different font metrics.
+  await first.locator(".row-text").dispatchEvent("mousedown", { bubbles: true, button: 0 });
   await expect(first.locator("textarea.row-textarea")).toHaveValue(firstText);
   await expect(first.locator(".tok-todo")).toHaveCount(0);
   await expect(third.locator(".tok-todo")).toHaveText(["#todo"]);

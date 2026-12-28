@@ -24,11 +24,39 @@
   --tok-reminder-bg: #fee2e2;
   --tok-reminder-fg: #991b1b;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-  color-scheme: light dark;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #191a1c;
+  --surface: #212226;
+  --border: #2f3136;
+  --fg: #e8e8e6;
+  --muted: #9a9a96;
+  --accent: #6b93ff;
+  --error: #ff8f85;
+  --row-hover: #25272b;
+  --row-focus: #263048;
+  --row-selected: #26344d;
+  --highlight: #7a5c00;
+  --highlight-fg: #ffffff;
+  --tok-date-bg: #1e3a5f;
+  --tok-date-fg: #bfdbfe;
+  --tok-time-bg: #0c4a6e;
+  --tok-time-fg: #bae6fd;
+  --tok-neutral-bg: #374151;
+  --tok-neutral-fg: #e5e7eb;
+  --tok-doing-bg: #4a3410;
+  --tok-doing-fg: #fde68a;
+  --tok-done-bg: #14532d;
+  --tok-done-fg: #bbf7d0;
+  --tok-reminder-bg: #4c1d1d;
+  --tok-reminder-fg: #fecaca;
+  color-scheme: dark;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme]) {
     --bg: #191a1c;
     --surface: #212226;
     --border: #2f3136;
@@ -53,6 +81,7 @@
     --tok-done-fg: #bbf7d0;
     --tok-reminder-bg: #4c1d1d;
     --tok-reminder-fg: #fecaca;
+    color-scheme: dark;
   }
 }
 

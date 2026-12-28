@@ -42,7 +42,7 @@ import {
   writeE2eKey,
   writeSyncToken,
 } from "./settings";
-import type { AppSettings } from "./settings";
+import type { AppSettings, Theme } from "./settings";
 import type { ScheduledReminder } from "./remindersScheduler";
 import { markInteractive, markStartup } from "./startup";
 import { GlobalSearchIndex } from "./search/globalSearch";
@@ -76,6 +76,13 @@ import type { Toast } from "./ui/Toasts";
 
 type ExportFormat = "markdown" | "opml" | "json";
 
+function systemTheme(): Theme {
+  return typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
+
 function activateSessionState(
   opened: OpenedOutline,
   idx: OutlineIndexFile,
@@ -103,6 +110,7 @@ export default function App() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [theme, setTheme] = useState<Theme>(() => systemTheme());
   const [tokenPresent, setTokenPresent] = useState(false);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
   const [encryptionUnlocked, setEncryptionUnlocked] = useState(false);
@@ -560,6 +568,7 @@ export default function App() {
         settingsRef.current = loadedSettings;
         tokenRef.current = token;
         setSettings(loadedSettings);
+        setTheme(loadedSettings.theme ?? systemTheme());
         setTokenPresent(token !== null && token.length > 0);
         setEncryptionEnabled(Boolean(loadedSettings.encryption));
         setEncryptionUnlocked(syncKey !== null);
@@ -916,6 +925,33 @@ export default function App() {
     settingsRef.current = next;
     setSettings(next);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (settings?.theme || typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => setTheme(media.matches ? "dark" : "light");
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, [settings?.theme]);
+
+  const toggleTheme = useCallback(async () => {
+    const current = settingsRef.current;
+    if (!current) return;
+    const nextTheme: Theme = theme === "dark" ? "light" : "dark";
+    const next: AppSettings = { ...current, theme: nextTheme };
+    setTheme(nextTheme);
+    settingsRef.current = next;
+    setSettings(next);
+    try {
+      await saveSettings(next);
+    } catch (e) {
+      pushToast(`Theme save failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }, [pushToast, theme]);
 
   useEffect(() => {
     if (!isTauri) return;
@@ -1469,6 +1505,16 @@ export default function App() {
                 onClick={() => void manualSyncNow()}
               >
                 Sync now
+              </button>
+              <button
+                type="button"
+                className="topbar-button"
+                disabled={!settings}
+                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                onClick={() => void toggleTheme()}
+              >
+                {theme === "dark" ? "☀ Light" : "☾ Dark"}
               </button>
               <button
                 type="button"

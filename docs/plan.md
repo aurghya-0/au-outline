@@ -410,6 +410,9 @@ outline open):
   blocking editing. During outline transitions the old view is hidden so clicks during
   async create/switch cannot edit the closing outline. Topbar wraps on narrow windows
   (480 px min width) without horizontal page overflow.
+- **Theme switch**: topbar button toggles light/dark, overrides the OS color scheme,
+  and persists `theme: "light" | "dark"` in `settings.json`; absent setting follows
+  the OS with live `prefers-color-scheme` updates.
 
 Implemented in M2:
 
@@ -553,7 +556,8 @@ Focused-row highlight backdrop remains deferred: no real OS IME matrix was run.
 
 ```
 README.md, AGENTS.md, docs/plan.md
-.github/workflows/ci.yml   web: typecheck, vitest, build, Playwright; rust: fmt, clippy
+.github/workflows/ci.yml   web: typecheck, vitest, build, Playwright; rust: fmt, clippy, tests
+.github/workflows/release.yml  tag/manual release: verify versions, build sidecars + installers, publish assets
 index.html, package.json, tsconfig.json, vite.config.ts, playwright.config.ts
 src-tauri/
   src/main.rs              entry point
@@ -837,7 +841,10 @@ M8 implementation status (code complete; external deployment/CI pending):
   `.github/workflows/release.yml` (added after M10) verifies tag/app versions,
   cross-builds the MCP sidecar and installers for Windows x64/ARM64
   (MSI/NSIS) and Linux x64 (`deb`/AppImage), and publishes a GitHub Release with
-  `SHA256SUMS.txt` on `v*` tags or manual dispatch. Unsigned.
+  `SHA256SUMS.txt` on `v*` tags or manual dispatch. Unsigned. First tag release
+  `v0.1.0` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.0`) built
+  all three targets and uploaded x64/arm64 MSI + NSIS, amd64 deb + AppImage and
+  checksums.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1087,7 +1094,7 @@ MCP server is local stdio only.
   MCP server write-tool annotations, writes_disabled→opt-in flow, conflict, batch
   dry-run/idempotency/history restore, create/rename/delete tools, resource updated
   notifications with subscription.
-- **E2E (Playwright vs Vite, 52 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **E2E (Playwright vs Vite, 53 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1097,7 +1104,9 @@ MCP server is local stdio only.
   spec: Ctrl+F search/filter/highlight/Enter jump/Arrow selection/no-match/Esc focus
   restore, F1/`?` shortcut help with Tab trap and focus restore, sync-failure toast
   while editing continues, IME composition commit/persist for Japanese/Chinese/Korean
-  via CDP, accessible button names + Settings focus trap/restore. Workflows/interactions/
+  via CDP, accessible button names + Settings focus trap/restore; theme switch
+  overrides a dark OS preference, persists across reload and toggles back
+  (font-independent row click in the highlighting spec). Workflows/interactions/
   guardrails specs add: immediate reload persistence, empty-state Enter, title Enter,
   empty-indent Enter, multi-outline switch/delete/rename/rapid switch, search across
   switches and pending edits, paste/trailing newlines/empty-row subtree fill + undo,

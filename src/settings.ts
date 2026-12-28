@@ -2,6 +2,8 @@ import { invoke } from "./ipc";
 import { newId } from "./model/id";
 import type { SyncEncryptionMeta } from "./sync/crypto";
 
+export type Theme = "light" | "dark";
+
 export interface AppSettings {
   version: 1;
   syncUrl: string;
@@ -10,6 +12,8 @@ export interface AppSettings {
   encryption?: SyncEncryptionMeta;
   /** Opt-in for MCP write tools/bridge mutations (off by default). */
   mcpAllowWrites?: boolean;
+  /** Explicit UI theme; absent follows the OS color scheme. */
+  theme?: Theme;
 }
 
 export function parseEncryptionMeta(value: unknown): SyncEncryptionMeta | undefined {
@@ -57,6 +61,7 @@ export async function loadSettings(): Promise<AppSettings> {
     const encryption = parseEncryptionMeta(data.encryption);
     if (encryption) settings.encryption = encryption;
     if (data.mcpAllowWrites === true) settings.mcpAllowWrites = true;
+    if (data.theme === "light" || data.theme === "dark") settings.theme = data.theme;
     if (settings.deviceId !== data.deviceId) await saveSettings(settings);
     return settings;
   } catch {

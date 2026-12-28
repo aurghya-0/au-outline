@@ -37,6 +37,7 @@
 | 🔖 | **Inline semantic highlighting** | Dates, times, statuses (`todo` / `doing` / `done`) and `!` reminders, click-to-edit date/time pills, recurring `daily` / `weekly` reminders (`xN` for finite), and structured search (`status:todo`, `has:reminder`, `due:today`) |
 | 📥 | **Markdown / OPML import** | As a new outline or appended at root, plus Markdown / OPML / JSON export |
 | 🔌 | **Agent MCP server** | Local stdio MCP server (`au-outline-mcp`) for Codex, Claude Code, Antigravity, Pi and Oh My Pi: read tools/resources; opt-in writes via authenticated app bridge or locked standalone mode, checkpoints/trash/idempotency/audit; shipped with installers |
+| 🌗 | **Light / dark theme** | Topbar switch overrides the OS color scheme and persists in `settings.json` |
 | 🔒 | **No account or server required** | Unless you enable sync. No telemetry. |
 
 > 📚 See [`docs/plan.md`](docs/plan.md) for architecture, data model, performance budgets, measurements, milestones and known limits.

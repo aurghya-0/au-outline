@@ -11,3 +11,30 @@ test("shell renders, creates the first outline and reports startup stages", asyn
     .poll(() => page.evaluate(() => window.__startupMarks?.map((m) => m.stage) ?? []))
     .toEqual(["webview_boot", "react_mounted", "interactive", "outline_ready"]);
 });
+
+test("theme switch overrides a dark system preference and persists", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openApp(page);
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-theme", "dark");
+
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+    .toBe("rgb(246, 246, 244)");
+
+  await page.reload();
+  await page.getByLabel("Outline title").waitFor();
+  await expect(html).toHaveAttribute("data-theme", "light");
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+    .toBe("rgb(246, 246, 244)");
+
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(html).toHaveAttribute("data-theme", "dark");
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
+    .toBe("rgb(25, 26, 28)");
+});

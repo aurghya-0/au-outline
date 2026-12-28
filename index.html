@@ -7,11 +7,16 @@
     <style>
       html {
         background: #f6f6f4;
-        color-scheme: light dark;
+        color-scheme: light;
+      }
+      html[data-theme="dark"] {
+        background: #191a1c;
+        color-scheme: dark;
       }
       @media (prefers-color-scheme: dark) {
-        html {
+        html:not([data-theme]) {
           background: #191a1c;
+          color-scheme: dark;
         }
       }
     </style>
