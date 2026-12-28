@@ -178,6 +178,28 @@ func runUserCLI(ctx context.Context, s *store.Store, args []string) error {
 		}
 		fmt.Printf("created user %s (%s)\n", username, id)
 		return nil
+	case "role":
+		if len(args) < 3 {
+			return errors.New("usage: au-outline-sync user role <name> <user|admin|superadmin>")
+		}
+		username, err := auth.ValidateUsername(args[1])
+		if err != nil {
+			return err
+		}
+		role := auth.NormalizeRole(args[2])
+		if !auth.ValidRole(role) {
+			return errors.New("role must be user, admin or superadmin")
+		}
+		var oldRole string
+		err = s.Pool.QueryRow(ctx, "UPDATE users SET role = $1 WHERE username = $2 RETURNING role", role, username).Scan(&oldRole)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errors.New("user not found")
+			}
+			return err
+		}
+		fmt.Printf("set role for %s to %s\n", username, role)
+		return nil
 	case "passwd":
 		if len(args) < 2 {
 			return errors.New("usage: au-outline-sync user passwd <name> [password]")
