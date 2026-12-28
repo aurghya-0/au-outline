@@ -487,7 +487,7 @@ Docker layout (files at repo root; schema/migrations under `sync-server/`):
 
  - Local/dev: `docker compose up -d --build` → `http://localhost:8787` (HTTP allowed
    only for localhost; `AU_OUTLINE_PUBLIC_URL` drives `Secure` cookies, origin checks
-   and links). VPS public HTTPS: `sudo ./deploy/deploy.sh <domain>` (host Caddy
+   and links). VPS public HTTPS: `sudo bash deploy/deploy.sh <domain>` (host Caddy
    drop-in/import; coexists with existing Caddy domains and refuses non-Caddy 80/443
    conflicts). Dedicated-host alternative: set `.env`, then
    `docker compose --profile proxy up -d`. `deploy/deploy.sh` supports a non-default

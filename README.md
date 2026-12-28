@@ -164,7 +164,7 @@ startup.log                    startup stage timings
 
 The repo ships a first-party sync server in `sync-server/`: **Go**, Postgres metadata/cursors/auth, filesystem blobs, and the web SPA served from the same origin. Docker Compose runs Postgres + the app (+ an optional Caddy TLS profile). Cloudflare Worker/R2/D1/GitHub OAuth sync from v0.1.x was removed; existing local outlines are preserved and re-upload to the new server after sign-in. The **web app has its own responsive shell and account centre**; the desktop UI is unchanged and still runs local-only until you sign in from Settings → Sync.
 
-**One-click VPS deploy (Ubuntu/Debian):** `sudo ./deploy/deploy.sh notes.example.com` (omit the argument to be prompted). It installs Docker + host Caddy if missing, writes `.env` with a random Postgres password and a free loopback port, starts `db` + `app`, and adds an imported Caddy site `/etc/caddy/conf.d/au-outline.caddy` (`reverse_proxy 127.0.0.1:<port>`). Existing Caddy site blocks for other domains are preserved; if another non-Caddy process owns ports 80/443 it exits without stopping it. Point the domain's A/AAAA record at the VPS and allow TCP 80/443; rerunning updates the deployment and preserves `.env` secrets/settings. Use `AU_OUTLINE_CADDYFILE` to target a non-default Caddyfile.
+**One-click VPS deploy (Ubuntu/Debian):** `sudo bash deploy/deploy.sh notes.example.com` (omit the argument to be prompted; `./deploy/deploy.sh` also works on current checkouts because the script is executable in git). It installs Docker + host Caddy if missing, writes `.env` with a random Postgres password and a free loopback port, starts `db` + `app`, and adds an imported Caddy site `/etc/caddy/conf.d/au-outline.caddy` (`reverse_proxy 127.0.0.1:<port>`). Existing Caddy site blocks for other domains are preserved; if another non-Caddy process owns ports 80/443 it exits without stopping it. Point the domain's A/AAAA record at the VPS and allow TCP 80/443; rerunning updates the deployment and preserves `.env` secrets/settings. Use `AU_OUTLINE_CADDYFILE` to target a non-default Caddyfile.
 
 **Deploy release `v0.2.0` on a VPS:** clone/checkout the tag and run the script above. Desktop installers are attached to the GitHub Release; the server/web image is built locally from the tag (GHCR publishing is not wired yet).
 
@@ -172,15 +172,15 @@ The repo ships a first-party sync server in `sync-server/`: **Go**, Postgres met
 git clone https://github.com/aurghya-0/au-outline.git
 cd au-outline
 git checkout v0.2.0
-sudo ./deploy/deploy.sh notes.example.com
+sudo bash deploy/deploy.sh notes.example.com
 
 # Existing VPS upgrade: back up pg_dump + blob volume together first (migrations are
 # forward-only), then fetch the release tag and rerun the deploy script:
 git fetch --tags && git checkout v0.2.0
-sudo ./deploy/deploy.sh notes.example.com
+sudo bash deploy/deploy.sh notes.example.com
 ```
 
-To upgrade an existing deployment: back up Postgres (`pg_dump -Fc`) and the `blob-data` volume together, fetch/checkout the release tag, and rerun `sudo ./deploy/deploy.sh <domain>`. The script preserves `.env` secrets/settings and rebuilds/restarts `db` + `app`. Set `AU_OUTLINE_SIGNUP=closed` in `.env` before rerunning to disable open registration.
+To upgrade an existing deployment: back up Postgres (`pg_dump -Fc`) and the `blob-data` volume together, fetch/checkout the release tag, and rerun `sudo bash deploy/deploy.sh <domain>`. The script preserves `.env` secrets/settings and rebuilds/restarts `db` + `app`. Set `AU_OUTLINE_SIGNUP=closed` in `.env` before rerunning to disable open registration.
 
 ```bash
 cp .env.example .env            # set POSTGRES_PASSWORD, AU_OUTLINE_PUBLIC_URL, optionally AU_OUTLINE_DOMAIN

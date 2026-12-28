@@ -15,7 +15,7 @@ DOMAIN="${1:-${AU_OUTLINE_DOMAIN:-}}"
 
 usage() {
   cat <<'EOF'
-Usage: sudo ./deploy/deploy.sh [domain]
+Usage: sudo bash deploy/deploy.sh [domain]
 
 Deploys Au Outline on an Ubuntu/Debian VPS with Docker Compose and host Caddy:
   - prompts for the domain when omitted
@@ -384,7 +384,7 @@ Au Outline is deployed at https://${DOMAIN}
   Sign-up:     $(env_get AU_OUTLINE_SIGNUP) (edit AU_OUTLINE_SIGNUP in .env, then rerun this script)
   Logs:        cd ${ROOT_DIR} && docker compose logs -f app
   Admin user:  cd ${ROOT_DIR} && docker compose exec app au-outline-sync user add <name>
-  Re-deploy:   cd ${ROOT_DIR} && sudo ./deploy/deploy.sh ${DOMAIN}
+  Re-deploy:   cd ${ROOT_DIR} && sudo bash deploy/deploy.sh ${DOMAIN}
 
 Other Caddy sites on this server were left untouched. Back up the pg-data and blob-data volumes together.
 EOF
