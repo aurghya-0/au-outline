@@ -2,6 +2,7 @@ import { expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
 export const SYNC_API = "http://127.0.0.1:8787";
+export const WEB_ORIGIN = "http://localhost:4173";
 export const TEST_USER = "tester";
 export const TEST_PASSWORD = "test-password";
 
@@ -23,9 +24,38 @@ export async function serverDump(): Promise<ServerDump> {
   return (await res.json()) as ServerDump;
 }
 
-export async function openApp(page: Page): Promise<void> {
+export async function loginViaApi(
+  page: Page,
+  username = TEST_USER,
+  password = TEST_PASSWORD,
+): Promise<void> {
+  const res = await page.request.post(`${WEB_ORIGIN}/api/auth/login`, {
+    data: { username, password },
+  });
+  if (!res.ok()) throw new Error(`login failed: HTTP ${res.status()}`);
+}
+
+export async function openHome(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByLabel("Outline title").waitFor();
+  await page.locator(".home-page").waitFor();
+}
+
+export async function loginOnHome(
+  page: Page,
+  username = TEST_USER,
+  password = TEST_PASSWORD,
+): Promise<void> {
+  await page.getByLabel("Username").fill(username);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("Outline title").waitFor({ timeout: 15_000 });
+}
+
+/** Open the authenticated web app; the sync server is reset before each test. */
+export async function openApp(page: Page): Promise<void> {
+  await loginViaApi(page);
+  await page.goto("/");
+  await page.getByLabel("Outline title").waitFor({ timeout: 15_000 });
 }
 
 export function outlineLines(page: Page): Promise<string[]> {
@@ -59,25 +89,9 @@ export async function openSettings(page: Page): Promise<Locator> {
   return dialog;
 }
 
-export async function loginInDialog(
-  dialog: Locator,
-  username = TEST_USER,
-  password = TEST_PASSWORD,
-): Promise<void> {
-  await dialog.getByLabel("Username").fill(username);
-  await dialog.getByLabel("Password").fill(password);
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(dialog.getByText(`Signed in as ${username}`, { exact: true })).toBeVisible({
-    timeout: 15_000,
-  });
-}
-
-/** Sign in through the web Settings panel and return to the outline. */
+/** The web app signs in before opening; confirm sync is active. */
 export async function configureSync(page: Page): Promise<void> {
-  const dialog = await openSettings(page);
-  await loginInDialog(dialog);
-  await dialog.getByRole("button", { name: "Back", exact: true }).click();
-  await dialog.waitFor({ state: "hidden" });
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeEnabled({ timeout: 15_000 });
 }
 
 export async function readStoredIndex(

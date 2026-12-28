@@ -160,6 +160,34 @@ async function putMeta(key: string, value: string): Promise<void> {
   await transactionDone(tx);
 }
 
+/** Keep browser outline/settings data bound to one account; a new account starts clean. */
+export async function ensureWebStorageOwner(userId: string): Promise<void> {
+  if (!userId) return;
+  const current = await getMeta("owner");
+  if (current === userId) return;
+  if (current === null) {
+    await putMeta("owner", userId);
+    return;
+  }
+  const db = await openDb();
+  const tx = db.transaction([META, SNAPSHOTS, RECORDS, HISTORY, SYNC], "readwrite");
+  for (const name of [META, SNAPSHOTS, RECORDS, HISTORY, SYNC]) tx.objectStore(name).clear();
+  tx.objectStore(META).put(userId, "owner");
+  await transactionDone(tx);
+  if (storageAvailable()) {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key?.startsWith("au-outline:")) {
+        try {
+          localStorage.removeItem(key);
+        } catch {
+          // Best-effort journal cleanup.
+        }
+      }
+    }
+  }
+}
+
 async function getStoreValue(storeName: string, key: string): Promise<string | null> {
   const db = await openDb();
   const tx = db.transaction(storeName, "readonly");

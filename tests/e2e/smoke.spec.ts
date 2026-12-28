@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openApp } from "./helpers";
 
 test("shell renders, creates the first outline and reports startup stages", async ({ page }) => {

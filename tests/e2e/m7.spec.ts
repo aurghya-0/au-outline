@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { expectLines, openApp, startEmptyOutline } from "./helpers";
 
 test("searches across outlines, opens a hit and focuses it at the match", async ({ page }) => {

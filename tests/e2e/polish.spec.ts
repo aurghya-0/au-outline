@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
 import { configureSync, expectLines, openApp, startEmptyOutline } from "./helpers";
 
@@ -155,7 +155,9 @@ test("controls have accessible names and dialogs trap keyboard focus", async ({ 
 
   await page.getByRole("button", { name: "Settings" }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
-  await expect(dialog.getByLabel("Username")).toBeFocused();
+  expect(
+    await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]')),
+  ).toBe(true);
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press("Tab");
     expect(

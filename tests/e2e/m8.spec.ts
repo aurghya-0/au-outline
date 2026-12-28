@@ -1,9 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import {
   SYNC_API,
   configureSync,
   expectLines,
-  loginInDialog,
   openApp,
   openSettings,
   readStoredIndex,
@@ -97,7 +96,6 @@ test("end-to-end encryption locks on web reload, unlocks, and decrypts on a seco
   const b = await contextB.newPage();
   await openApp(b);
   const dialogB = await openSettings(b);
-  await loginInDialog(dialogB);
   await dialogB.getByRole("button", { name: "Encryption", exact: true }).click();
   await dialogB.getByLabel("Encryption passphrase").fill("second device passphrase");
   await dialogB.getByLabel("Recovery key").fill(recoveryCode);
@@ -123,7 +121,6 @@ test("web login uses an HttpOnly cookie; device tokens work until revoked", asyn
   const page = await context.newPage();
   await openApp(page);
   const dialog = await openSettings(page);
-  await loginInDialog(dialog);
   const cookies = await context.cookies();
   const session = cookies.find((cookie) => cookie.name === "au_session");
   expect(session?.httpOnly).toBe(true);
@@ -159,12 +156,12 @@ test("web login uses an HttpOnly cookie; device tokens work until revoked", asyn
 
   const signOutDialog = await openSettings(page);
   await signOutDialog.getByRole("button", { name: "Sign out", exact: true }).click();
-  await expect(signOutDialog.getByText("Signed out")).toBeVisible();
-  await signOutDialog.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByTestId("sync-status")).toHaveText(/Sign in required/);
+  await expect(page.locator(".home-page")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByLabel("Outline title")).toHaveCount(0);
+  expect((await context.cookies()).find((cookie) => cookie.name === "au_session")).toBeUndefined();
   await page.reload();
-  await page.getByLabel("Outline title").waitFor();
-  await expect(page.getByTestId("sync-status")).toHaveText(/Sign in required/);
+  await expect(page.locator(".home-page")).toBeVisible();
+  await expect(page.getByLabel("Outline title")).toHaveCount(0);
   await context.close();
 });
 

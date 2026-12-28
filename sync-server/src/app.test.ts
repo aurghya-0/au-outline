@@ -129,6 +129,52 @@ describe("sync server auth", () => {
     expect(afterRevoke.status).toBe(401);
   });
 
+  it("logs in a desktop device and revokes its token on logout", async () => {
+    const bad = await app.fetch(
+      new Request(`${ORIGIN}/api/auth/device-token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: "tester", password: "wrong-password", deviceName: "desk" }),
+      }),
+    );
+    expect(bad.status).toBe(401);
+
+    const login = await app.fetch(
+      new Request(`${ORIGIN}/api/auth/device-token`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username: "tester", password: "test-password", deviceName: "desk" }),
+      }),
+    );
+    expect(login.status).toBe(201);
+    expect(login.headers.get("set-cookie")).toBeNull();
+    const body = (await login.json()) as {
+      user: { id: string; username: string };
+      device: { id: string; name: string };
+      token: string;
+    };
+    expect(body.user.username).toBe("tester");
+    expect(body.device.name).toBe("desk");
+    expect(body.token).toMatch(/^auo_/);
+
+    const authorized = await app.fetch(
+      new Request(`${ORIGIN}/api/outlines`, { headers: { authorization: `Bearer ${body.token}` } }),
+    );
+    expect(authorized.status).toBe(200);
+
+    const logout = await app.fetch(
+      new Request(`${ORIGIN}/api/auth/logout`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${body.token}` },
+      }),
+    );
+    expect(logout.status).toBe(204);
+    const afterLogout = await app.fetch(
+      new Request(`${ORIGIN}/api/outlines`, { headers: { authorization: `Bearer ${body.token}` } }),
+    );
+    expect(afterLogout.status).toBe(401);
+  });
+
   it("rejects cross-origin mutations and enforces update limits", async () => {
     const cross = await putUpdate("outline-1", "dev-a", 1, "data", { origin: "https://evil.example" });
     expect(cross.status).toBe(403);

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openApp, openSettings } from "./helpers";
 
 test("web Settings hides the desktop-only MCP server section", async ({ page }) => {

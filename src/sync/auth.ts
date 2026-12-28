@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { normalizeSyncUrl } from "./transport";
+import { defaultSyncHttp, normalizeSyncUrl } from "./transport";
 
 export interface AuthUser {
   id: string;
@@ -35,6 +35,13 @@ const DeviceSchema = z.object({
 });
 const DeviceListSchema = z.object({ devices: z.array(DeviceSchema) });
 const DeviceCreateSchema = z.object({ device: DeviceSchema, token: z.string() });
+const DeviceLoginSchema = z.object({ user: UserSchema, device: DeviceSchema, token: z.string() });
+
+export interface DeviceLoginResult {
+  user: AuthUser;
+  device: ServerDevice;
+  token: string;
+}
 
 function apiUrl(baseUrl: string, path: string): string {
   const base = normalizeSyncUrl(baseUrl);
@@ -53,12 +60,25 @@ async function readJson(res: Response): Promise<unknown> {
   }
 }
 
-function statusError(res: Response, body: unknown, what: string): ServerAuthError {
+function statusErrorFrom(status: number, body: unknown, what: string): ServerAuthError {
   const detail =
     typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
       ? `: ${body.error}`
       : "";
-  return new ServerAuthError(res.status, `${what} failed (HTTP ${res.status})${detail}`);
+  return new ServerAuthError(status, `${what} failed (HTTP ${status})${detail}`);
+}
+
+function statusError(res: Response, body: unknown, what: string): ServerAuthError {
+  return statusErrorFrom(res.status, body, what);
+}
+
+function decodeJsonBytes(body: Uint8Array | null | undefined): unknown {
+  if (!body || body.length === 0) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    return null;
+  }
 }
 
 async function request(
@@ -105,6 +125,41 @@ export async function loginWithPassword(
 export async function logoutAccount(baseUrl: string): Promise<void> {
   const { res, body } = await request(baseUrl, "/api/auth/logout", { method: "POST" });
   if (!res.ok) throw statusError(res, body, "sign out");
+}
+
+/** Desktop login: exchanges username/password for a device token via the Rust HTTP bridge. */
+export async function loginDeviceWithPassword(
+  baseUrl: string,
+  username: string,
+  password: string,
+  deviceName: string,
+): Promise<DeviceLoginResult> {
+  const base = normalizeSyncUrl(baseUrl);
+  if (!base) throw new Error("sync server URL is empty");
+  const res = await defaultSyncHttp({
+    method: "POST",
+    url: `${base}/api/auth/device-token`,
+    token: "",
+    body: new TextEncoder().encode(JSON.stringify({ username, password, deviceName })),
+    contentType: "application/json",
+  });
+  const body = decodeJsonBytes(res.body);
+  if (res.status < 200 || res.status >= 300) throw statusErrorFrom(res.status, body, "sign in");
+  return DeviceLoginSchema.parse(body);
+}
+
+/** Desktop sign-out: revokes the bearer device token on the server (best-effort). */
+export async function logoutDevice(baseUrl: string, token: string): Promise<void> {
+  const base = normalizeSyncUrl(baseUrl);
+  if (!base) return;
+  const res = await defaultSyncHttp({
+    method: "POST",
+    url: `${base}/api/auth/logout`,
+    token,
+  });
+  if (res.status < 200 || res.status >= 300) {
+    throw statusErrorFrom(res.status, decodeJsonBytes(res.body), "sign out");
+  }
 }
 
 export async function listDevices(baseUrl: string): Promise<ServerDevice[]> {

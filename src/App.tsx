@@ -38,6 +38,7 @@ import type {
 import { outlineHash, parseRoute } from "./routing";
 import {
   deleteE2eKey,
+  deleteSyncToken,
   loadSettings,
   readE2eKey,
   readSyncToken,
@@ -58,8 +59,10 @@ import {
   createDevice as createServerDevice,
   fetchCurrentUser,
   listDevices as listServerDevices,
+  loginDeviceWithPassword,
   loginWithPassword,
   logoutAccount,
+  logoutDevice,
   revokeDevice as revokeServerDevice,
 } from "./sync/auth";
 import type { AuthUser, ServerDevice } from "./sync/auth";
@@ -74,10 +77,11 @@ import {
 import type { SyncEncryptionMeta } from "./sync/crypto";
 import { buildSyncApi } from "./sync/endpoint";
 import { normalizeSyncUrl } from "./sync/transport";
-import { webStorage, acquireOutlineLock } from "./webStorage";
+import { webStorage, acquireOutlineLock, ensureWebStorageOwner } from "./webStorage";
 import type { OutlineLease } from "./webStorage";
 import { GlobalSearch } from "./ui/GlobalSearch";
 import { HistoryModal } from "./ui/HistoryModal";
+import { HomePage } from "./ui/HomePage";
 import { Icon } from "./ui/Icon";
 import { OutlineView } from "./ui/OutlineView";
 import type { OutlineRevealTarget } from "./ui/OutlineView";
@@ -88,6 +92,7 @@ import { Toasts } from "./ui/Toasts";
 import type { Toast } from "./ui/Toasts";
 
 type ExportFormat = "markdown" | "opml" | "json";
+type WebAuthState = "checking" | "anonymous" | "authenticated";
 
 function systemTheme(): Theme {
   return typeof window.matchMedia === "function" &&
@@ -126,6 +131,9 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(() => systemTheme());
   const [palette, setPalette] = useState<ThemePalette>("red");
   const [tokenPresent, setTokenPresent] = useState(false);
+  const [webAuth, setWebAuth] = useState<WebAuthState>(() =>
+    isTauri ? "authenticated" : "checking",
+  );
   const [webUser, setWebUser] = useState<AuthUser | null>(null);
   const [webDevices, setWebDevices] = useState<ServerDevice[]>([]);
   const [encryptionEnabled, setEncryptionEnabled] = useState(false);
@@ -610,10 +618,64 @@ export default function App() {
   }, [getGlobalSearch, releaseWebLock, stopSync]);
 
   useEffect(() => {
+    if (isTauri) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const user = await fetchCurrentUser(window.location.origin);
+        if (cancelled) return;
+        webUserRef.current = user;
+        setWebUser(user);
+        setWebAuth(user ? "authenticated" : "anonymous");
+      } catch {
+        if (cancelled) return;
+        webUserRef.current = null;
+        setWebUser(null);
+        setWebAuth("anonymous");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const dropWebSession = useCallback(async () => {
+    webUserRef.current = null;
+    setWebUser(null);
+    setWebDevices([]);
+    stopSync();
+    setSyncStatus(null);
+    syncKeyRef.current = null;
+    setEncryptionUnlocked(false);
+    await closeCurrent();
+    indexRef.current = null;
+    setIndex(null);
+    setSession(null);
+    setTitle("");
+    setStorageError(null);
+    setSettingsOpen(false);
+    setHelpOpen(false);
+    setAllSearchOpen(false);
+    setHistoryOpen(false);
+    setPendingReveal(null);
+    setWebAuth("anonymous");
+  }, [closeCurrent, stopSync]);
+
+  useEffect(() => {
+    if (!isTauri && webAuth !== "authenticated") return;
     let cancelled = false;
     (async () => {
       const storage = storageRef.current;
       try {
+        if (!isTauri) {
+          const user = webUserRef.current;
+          if (!user) {
+            setWebAuth("anonymous");
+            return;
+          }
+          await ensureWebStorageOwner(user.id);
+          if (cancelled) return;
+        }
         await initCrdt();
         if (!isTauri && typeof navigator !== "undefined" && navigator.storage?.persist) {
           void navigator.storage.persist().catch(() => {});
@@ -624,14 +686,7 @@ export default function App() {
           await saveSettings(loadedSettings);
         }
         const token = isTauri ? await readSyncToken() : null;
-        let currentWebUser: AuthUser | null = null;
-        if (!isTauri && loadedSettings.syncUrl) {
-          try {
-            currentWebUser = await fetchCurrentUser(loadedSettings.syncUrl);
-          } catch {
-            currentWebUser = null;
-          }
-        }
+        const currentWebUser = webUserRef.current;
         let syncKey: Uint8Array | null = null;
         if (loadedSettings.encryption) {
           const rawKey = await readE2eKey();
@@ -646,8 +701,7 @@ export default function App() {
         syncKeyRef.current = syncKey;
         settingsRef.current = loadedSettings;
         tokenRef.current = token;
-        webUserRef.current = currentWebUser;
-        setWebUser(currentWebUser);
+        setWebDevices([]);
         setSettings(loadedSettings);
         setTheme(loadedSettings.theme ?? systemTheme());
         setPalette(loadedSettings.palette ?? "red");
@@ -726,7 +780,34 @@ export default function App() {
       releaseWebLock();
       void closeCurrent();
     };
-  }, [acquireWebLock, activate, closeCurrent, discoverOutlines, hasSyncAuth, pushToast, releaseWebLock, reportStorageError, sessionOptions]);
+  }, [acquireWebLock, activate, closeCurrent, discoverOutlines, hasSyncAuth, pushToast, releaseWebLock, reportStorageError, sessionOptions, webAuth]);
+
+  useEffect(() => {
+    if (isTauri || webAuth !== "authenticated") return;
+    let cancelled = false;
+    const checkSession = async () => {
+      try {
+        const user = await fetchCurrentUser(window.location.origin);
+        if (cancelled) return;
+        if (user === null) await dropWebSession();
+        else if (webUserRef.current && user.id !== webUserRef.current.id) window.location.reload();
+      } catch {
+        // Keep the local app usable while the server is temporarily unreachable.
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void checkSession();
+    };
+    window.addEventListener("focus", checkSession);
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = window.setInterval(() => void checkSession(), 60_000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", checkSession);
+      document.removeEventListener("visibilitychange", onVisibility);
+      clearInterval(timer);
+    };
+  }, [dropWebSession, webAuth]);
 
   useEffect(() => {
     if (!session) return;
@@ -1071,9 +1152,15 @@ export default function App() {
           await writeSyncToken(trimmedToken);
           tokenRef.current = trimmedToken;
           setTokenPresent(true);
+        } else if (!tokenRef.current) {
+          throw new Error("enter a device token");
         }
       }
       const next: AppSettings = { ...current, syncUrl: trimmedUrl };
+      if (isTauri && tokenInput.trim().length > 0) {
+        delete next.syncUsername;
+        delete next.syncDeviceName;
+      }
       await saveSettings(next);
       settingsRef.current = next;
       setSettings(next);
@@ -1417,36 +1504,85 @@ export default function App() {
     setWebDevices(await listServerDevices(serverUrl));
   }, [baseSyncUrl]);
 
-  const webLogin = useCallback(
-    async (urlInput: string, username: string, password: string): Promise<void> => {
-      const serverUrl = normalizeSyncUrl(urlInput || window.location.origin);
-      if (!serverUrl) throw new Error("enter a sync server URL first");
-      const user = await loginWithPassword(serverUrl, username, password);
+  const webLogin = useCallback(async (username: string, password: string): Promise<void> => {
+    const serverUrl = normalizeSyncUrl(window.location.origin);
+    const user = await loginWithPassword(serverUrl, username, password);
+    webUserRef.current = user;
+    setWebUser(user);
+    setWebAuth("authenticated");
+  }, []);
+
+  const webLogout = useCallback(
+    async (urlInput: string): Promise<void> => {
+      const serverUrl = normalizeSyncUrl(urlInput || baseSyncUrl());
+      if (serverUrl) await logoutAccount(serverUrl).catch(() => {});
+      await dropWebSession();
+    },
+    [baseSyncUrl, dropWebSession],
+  );
+
+  const desktopLogin = useCallback(
+    async (
+      urlInput: string,
+      username: string,
+      password: string,
+      deviceName: string,
+    ): Promise<void> => {
+      if (!isTauri) throw new Error("desktop login is only available in the desktop app");
       const current = settingsRef.current;
-      if (current && current.syncUrl !== serverUrl) {
-        const next = { ...current, syncUrl: serverUrl };
+      if (!current) throw new Error("settings are not ready yet");
+      const serverUrl = normalizeSyncUrl(urlInput || current.syncUrl);
+      if (!serverUrl) throw new Error("enter a sync server URL");
+      const loginName = username.trim();
+      if (!loginName) throw new Error("enter a username");
+      const result = await loginDeviceWithPassword(
+        serverUrl,
+        loginName,
+        password,
+        deviceName.trim() || current.syncDeviceName || "Desktop",
+      );
+      await writeSyncToken(result.token);
+      tokenRef.current = result.token;
+      setTokenPresent(true);
+      const next: AppSettings = {
+        ...current,
+        syncUrl: serverUrl,
+        syncUsername: result.user.username,
+        syncDeviceName: result.device.name,
+      };
+      await saveSettings(next);
+      settingsRef.current = next;
+      setSettings(next);
+      await refreshSync();
+      if (hasSyncAuth()) await discoverOutlines();
+      void backgroundSyncRef.current?.syncAllNow();
+    },
+    [discoverOutlines, hasSyncAuth, refreshSync],
+  );
+
+  const desktopLogout = useCallback(
+    async (urlInput: string): Promise<void> => {
+      if (!isTauri) return;
+      const current = settingsRef.current;
+      const serverUrl = normalizeSyncUrl(urlInput || current?.syncUrl || "");
+      const token = tokenRef.current;
+      stopSync();
+      if (serverUrl && token) await logoutDevice(serverUrl, token).catch(() => {});
+      await deleteSyncToken().catch(() => {});
+      tokenRef.current = null;
+      setTokenPresent(false);
+      if (current) {
+        const next: AppSettings = { ...current };
+        delete next.syncUsername;
+        delete next.syncDeviceName;
         await saveSettings(next);
         settingsRef.current = next;
         setSettings(next);
       }
-      webUserRef.current = user;
-      setWebUser(user);
       await refreshSync();
-      await discoverOutlines();
-      await refreshWebDevices(serverUrl);
     },
-    [discoverOutlines, refreshSync, refreshWebDevices],
+    [refreshSync, stopSync],
   );
-
-  const webLogout = useCallback(async (urlInput: string): Promise<void> => {
-    const serverUrl = normalizeSyncUrl(urlInput || baseSyncUrl());
-    if (serverUrl) await logoutAccount(serverUrl).catch(() => {});
-    webUserRef.current = null;
-    setWebUser(null);
-    setWebDevices([]);
-    stopSync();
-    setSyncStatus(null);
-  }, [baseSyncUrl, stopSync]);
 
   const createWebDevice = useCallback(
     async (urlInput: string, name: string): Promise<{ device: ServerDevice; token: string }> => {
@@ -1645,11 +1781,22 @@ export default function App() {
     }
   }, [pushToast]);
 
+  if (!isTauri && webAuth === "checking") {
+    return (
+      <div className="auth-loading" role="status">
+        Loading…
+      </div>
+    );
+  }
+  if (!isTauri && webAuth === "anonymous") {
+    return <HomePage onLogin={webLogin} />;
+  }
+
   const syncAuth = isTauri ? tokenPresent : webUser !== null;
   const syncConfigured = Boolean(settings?.syncUrl && syncAuth);
   let syncText: string;
   if (!settings?.syncUrl) syncText = "Local only";
-  else if (!syncAuth) syncText = isTauri ? "Sync token missing" : "Sign in required";
+  else if (!syncAuth) syncText = "Local only";
   else if (encryptionEnabled && !encryptionUnlocked) syncText = "Sync locked";
   else if (!syncStatus) syncText = "Sync starting…";
   else if (syncStatus.phase === "syncing") syncText = "Syncing…";
@@ -1834,11 +1981,14 @@ export default function App() {
       {settingsOpen && settings && (
         <Settings
           syncUrl={settings.syncUrl}
+          syncUsername={settings.syncUsername}
+          syncDeviceName={settings.syncDeviceName}
           webMode={!isTauri}
           webUser={webUser}
           tokenPresent={tokenPresent}
           devices={webDevices}
-          onWebLogin={webLogin}
+          onDesktopLogin={desktopLogin}
+          onDesktopLogout={desktopLogout}
           onWebLogout={webLogout}
           onCreateDevice={createWebDevice}
           onRevokeDevice={revokeWebDevice}

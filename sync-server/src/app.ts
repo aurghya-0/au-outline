@@ -12,6 +12,7 @@ import {
   revokeDevice,
   verifyPassword,
   type AuthContext,
+  type UserRow,
 } from "./auth";
 import { BlobStore, sha256Hex } from "./blobs";
 import { resolveConfig, type ServerConfig } from "./config";
@@ -191,9 +192,7 @@ export function createApp({ db, blobs, config: partialConfig }: AppDeps): SyncAp
     return auth;
   }
 
-  async function handleLogin(request: Request): Promise<Response> {
-    assertOrigin(request);
-    const body = await readJsonObject(request);
+  async function verifyLogin(body: Record<string, unknown>): Promise<UserRow> {
     const username = stringField(body, "username", 64);
     const password = stringField(body, "password", 512);
     const key = username.trim().toLowerCase();
@@ -217,12 +216,32 @@ export function createApp({ db, blobs, config: partialConfig }: AppDeps): SyncAp
       throw new HttpError(401, "invalid username or password");
     }
     loginFailures.delete(key);
+    return user;
+  }
+
+  async function handleLogin(request: Request): Promise<Response> {
+    assertOrigin(request);
+    const body = await readJsonObject(request);
+    const user = await verifyLogin(body);
     const session = await db.tx((tx) => createSession(tx, user.id, config.sessionTtlMs));
     return json(
       200,
       { user: { id: user.id, username: user.username } },
       { "set-cookie": authCookie(config, session.token, secureCookies(request)) },
     );
+  }
+
+  async function handleDeviceLogin(request: Request): Promise<Response> {
+    assertOrigin(request);
+    const body = await readJsonObject(request);
+    const user = await verifyLogin(body);
+    const deviceName = typeof body.deviceName === "string" ? body.deviceName.slice(0, 120) : "";
+    const created = await createDevice(db, user.id, deviceName);
+    return json(201, {
+      user: { id: user.id, username: user.username },
+      device: created.device,
+      token: created.token,
+    });
   }
 
   async function handleDevices(
@@ -613,11 +632,20 @@ export function createApp({ db, blobs, config: partialConfig }: AppDeps): SyncAp
       if (request.method !== "POST") throw new HttpError(405, "method not allowed");
       return handleLogin(request);
     }
+    if (parts[1] === "auth" && parts[2] === "device-token" && parts.length === 3) {
+      if (request.method !== "POST") throw new HttpError(405, "method not allowed");
+      return handleDeviceLogin(request);
+    }
     if (parts[1] === "auth" && parts[2] === "logout" && parts.length === 3) {
       if (request.method !== "POST") throw new HttpError(405, "method not allowed");
       assertOrigin(request);
-      const token = parseCookie(request.headers.get("cookie"), config.cookieName);
-      if (token) await deleteSession(db, token);
+      const auth = await authenticate(request);
+      if (auth?.kind === "device" && auth.deviceId) {
+        await revokeDevice(db, auth.userId, auth.deviceId);
+      } else {
+        const token = parseCookie(request.headers.get("cookie"), config.cookieName);
+        if (token) await deleteSession(db, token);
+      }
       return empty(204, { "set-cookie": clearAuthCookie(config, secureCookies(request)) });
     }
     if (parts[1] === "auth" && parts[2] === "me" && parts.length === 3) {

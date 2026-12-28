@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { openApp, startEmptyOutline } from "./helpers";
 
 test("renders inline and display TeX math on blurred rows", async ({ page }) => {

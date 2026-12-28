@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Tauri v2 + Rust shell, React 19 + TypeScript + Vite, Loro CRDT, optional Cloudflare R2 sync, stdio MCP sidecar.
+Tauri v2 + Rust shell + same-origin web SPA, React 19 + TypeScript + Vite, Loro CRDT, optional first-party self-hosted sync server (Bun + Postgres + filesystem blobs, Docker Compose), stdio MCP sidecar (desktop only).
 
 ## Users
 
@@ -16,11 +16,11 @@ Individuals who keep outlines for notes, plans, reading lists, and work logs. Th
 
 ## Product Purpose
 
-A fast, private, local-first outline editor in the spirit of Workflowy and Dynalist. Nodes nest arbitrarily, edits save locally with undo/redo and history checkpoints, and outlines can optionally sync to Cloudflare R2 or be read and edited by local coding agents through an stdio MCP server.
+A fast, private, local-first outline editor in the spirit of Workflowy and Dynalist. Nodes nest arbitrarily, edits save locally with undo/redo and history checkpoints, outlines can optionally sync through a self-hosted server, and local coding agents can read and edit desktop outlines through an stdio MCP server.
 
 ## Positioning
 
-An outline editor that keeps the linear keyboard editing model instant while adding optional end-to-end encrypted sync and a local, opt-in MCP write bridge. No account is required and no network listener is opened for MCP; data lives in the local app-data directory first.
+An outline editor that keeps the linear keyboard editing model instant while adding optional end-to-end encrypted sync and a local, opt-in MCP write bridge. The desktop app requires no account and stays local-only until you sign in; the web app is a login-gated desk served from your own server. No network listener is opened for MCP; data lives locally first.
 
 ## Operating Context
 
@@ -36,7 +36,8 @@ Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux bu
 - A thin accent hierarchy banking line connects the focused row upward through its ancestors to its top-level parent, making nested relationships legible while editing.
 - The earlier glyph-based tri-state todo status control was removed at user request and is not coming back; the new progress/horizon cycles are text chips, not status glyphs.
 - Reminders, structured search, sync, MCP reads/writes, history, import/export, and the four light/dark palettes are existing product scope and must keep working.
-- No real-time multiplayer, web/mobile clients, plugins, attachments, or arbitrary filesystem/terminal tools.
+- The web client is reachable through a public home page with a sign-in form; without a valid session the outline app, local browser storage and sync are not accessible. The desktop app starts local-only without login and connects from Settings → Sync.
+- No real-time multiplayer, mobile clients, plugins, attachments, or arbitrary filesystem/terminal tools.
 
 ## Brand Commitments
 

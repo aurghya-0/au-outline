@@ -136,11 +136,27 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   send(res, response.status, responseBody, responseHeaders);
 }
 
+let activeRequests = 0;
+
+function sendError(res: ServerResponse, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  send(res, 500, JSON.stringify({ error: message }), { "content-type": "application/json" });
+}
+
 const server = http.createServer((req, res) => {
-  handle(req, res).catch((error: unknown) => {
-    const message = error instanceof Error ? error.message : String(error);
-    send(res, 500, JSON.stringify({ error: message }), { "content-type": "application/json" });
-  });
+  if (req.method === "POST" && req.url === "/__reset") {
+    void (async () => {
+      while (activeRequests > 0) await new Promise((resolve) => setTimeout(resolve, 10));
+      await handle(req, res);
+    })().catch((error: unknown) => sendError(res, error));
+    return;
+  }
+  activeRequests++;
+  handle(req, res)
+    .catch((error: unknown) => sendError(res, error))
+    .finally(() => {
+      activeRequests--;
+    });
 });
 
 server.listen(port, "127.0.0.1", () => {

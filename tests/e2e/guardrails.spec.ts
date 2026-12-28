@@ -1,24 +1,30 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import {
   configureSync,
   expectLines,
   openApp,
+  openHome,
   resetSyncServer,
   startEmptyOutline,
 } from "./helpers";
 
-test("failed web sign-in shows an error without storing any sync token", async ({ page }) => {
-  await openApp(page);
-  await page.getByRole("button", { name: "Settings" }).click();
-  const dialog = page.getByRole("dialog", { name: "Settings" });
-  await dialog.getByLabel("Username").fill("tester");
-  await dialog.getByLabel("Password").fill("wrong-password");
-  await dialog.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toContainText("invalid username or password");
-  await expect(dialog).toBeVisible();
+test("home gate blocks the app and failed sign-in shows an error", async ({ page }) => {
+  await openHome(page);
+  await expect(page.getByRole("heading", { name: "A quiet desk for outlines." })).toBeVisible();
+  await expect(page.getByLabel("Outline title")).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "Outlines" })).toHaveCount(0);
+  const before = await page.evaluate(async () =>
+    (await indexedDB.databases()).map((database) => database.name),
+  );
+  expect(before).not.toContain("au-outline-web");
+
+  await page.getByLabel("Username").fill("tester");
+  await page.getByLabel("Password").fill("wrong-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("invalid username or password");
+  await expect(page.locator(".home-page")).toBeVisible();
+  await expect(page.getByLabel("Outline title")).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("au-outline:token"))).toBeNull();
-  await dialog.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByTestId("sync-status")).toHaveText(/Sign in required/);
 });
 
 test("deleting a synced outline hides it locally and Sync now does not re-add it", async ({
@@ -99,8 +105,11 @@ test("typing a title then clicking another outline keeps both titles", async ({ 
   await startEmptyOutline(page);
   await page.keyboard.type("One body");
   await page.getByRole("button", { name: "+ New outline" }).click();
-  await page.getByLabel("Outline title").fill("Second");
-  await page.getByLabel("Outline title").press("Enter");
+  const newTitle = page.getByRole("textbox", { name: "Outline title" });
+  await newTitle.waitFor();
+  await expect(newTitle).toHaveValue("Untitled outline");
+  await newTitle.fill("Second");
+  await newTitle.press("Enter");
   await page.keyboard.press("Enter");
   await page.keyboard.type("Two body");
   await page.reload();

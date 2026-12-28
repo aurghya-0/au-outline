@@ -34,11 +34,19 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
 
 interface SettingsProps {
   syncUrl: string;
+  syncUsername?: string;
+  syncDeviceName?: string;
   webMode: boolean;
   webUser: AuthUser | null;
   tokenPresent: boolean;
   devices: ServerDevice[];
-  onWebLogin: (url: string, username: string, password: string) => Promise<void>;
+  onDesktopLogin: (
+    url: string,
+    username: string,
+    password: string,
+    deviceName: string,
+  ) => Promise<void>;
+  onDesktopLogout: (url: string) => Promise<void>;
   onWebLogout: (url: string) => Promise<void>;
   onCreateDevice: (url: string, name: string) => Promise<{ device: ServerDevice; token: string }>;
   onRevokeDevice: (url: string, id: string) => Promise<void>;
@@ -67,11 +75,14 @@ interface SettingsProps {
 
 export function Settings({
   syncUrl,
+  syncUsername,
+  syncDeviceName,
   webMode,
   webUser,
   tokenPresent,
   devices,
-  onWebLogin,
+  onDesktopLogin,
+  onDesktopLogout,
   onWebLogout,
   onCreateDevice,
   onRevokeDevice,
@@ -256,14 +267,32 @@ export function Settings({
     }
   };
 
-  const runWebLogin = async () => {
+  const runDesktopLogin = async () => {
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      await onWebLogin(url || window.location.origin, username.trim(), password);
+      const loginName = username.trim();
+      if (!loginName) throw new Error("enter a username");
+      if (!password) throw new Error("enter your password");
+      await onDesktopLogin(url.trim() || syncUrl, loginName, password, deviceName.trim());
       setPassword("");
-      setMessage(`Signed in as ${username.trim()}`);
+      setMessage(`Signed in as ${loginName}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runDesktopLogout = async () => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await onDesktopLogout(url.trim() || syncUrl);
+      setToken("");
+      setMessage("Signed out — local only");
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -427,8 +456,9 @@ export function Settings({
                     <div className="settings-subsection">
                       <h3>Devices</h3>
                       <p className="hint">
-                        Create a token for the desktop app and paste it into Settings → Sync there.
-                        Tokens are shown once and can be revoked individually.
+                        Create a token for a client that uses a device token, or paste it in the
+                        desktop app under Settings → Sync → Use a device token instead. Tokens are
+                        shown once and can be revoked individually.
                       </p>
                       <form
                         className="settings-form"
@@ -488,14 +518,71 @@ export function Settings({
                     </div>
                   </>
                 ) : (
+                  <p className="hint">Sign in is required to use the web app.</p>
+                )
+              ) : tokenPresent ? (
+                <>
+                  <p className="hint">
+                    Connected to <strong>{syncUrl || "sync server"}</strong>
+                    {syncUsername ? (
+                      <>
+                        {" "}
+                        as <strong>{syncUsername}</strong>
+                      </>
+                    ) : null}
+                    {syncDeviceName ? <> · device: {syncDeviceName}</> : null}. The device token is
+                    stored in the operating system keychain.
+                  </p>
+                  <div className="maintenance-row">
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void run("sync")}
+                    >
+                      Sync now
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary"
+                      disabled={busy}
+                      onClick={() => void runDesktopLogout()}
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                  <p className="hint">
+                    Signing out turns sync off and removes the token from this device. Local
+                    outlines stay available.
+                  </p>
+                </>
+              ) : (
+                <>
                   <form
                     className="settings-form"
                     onSubmit={(e) => {
                       e.preventDefault();
-                      void runWebLogin();
+                      void runDesktopLogin();
                     }}
                   >
-                    <p className="hint">Server: {syncUrl || window.location.origin}</p>
+                    <label className="field">
+                      <span>Server URL</span>
+                      <input
+                        ref={urlRef}
+                        type="url"
+                        name="syncUrl"
+                        aria-label="Sync server URL"
+                        placeholder="https://notes.example.com"
+                        value={url}
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={busy}
+                        onChange={(e) => {
+                          setUrl(e.target.value);
+                          setError(null);
+                        }}
+                      />
+                    </label>
                     <label className="field">
                       <span>Username</span>
                       <input
@@ -527,75 +614,72 @@ export function Settings({
                         }}
                       />
                     </label>
+                    <label className="field">
+                      <span>Device name</span>
+                      <input
+                        type="text"
+                        name="loginDeviceName"
+                        aria-label="Login device name"
+                        placeholder="Laptop"
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={busy}
+                        value={deviceName}
+                        onChange={(e) => {
+                          setDeviceName(e.target.value);
+                          setError(null);
+                        }}
+                      />
+                    </label>
+                    <p className="hint">
+                      Use an https:// URL (http:// is allowed only for localhost). Signing in
+                      creates a device token in the operating system keychain; the app stays usable
+                      local-only without signing in.
+                    </p>
                     <div className="settings-form-actions">
                       <button type="submit" className="primary" disabled={busy}>
                         Sign in
                       </button>
                     </div>
                   </form>
-                )
-              ) : (
-                <form
-                  className="settings-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void run("save");
-                  }}
-                >
-                  <label className="field">
-                    <span>Server URL</span>
-                    <input
-                      ref={urlRef}
-                      type="url"
-                      name="syncUrl"
-                      aria-label="Sync server URL"
-                      placeholder="https://notes.example.com"
-                      value={url}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={busy}
-                      onChange={(e) => {
-                        setUrl(e.target.value);
-                        setError(null);
+                  <details className="settings-advanced">
+                    <summary>Use a device token instead</summary>
+                    <form
+                      className="settings-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void run("save");
                       }}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>Device token</span>
-                    <input
-                      type="password"
-                      name="token"
-                      aria-label="Device token"
-                      placeholder={tokenPresent ? "Saved in keychain — leave blank to keep" : "Paste token from web Settings → Devices"}
-                      value={token}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={busy}
-                      onChange={(e) => {
-                        setToken(e.target.value);
-                        setError(null);
-                      }}
-                    />
-                  </label>
-                  <p className="hint">
-                    Use an https:// URL (http:// is allowed only for localhost). The device token is
-                    stored in the operating system keychain, never in settings files. Leave the URL
-                    empty to turn sync off. {tokenPresent ? "A device token is saved." : "No token saved yet."}
-                  </p>
-                  <div className="settings-form-actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => void run("sync")}
                     >
-                      Sync now
-                    </button>
-                    <button type="submit" className="primary" disabled={busy}>
-                      Save
-                    </button>
-                  </div>
-                </form>
+                      <label className="field">
+                        <span>Device token</span>
+                        <input
+                          type="password"
+                          name="token"
+                          aria-label="Device token"
+                          placeholder="Paste token from web Settings → Devices"
+                          value={token}
+                          autoComplete="off"
+                          spellCheck={false}
+                          disabled={busy}
+                          onChange={(e) => {
+                            setToken(e.target.value);
+                            setError(null);
+                          }}
+                        />
+                      </label>
+                      <p className="hint">
+                        Paste a token created in web Settings → Devices and save it. It is stored in
+                        the operating system keychain, never in settings files.
+                      </p>
+                      <div className="settings-form-actions">
+                        <button type="submit" className="secondary" disabled={busy}>
+                          Save token
+                        </button>
+                      </div>
+                    </form>
+                  </details>
+                </>
               )}
             </section>
           )}

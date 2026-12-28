@@ -31,6 +31,10 @@ export interface AppSettings {
   theme?: Theme;
   /** Color palette family; absent defaults to red. */
   palette?: ThemePalette;
+  /** Desktop account display name from last device login; token stays in keychain. */
+  syncUsername?: string;
+  /** Desktop device name from last device login. */
+  syncDeviceName?: string;
 }
 
 export function parseEncryptionMeta(value: unknown): SyncEncryptionMeta | undefined {
@@ -83,6 +87,12 @@ export async function loadSettings(): Promise<AppSettings> {
     if (data.theme === "light" || data.theme === "dark") settings.theme = data.theme;
     const palette = parseThemePalette(data.palette);
     if (palette) settings.palette = palette;
+    if (typeof data.syncUsername === "string" && data.syncUsername.length > 0) {
+      settings.syncUsername = data.syncUsername;
+    }
+    if (typeof data.syncDeviceName === "string" && data.syncDeviceName.length > 0) {
+      settings.syncDeviceName = data.syncDeviceName;
+    }
     if (settings.deviceId !== data.deviceId) await saveSettings(settings);
     return settings;
   } catch {

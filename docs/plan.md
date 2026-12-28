@@ -543,15 +543,25 @@ when E2E is enabled).
 - **Invite-only local accounts** for v1: CLI `sync-server user add <name>` (prompts for
   password; `user passwd`, disable/delete), no public signup or email reset. Passwords
   hashed with Argon2id/scrypt; login rate-limited.
-- **Web sessions:** `POST /api/auth/login` sets `HttpOnly; Secure; SameSite=Lax`
-  cookie (Secure when `AU_OUTLINE_PUBLIC_URL` is HTTPS); `Origin` checked on mutations
-  (CSRF), session tokens random and stored hashed with expiry/revocation in Postgres.
-  No sync token in JS/localStorage/IndexedDB. `GET /api/auth/me`, logout and
-  device/session revocation endpoints.
-- **Desktop:** server-issued named device tokens created from web Settings → Devices
-  (shown once, pasted into Tauri Settings) stored in OS keychain and sent as Bearer
-  by `sync_http`; device tokens hashed/revocable. A device-code pairing flow (desktop
-  starts → logged-in web approves) can replace paste later; GitHub OAuth is removed.
+- **Web sessions and home gate:** `POST /api/auth/login` sets `HttpOnly; Secure;
+  SameSite=Lax` cookie (Secure when `AU_OUTLINE_PUBLIC_URL` is HTTPS); `Origin`
+  checked on mutations (CSRF), session tokens random and stored hashed with
+  expiry/revocation in Postgres. No sync token in JS/localStorage/IndexedDB.
+  `GET /api/auth/me`, logout and device/session revocation endpoints. The
+  unauthenticated web entry is a public home page with the sign-in form; the outline
+  app shell, IndexedDB access and local outline creation only start after auth
+  succeeds. Sign-out returns to the home page and session expiry is rechecked on
+  focus/visibility. Local browser storage is bound to the signed-in user id (a
+  different account starts clean).
+- **Desktop local-only + login:** the Tauri app starts without an account; sync stays
+  off until Settings → Sync. Username/password login calls
+  `POST /api/auth/device-token` through the Rust `sync_http` bridge, creates a named
+  hashed device token stored in the OS keychain, and starts sync/discovery
+  immediately. Sign-out revokes that bearer token via `POST /api/auth/logout` and
+  clears the keychain entry; manual device token paste remains under “Use a device
+  token instead” (tokens can still be created from web Settings → Devices). A
+  device-code pairing flow remains a possible later improvement; GitHub OAuth is
+  removed.
 - **E2E encryption:** unchanged client-side passphrase/recovery-key setup. Web keeps
   the unlocked master key in memory only (re-enter passphrase after reload); desktop
   keeps keychain convenience. Local web IndexedDB is plaintext — document that a
@@ -577,11 +587,16 @@ when E2E is enabled).
   tab edits/syncs that outline and a second tab reports "open in another tab" (reload
   after closing the first acquires it). Server tests also cover per-outline row locks;
   a BroadcastChannel index-invalidation layer remains a deferred follow-up.
+ - **Home page / login gate (implemented):** `src/ui/HomePage.tsx` is the public
+   ruled-paper landing + sign-in sheet; `App` gates on `/api/auth/me` before opening
+   IndexedDB, opening/creating an outline or starting sync. Desktop bypasses the gate
+   (`isTauri`) and has no login requirement. Home page is responsive down to 480px
+   and follows the active theme/palette tokens.
 - **Browser behavior differences:** desktop-only MCP settings are hidden on web;
-  reminders fire only while a tab is open plus Notification permission (no background
-  timers; Push is out of scope); clipboard requires HTTPS; browser-reserved shortcuts
-  are not overridden; hash routes/deep links work with server SPA fallback. A service
-  worker/PWA app-shell cache is a deferred optional follow-up.
+   reminders fire only while a tab is open plus Notification permission (no background
+   timers; Push is out of scope); clipboard requires HTTPS; browser-reserved shortcuts
+   are not overridden; hash routes/deep links work with server SPA fallback. A service
+   worker/PWA app-shell cache is a deferred optional follow-up.
 
 ### Cleanup, tests and migration
 
@@ -594,18 +609,19 @@ when E2E is enabled).
   in-process PGlite + a temp blob directory; server tests cover auth/sessions/CSRF,
   cursor ordering, idempotency/409, snapshot prune safety, tombstones, waits and
   limits. Client tests use `MemorySyncApi` for cursor transport plus Loro convergence,
-  encrypted two-device and background-sync coverage; Playwright covers IndexedDB
-  persistence, unload journal, Web Locks two-tab behavior, cookie login/device tokens
-  and encrypted sync. Version bump, production deployment and Docker image publication
+  encrypted two-device and background-sync coverage; Playwright covers the home/login
+  gate, sign-out, IndexedDB persistence, unload journal, Web Locks two-tab behavior,
+  cookie login/device tokens and encrypted sync. Version bump, production deployment
+  and Docker image publication
   remain explicit release/deploy actions.
 
 ### Phases and acceptance
 
 | Phase | Status | What landed / acceptance |
 |---|---|---|
-| 1. Server + Docker skeleton | Done | `sync-server/` cursor protocol, Postgres schema/migrations, blob store, CLI, auth, `Dockerfile`, `compose.yaml`, Caddy profile, `.env.example`; PGlite/server tests cover auth, updates/idempotency, snapshots/prune, tombstones, wait and cross-origin/limits. Docker image build is wired into CI and verified locally via PowerShell: `docker compose up -d --build` built the image, both containers became healthy, and health, SPA serving, user CLI, cookie login, device token, cursor update/fetch and browser reload sync smoke passed |
+| 1. Server + Docker skeleton | Done | `sync-server/` cursor protocol, Postgres schema/migrations, blob store, CLI, auth, `Dockerfile`, `compose.yaml`, Caddy profile, `.env.example`; PGlite/server tests cover auth, updates/idempotency, snapshots/prune, tombstones, wait and cross-origin/limits. Docker image build is wired into CI and verified locally via PowerShell: `docker compose up -d --build` built the image, both containers became healthy, and health, home/login gate, SPA serving, user CLI, cookie + desktop device login, device token revocation, cursor update/fetch and browser edit/sync/reload/sign-out smoke passed |
 | 2. Client cutover | Done | Cursor transport + rewritten `OutlineSyncEngine` state v2; PGlite harness replaces Worker harness; `sync-worker/`, `oauth.ts`, old object-key transport and Worker tests deleted; convergence/encryption/background tests pass |
-| 3. Accounts + same-origin web | Done | Invite CLI accounts (`user add/passwd/list`, `devices list/revoke`), cookie sessions + Origin checks, hashed device tokens + web Devices UI, SPA/static served by `sync-server`, desktop keychain token field; browser two-profile/login/logout/device-token/revocation E2E passes |
+| 3. Accounts + same-origin web | Done | Invite CLI accounts (`user add/passwd/list`, `devices list/revoke`), cookie sessions + Origin checks, hashed device tokens + web Devices UI, SPA/static served by `sync-server`, home page + login gate, desktop local-only start + Settings sign-in (device-token endpoint, keychain token, sign-out revocation), owner-scoped web storage; browser two-profile/home-gate/sign-out/device-token/revocation E2E passes |
 | 4. Browser shell | Done | IndexedDB `OutlineStorage` (binary snapshots/records, emergency journal), Web Locks multi-tab lease, memory-only web E2E key, browser import/export, dynamic Tauri-only imports, MCP hidden on web, Settings storage/auth UI; reload, two-tab and encrypted-sync E2E pass. `navigator.storage.persist()` is requested on web startup; quota display and PWA service worker remain optional follow-ups |
 | 5. Hardening + deploy | Partial | Caddy TLS profile, quotas, login rate limit, tombstone purge, backup/restore docs, migration-on-start, CI type/unit/E2E + Docker image build in place. Still pending: production host deploy/backup restore drill, GHCR publish (explicit release only), and optional PWA/long-poll client use |
 
@@ -838,7 +854,7 @@ src/
     transport.ts(+test)    SyncApi types, cursor HTTP/rust client, hash verification, URL normalization
     engine.ts(+test)       OutlineSyncEngine (cursor push/pull/snapshots/retry/status), SyncState v2 validation
     background.ts(+test)   BackgroundSync: sequential idle-outline sync, partial-pull persistence, title updates, switch pause/wait
-    auth.ts                browser fetch client for login/logout, devices create/list/revoke (cookie session)
+    auth.ts(+test)         browser cookie login/logout/devices client + desktop device-token login/logout over Rust sync_http
     testApi.ts             in-memory MemorySyncApi test double
     stateStorage.ts        IpcSyncStateStore (desktop commands / web IndexedDB sync store)
   openUrl.ts               safe http/https/mailto opener (Tauri open_url or window.open)
@@ -846,6 +862,7 @@ src/
   mathjax.ts, mathjaxEngine.ts(+test) lazy MathJax TeX-to-SVG renderer, cache and sanitization
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
+    HomePage.tsx           public ruled-paper landing + login sheet for the web gate
     Sidebar.tsx            index ledger: no masthead icon, new/select/delete outlines, numbered entries, palette footer
     OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/tag/token clicks, checkbox toggles, progress/horizon chips, hierarchy banking line, multi-row selection, drag-drop, reminder scan, empty state
     NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering/tags/status chips, page-level keyboard shortcuts
@@ -1129,7 +1146,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   - `v0.1.1` — light/dark theme switch (persisted `theme` setting, OS color-scheme default) plus CI/E2E stabilization; same asset matrix.
   - `v0.1.2` (tag `v0.1.2`, commit `9f8b47f7`) — node pages with hash routes/deep links/browser back and editable breadcrumb/title headers, MathJax inline/display rendering, optional status placeholders revealed on row hover/focus, full-screen sectioned Settings (Sync, Encryption, MCP server, Maintenance), and Windows installer sidecar shutdown hooks; same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2`). The hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/component ref) stop a running `au-outline-mcp.exe` before file replacement/uninstall; local MSI table inspection confirmed `KillMcpSidecar` in `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
   - `v0.1.3` — Markdown `[ ]`/`[x]` checkboxes visible while editing (body-only textarea, live conversion, page-title support); separate optional `progress`/`horizon` CRDT maps with clickable TODO/DOING/DONE and NOW/LATER chips on rows/page titles; inline clickable `#tag` chips; focused-node hierarchy banking line; sidebar masthead icon removed; reference-setting ruled-page redesign with blue/grey/red/purple palettes in light/dark (8 total), banking row motion and a sidebar index ledger; MCP reads expose progress/horizon; `PRODUCT.md` and `DESIGN.md` added. Same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.3`).
-  - Post-v0.1.3 working tree (unreleased) — removed Cloudflare Worker/R2/D1/GitHub OAuth sync and added the first-party self-hosted `sync-server/` (Bun + Postgres + filesystem blobs, Docker Compose/Caddy, cookie web sessions, device tokens, cursor update feed/snapshots/tombstones) plus the same-origin web client (IndexedDB storage, Web Locks, memory-only E2E key, hidden desktop MCP, mobile unaffected). Not tagged or released yet.
+  - Post-v0.1.3 working tree (unreleased) — removed Cloudflare Worker/R2/D1/GitHub OAuth sync and added the first-party self-hosted `sync-server/` (Bun + Postgres + filesystem blobs, Docker Compose/Caddy, cookie web sessions, device tokens, cursor update feed/snapshots/tombstones) plus the same-origin web client (home page/login gate, IndexedDB storage owner-scoped to the account, Web Locks, memory-only E2E key, hidden desktop MCP, mobile unaffected) and desktop local-only startup with Settings sign-in. Not tagged or released yet.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1318,7 +1335,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (post-v0.1.3 web/sync cutover): 250 Vitest tests in 34 files, 66
+**Current suite (post-v0.1.3 web/sync cutover + home/login): 253 Vitest tests in 35 files, 68
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
@@ -1353,7 +1370,8 @@ and include tests for the removed Cloudflare Worker where noted.
   snapshot decryption.
 - **Sync server (Vitest, `sync-server/src/app.test.ts`, PGlite)** — real HTTP app +
   Postgres SQL against in-process PGlite + temp blob store: health, cookie login/me/
-  logout, invalid credentials/rate limit, device token create/list/revoke, cross-origin
+  logout, invalid credentials/rate limit, device token create/list/revoke, desktop
+  device-token login + bearer logout revocation, cross-origin
   rejection, update size/empty/limit checks, outline scoping, cursor ordering and
   changes pagination, `(deviceId, seq)` idempotency + `409`, raw update/snapshot
   download with SHA-256, snapshot monotonicity/pruning/delta, tombstones blocking
@@ -1371,7 +1389,7 @@ and include tests for the removed Cloudflare Worker where noted.
   substring matches; store `revealNode` expands ancestors/leaves unrelated zoom and
   text-change subscriber notifications.
 - **Highlighting (Vitest, `src/model/highlight.test.ts`)** — table-driven relative/weekday/ISO/month dates (+ invalid/leap), 24h/12h/time ranges, reminders (date/time combinations, invalid, spacing), overlap order, URL/email exclusions, and todo words remaining plain; tokenizer cost ~0.008 ms/row measured locally.
-- **M6 additions (Vitest, 19 files / 156 tests at M6 point; current suite 250 tests / 34 files)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), checkbox parse/split/toggle + Markdown task-list round-trip, importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), checkbox toggles + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), reminder/tag search filters, locale-aware highlight names.
+- **M6 additions (Vitest, 19 files / 156 tests at M6 point; current suite 253 tests / 35 files)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), checkbox parse/split/toggle + Markdown task-list round-trip, importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), checkbox toggles + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), reminder/tag search filters, locale-aware highlight names.
 - **M7 additions (Vitest, 22 files / 167 tests)** — cross-outline lazy index/rebuild/live refresh/tag+reminder filters; #tag and node-ref parsers; history checkpoints (preview, undoable restore, dedupe/cap/corrupt); store tombstone GC + cross-replica convergence; Worker DELETE; sync prune blocked when a device frontier is ahead and allowed when covered; mirror/tag/backlink markup in markdown/rich text.
 - **M8 additions (Vitest, 25 files / 182 tests)** — sync crypto (XChaCha20-Poly1305, tamper/wrong-key, legacy pass-through, passphrase re-wrap, recovery import, encrypted two-device sync + encrypted snapshot hash); Worker D1 tokens/scoping/revoke/admin, GitHub OAuth device flow with fake provider, bad OAuth state, unconfigured OAuth, optional CORS, delete-outline; OAuth client helpers; BackgroundSync push/pull/title update, per-outline error isolation, persistence, locked-endpoint skip; remote delete helper.
 - **M8 E2E (Playwright, 4 new tests)** — two-device encrypted setup/lock/unlock/reload/recovery decrypt; GitHub OAuth sign-in/token storage/revoke; background sync of an idle outline + title update on second device; hidden remote restore and delete-everywhere. Existing sync/guardrails tests updated for auto-updated discovered titles.
@@ -1397,15 +1415,17 @@ and include tests for the removed Cloudflare Worker where noted.
   status cycles, invalid-value rejection, undo grouping and snapshot persistence;
   rich-text `#tag` splitting and source offsets (`#today` stays a tag; tags stay
   literal inside code/math).
-- **E2E (Playwright vs Vite, 66 tests, `workers: 1`)** — web app uses IndexedDB storage + cookie/device-token sync:
+- **E2E (Playwright vs Vite, 68 tests, `workers: 1`)** — web app uses IndexedDB storage + cookie/device-token sync, with the server reset before each test via a shared fixture:
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
   Markdown export download; sync spec: two isolated browser profiles sign in with the
   same test account cookie, profile B discovers A's outline and pulls it, edits flow
   B→A and A→B, reload keeps synced content and settings shows the signed-in session;
-  web spec verifies IndexedDB persistence (no outline/token/e2e-key localStorage) and
-  the second-tab Web Lock lease + recovery after closing the first tab; polish
+  web spec verifies the home/login gate, sign-out returning to home, narrow home
+  layout, IndexedDB persistence (no outline/token/e2e-key localStorage) and the
+  second-tab Web Lock lease + recovery after closing the first tab; guardrails verifies
+  failed home sign-in and no app/IndexedDB before auth; polish
   spec: Ctrl+F search/filter/highlight/Enter jump/Arrow selection/no-match/Esc focus
   restore, F1/`?` shortcut help with Tab trap and focus restore, sync-failure toast
   while editing continues, IME composition commit/persist for Japanese/Chinese/Korean
@@ -1460,9 +1480,9 @@ and include tests for the removed Cloudflare Worker where noted.
 | Controlled textarea + IME caret bugs | Single editor component, diff-based value sync, composition events ignored until end (`compositionend` clears the guard and schedules the 300 ms commit); CDP composition tests cover Japanese/Chinese pinyin/Korean in Chromium/WebView2. Real OS IME UI (candidate window, double-composition) not manually tested |
 | Concurrent moves create cycles / surprising order | Derived tree with deterministic cycle break and `(rank, id)` tie-break; property tests |
 | Fractional rank keys grow unbounded under repeated same-gap inserts | Rebalance above 64 chars; tie-break keeps concurrent rebalances deterministic |
-| One lost/leaked sync token = full bucket access | Token only in OS keychain, never in files/logs; rotate Worker secret to revoke; single user prefix limits blast radius |
+| One lost/leaked sync/device token | Device token only in OS keychain, never in files/logs; hashed in Postgres; revoke from web Settings → Devices or `au-outline-sync devices revoke`; user scoping limits blast radius |
 | Sync snapshot pointer races | Content-addressed snapshots; any pointer is a valid starting base; reader verifies sha256. Snapshot import merges into the live doc (unpushed local edits survive); covered by a test replaying an older snapshot pointer |
-| Worker CORS / browser clients | Worker has no CORS headers by design: Tauri talks through Rust `sync_http`, so the WebView never needs it. Browser `fetch` fallback is for Playwright's local test server (which adds CORS) only; a future web client needs explicit CORS/origin handling |
+| Browser/CORS boundary | Web talks same-origin (no CORS) and desktop talks through Rust `sync_http`; the server rejects cross-origin mutations via Origin checks. A future cross-origin client needs explicit CORS/origin policy |
 | Outline sync scope limits | Only the open outline auto-syncs; other outlines pull on open, and discovery runs on startup/settings save/manual Sync now. Deleting locally does not delete the remote outline; `hiddenRemoteIds` keeps it hidden on this device (no un-hide UI in v1), while remote deletion/outline-list versioning is v1.1 |
 | Keychain/transport platform coverage | Windows keychain roundtrip and real Tauri reqwest smoke verified locally; Linux CI compiles with `linux-native` keyring + system OpenSSL (`libssl-dev`) but keychain/HTTP are not exercised there. `native-tls` chosen over `rustls` because rustls/ring failed to build on this Windows ARM machine (no clang) |
 | Duplicate device ids if app data is copied | `deviceId` lives in `settings.json`; cloning app-data between machines would have two writers on `dev/{sameId}`. Normal installs generate a fresh UUIDv7; copying profiles is unsupported |
@@ -1500,4 +1520,4 @@ and include tests for the removed Cloudflare Worker where noted.
 | Web/sync server: Postgres + blob backup consistency | Back up Postgres (`pg_dump -Fc`) and `/data/blobs` as one coordinated procedure (quiesce writes or manifest); restore both together and verify health + sync read. No in-process backup CLI; migrations are forward-only under Postgres advisory lock; backup before upgrades; restore drill still pending. |
 | Web: browser storage eviction and unload | Production web uses IndexedDB (`Uint8Array`, no base64) + Web Locks single-writer; requests `navigator.storage.persist()` and keeps a bounded localStorage emergency unload journal only. Browser site-data clear/eviction can still lose local-only outlines; quota/usage display and BroadcastChannel index invalidation remain deferred. |
 | Web: auth, XSS and E2E key | Web auth is same-origin `HttpOnly; Secure; SameSite=Lax` session cookie + Origin/CSRF checks; no sync token in JS/IndexedDB. E2E master key is memory-only on web (passphrase/recovery on reload), keychain on desktop; server sees metadata/ciphertext sizes only. CSP allows self-hosted scripts/styles + `wasm-unsafe-eval`, no third-party scripts; local IndexedDB remains plaintext under browser-profile compromise. |
-| Docker/Postgres operations | One app container + Postgres + blob volume (+ optional Caddy profile); Postgres not published to host; DB password via `.env`; healthcheck `/api/health`; logs omit tokens/cookies/payloads; CI builds the image but GHCR publish is not wired (explicit release/deploy action); local Docker image build + Compose app/db stack smoke verified via PowerShell (health, SPA, CLI user creation, cookie login, device token, update/blob API and Playwright login/edit/sync/reload); Caddy TLS profile only Compose-rendered, not TLS-tested; single-node v1 (horizontal scaling needs shared/object blobs + Postgres notifications). |
+| Docker/Postgres operations | One app container + Postgres + blob volume (+ optional Caddy profile); Postgres not published to host; DB password via `.env`; healthcheck `/api/health`; logs omit tokens/cookies/payloads; CI builds the image but GHCR publish is not wired (explicit release/deploy action); local Docker image build + Compose app/db stack smoke verified via PowerShell (health, home/login gate, CLI user creation, cookie + desktop device login/revocation, update/blob API and Playwright gate/login/edit/sync/reload/sign-out); Caddy TLS profile only Compose-rendered, not TLS-tested; single-node v1 (horizontal scaling needs shared/object blobs + Postgres notifications). |
