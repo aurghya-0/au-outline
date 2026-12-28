@@ -201,6 +201,27 @@ pub fn settings_write(json: String, dir: State<'_, DataDir>) -> Result<(), Strin
 }
 
 #[tauri::command]
+pub fn outline_history_read(id: String, dir: State<'_, DataDir>) -> Result<Option<String>, String> {
+    let d = outline_dir(&dir.0, &id)?;
+    match fs::read_to_string(d.join("history.json")) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("read history: {e}")),
+    }
+}
+
+#[tauri::command]
+pub fn outline_history_write(
+    id: String,
+    json: String,
+    dir: State<'_, DataDir>,
+) -> Result<(), String> {
+    let d = outline_dir(&dir.0, &id)?;
+    fs::create_dir_all(&d).map_err(|e| format!("create outline dir: {e}"))?;
+    write_atomic(&d.join("history.json"), json.as_bytes())
+}
+
+#[tauri::command]
 pub fn outline_sync_read(id: String, dir: State<'_, DataDir>) -> Result<Option<String>, String> {
     let d = outline_dir(&dir.0, &id)?;
     match fs::read_to_string(d.join("sync.json")) {

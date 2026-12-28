@@ -142,13 +142,20 @@ describe("sync worker", () => {
     expect(tooLarge.status).toBe(413);
   });
 
-  it("returns 405 for unsupported methods and 404 for unknown routes", async () => {
+  it("deletes objects and returns 405 for unsupported methods", async () => {
     const env = makeEnv();
-    const del = await handleFetch(req("DELETE", "/v1/obj/k/a"), env);
-    expect(del.status).toBe(405);
-    expect(del.headers.get("allow")).toBe("GET, PUT");
+    await put(env, "o/a/dev/d/1.bin", "bytes");
+    const del = await handleFetch(req("DELETE", "/v1/obj/o/a/dev/d/1.bin"), env);
+    expect(del.status).toBe(204);
+    expect((await handleFetch(req("GET", "/v1/obj/o/a/dev/d/1.bin"), env)).status).toBe(404);
+    // Deleting a missing key is idempotent.
+    expect((await handleFetch(req("DELETE", "/v1/obj/o/a/dev/d/1.bin"), env)).status).toBe(204);
+    const deleteNoAuth = await handleFetch(req("DELETE", "/v1/obj/o/a/dev/d/1.bin", null), env);
+    expect(deleteNoAuth.status).toBe(401);
     const postList = await handleFetch(req("POST", "/v1/list"), env);
     expect(postList.status).toBe(405);
     expect((await handleFetch(req("GET", "/v1/nope"), env)).status).toBe(404);
+    const postObj = await handleFetch(req("POST", "/v1/obj/k/a"), env);
+    expect(postObj.headers.get("allow")).toBe("GET, PUT, DELETE");
   });
 });

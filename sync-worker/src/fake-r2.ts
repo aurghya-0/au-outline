@@ -33,6 +33,10 @@ export class FakeR2Bucket implements R2BucketLike {
     };
   }
 
+  async delete(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+
   async put(key: string, value: Uint8Array): Promise<{ etag: string }> {
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", value as BufferSource));
     const etag = toHex(digest.subarray(0, 16));

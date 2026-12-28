@@ -134,6 +134,8 @@ pub fn run() {
             files::read_text_file,
             files::settings_read,
             files::settings_write,
+            files::outline_history_read,
+            files::outline_history_write,
             files::outline_sync_read,
             files::outline_sync_write,
             keychain::sync_token_read,

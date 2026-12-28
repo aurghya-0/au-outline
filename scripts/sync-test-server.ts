@@ -17,7 +17,7 @@ const env: WorkerEnv = {
 const corsHeaders: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization, content-type, if-none-match",
-  "access-control-allow-methods": "GET, PUT, OPTIONS",
+  "access-control-allow-methods": "GET, PUT, DELETE, OPTIONS",
   "access-control-expose-headers": "etag",
 };
 

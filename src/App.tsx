@@ -26,11 +26,16 @@ import {
 import type { AppSettings } from "./settings";
 import type { ScheduledReminder } from "./remindersScheduler";
 import { markInteractive, markStartup } from "./startup";
+import { GlobalSearchIndex } from "./search/globalSearch";
+import type { GlobalSearchHit } from "./search/globalSearch";
 import { OutlineSyncEngine, listRemoteOutlineIds } from "./sync/engine";
 import type { SyncStatus } from "./sync/engine";
 import { IpcSyncStateStore } from "./sync/stateStorage";
 import { createHttpEndpoint, normalizeSyncUrl } from "./sync/transport";
+import { GlobalSearch } from "./ui/GlobalSearch";
+import { HistoryModal } from "./ui/HistoryModal";
 import { OutlineView } from "./ui/OutlineView";
+import type { OutlineRevealTarget } from "./ui/OutlineView";
 import { Settings } from "./ui/Settings";
 import { ShortcutHelp } from "./ui/ShortcutHelp";
 import { Sidebar } from "./ui/Sidebar";
@@ -70,6 +75,9 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [allSearchOpen, setAllSearchOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [pendingReveal, setPendingReveal] = useState<OutlineRevealTarget | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeqRef = useRef(0);
   const toastTimersRef = useRef(new Map<number, number>());
@@ -105,6 +113,16 @@ export default function App() {
   );
 
   const storageRef = useRef(new IpcStorage());
+  const globalSearchRef = useRef<GlobalSearchIndex | null>(null);
+  const getGlobalSearch = useCallback(() => {
+    if (!globalSearchRef.current) {
+      globalSearchRef.current = new GlobalSearchIndex(
+        storageRef.current,
+        () => indexRef.current?.outlines ?? [],
+      );
+    }
+    return globalSearchRef.current;
+  }, []);
   const sessionRef = useRef<OpenedOutline["session"] | null>(null);
   const indexRef = useRef<OutlineIndexFile | null>(null);
   const commitRef = useRef<(() => void) | null>(null);
@@ -147,7 +165,12 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === "F1") {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.shiftKey && e.key.toLowerCase() === "f") {
+        if (settingsOpen || helpOpen) return;
+        e.preventDefault();
+        setAllSearchOpen(true);
+      } else if (e.key === "F1") {
         if (settingsOpen) return;
         e.preventDefault();
         setHelpOpen(true);
@@ -296,6 +319,8 @@ export default function App() {
       titleUnsubRef.current?.();
       activateSessionState(opened, idx, { sessionRef, indexRef }, { setIndex, setSession, setTitle });
       const currentId = opened.session.id;
+      getGlobalSearch().attachLive(currentId, opened.store);
+      void opened.session.captureCheckpoint("Opened");
       titleUnsubRef.current = opened.store.subscribe(() => {
         const t = opened.store.title();
         setTitle((prev) => (prev === t ? prev : t));
@@ -317,7 +342,7 @@ export default function App() {
       }
       void refreshSync();
     },
-    [refreshSync, writeIndexSoon],
+    [getGlobalSearch, refreshSync, writeIndexSoon],
   );
 
   const closeCurrent = useCallback(async () => {
@@ -326,12 +351,13 @@ export default function App() {
     sessionRef.current = null;
     titleUnsubRef.current?.();
     titleUnsubRef.current = null;
+    getGlobalSearch().detachLive();
     if (prev) {
       await prev.flush();
       prev.dispose();
       prev.store.close();
     }
-  }, [stopSync]);
+  }, [getGlobalSearch, stopSync]);
 
   useEffect(() => {
     let cancelled = false;
@@ -487,6 +513,63 @@ export default function App() {
     [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon],
   );
 
+  const openGlobalHit = useCallback(
+    async (hit: GlobalSearchHit) => {
+      setAllSearchOpen(false);
+      if (sessionRef.current?.id !== hit.outlineId) await switchTo(hit.outlineId);
+      setPendingReveal({
+        outlineId: hit.outlineId,
+        nodeId: hit.nodeId,
+        offset: hit.matchIndex >= 0 ? hit.matchIndex : 0,
+        nonce: Date.now(),
+      });
+    },
+    [switchTo],
+  );
+
+  const clearReveal = useCallback(() => setPendingReveal(null), []);
+  const openHistory = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    commitRef.current?.();
+    await current.flush();
+    await current.captureCheckpoint("Before opening history");
+    setHistoryOpen(true);
+  }, []);
+
+  const cleanLocal = useCallback(async (): Promise<string> => {
+    const current = sessionRef.current;
+    if (!current) throw new Error("no outline is open");
+    commitRef.current?.();
+    const count = current.store.gcDeletedNodes();
+    void current.flush();
+    const message = count === 0 ? "No deleted rows to clean" : `Removed ${count} deleted rows`;
+    pushToast(message);
+    return message;
+  }, [pushToast]);
+
+  const cleanRemote = useCallback(async (): Promise<string> => {
+    const engine = engineRef.current;
+    if (!engine) throw new Error("sync is not configured or not ready");
+    const result = await engine.pruneRemote();
+    if (result.blockedBy) {
+      throw new Error(`Remote cleanup blocked: device ${result.blockedBy} is ahead of the snapshot`);
+    }
+    const message = `Removed ${result.deletedShards} shards and ${result.deletedSnapshots} old snapshots`;
+    pushToast(message);
+    return message;
+  }, [pushToast]);
+
+  const onHistoryRestored = useCallback(() => {
+    const current = sessionRef.current;
+    if (current) {
+      commitRef.current?.();
+      void current.flush();
+      void current.captureCheckpoint("Restored");
+    }
+    pushToast("Checkpoint restored");
+  }, [pushToast]);
+
   const newOutline = useCallback(async () => {
     const idx = indexRef.current;
     if (!idx) return;
@@ -533,6 +616,7 @@ export default function App() {
       } catch (e) {
         reportStorageError(e);
       }
+      getGlobalSearch().invalidate(id);
       const latest = indexRef.current ?? idx;
       const hidden = latest.hiddenRemoteIds ?? [];
       let next: OutlineIndexFile = {
@@ -567,7 +651,7 @@ export default function App() {
         reportStorageError(e);
       }
     },
-    [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon],
+    [activate, closeCurrent, getGlobalSearch, reportStorageError, sessionOptions, writeIndexSoon],
   );
 
   const rename = useCallback((value: string) => {
@@ -819,6 +903,21 @@ export default function App() {
                   flushLocal();
                 }}
               />
+              <button
+                type="button"
+                className="topbar-button"
+                aria-label="Search all outlines"
+                onClick={() => setAllSearchOpen(true)}
+              >
+                Search all
+              </button>
+              <button
+                type="button"
+                className="topbar-button"
+                onClick={() => void openHistory()}
+              >
+                History
+              </button>
               <select
                 className="export-select"
                 aria-label="Export outline"
@@ -892,6 +991,8 @@ export default function App() {
               store={session.store}
               commitRef={commitRef}
               focusRef={focusRef}
+              reveal={pendingReveal?.outlineId === session.id ? pendingReveal : null}
+              onRevealHandled={clearReveal}
               onFlushSave={flushLocal}
               onReminder={handleReminder}
             />
@@ -921,7 +1022,25 @@ export default function App() {
           tokenPresent={tokenPresent}
           onSave={applySyncSettings}
           onSyncNow={syncSettingsNow}
+          onCleanLocal={cleanLocal}
+          onCleanRemote={cleanRemote}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+      {historyOpen && session && (
+        <HistoryModal
+          outlineId={session.id}
+          store={session.store}
+          storage={storageRef.current}
+          onClose={() => setHistoryOpen(false)}
+          onRestored={onHistoryRestored}
+        />
+      )}
+      {allSearchOpen && (
+        <GlobalSearch
+          index={getGlobalSearch()}
+          onSelect={(hit) => void openGlobalHit(hit)}
+          onClose={() => setAllSearchOpen(false)}
         />
       )}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}

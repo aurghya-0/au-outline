@@ -11,7 +11,7 @@ import type { SyncEngineOptions, SyncState, SyncStateStore, SyncStatus } from ".
 import type { RemoteEntry, RemoteGetResult, SyncEndpoint } from "./transport";
 
 interface Call {
-  method: "list" | "get" | "put";
+  method: "list" | "get" | "put" | "delete";
   key: string;
   etag?: string;
 }
@@ -56,6 +56,12 @@ class MemoryEndpoint implements SyncEndpoint {
     const etag = `e${++this.#counter}`;
     this.etags.set(key, etag);
     return { etag };
+  }
+
+  async delete(key: string): Promise<void> {
+    this.calls.push({ method: "delete", key });
+    this.objects.delete(key);
+    this.etags.delete(key);
   }
 
   clearCalls(): void {
@@ -472,6 +478,42 @@ describe("OutlineSyncEngine", () => {
     await a.engine.pushNow();
     expect(a.engine.status()).toEqual({ phase: "synced", pending: 0, error: undefined });
     expect(stateOf(a.stateStore).seq).toBe(2);
+  });
+
+  it("prunes covered shards and old snapshots only after all device frontiers are covered", async () => {
+    const endpoint = new MemoryEndpoint();
+    const a = makeDevice(endpoint, "dev-a", { snapshotShards: 1 });
+    const b = makeDevice(endpoint, "dev-b");
+    await a.engine.start();
+    await b.engine.start();
+    a.store.insertNode({ parentId: null, text: "one" });
+    await a.engine.syncNow();
+    await b.engine.syncNow();
+    b.store.insertNode({ parentId: null, text: "two" });
+    await b.engine.syncNow();
+
+    // A's snapshot was taken before B's shard 1 existed.
+    const blocked = await a.engine.pruneRemote();
+    expect(blocked.blockedBy).toBe("dev-b");
+    expect(blocked.deletedShards).toBe(0);
+    expect(endpoint.objects.has(`o/${OUTLINE}/dev/dev-a/1.bin`)).toBe(true);
+
+    // A pulls B, pushes a local edit (which compacts), so the snapshot now covers both.
+    await a.engine.syncNow();
+    a.store.insertNode({ parentId: null, text: "three" });
+    await a.engine.syncNow();
+    const pruned = await a.engine.pruneRemote();
+    expect(pruned.blockedBy).toBeNull();
+    expect(pruned.deletedShards).toBeGreaterThan(0);
+    expect(endpoint.objects.has(`o/${OUTLINE}/dev/dev-a/1.bin`)).toBe(false);
+    expect(endpoint.objects.has(`o/${OUTLINE}/dev/dev-b/1.bin`)).toBe(false);
+    expect([...endpoint.objects.keys()].some((k) => k.includes("/snap/"))).toBe(true);
+
+    // A fresh device rebuilds from the retained snapshot and subsequent state.
+    const c = makeDevice(endpoint, "dev-c");
+    await c.engine.start();
+    await c.engine.syncNow();
+    expect(lines(c.store)).toEqual(["one", "two", "three"]);
   });
 
   it("lists remote outline ids from o/ keys", async () => {

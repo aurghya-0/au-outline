@@ -30,6 +30,7 @@ fn validate_target(method: &str, url: &str) -> Result<(Method, Url), String> {
     let method = match method {
         "GET" => Method::GET,
         "PUT" => Method::PUT,
+        "DELETE" => Method::DELETE,
         other => return Err(format!("unsupported sync method: {other}")),
     };
     let parsed = Url::parse(url).map_err(|e| format!("invalid sync URL: {e}"))?;
@@ -128,7 +129,8 @@ mod tests {
         assert!(validate_target("GET", "http://example.com/v1/list").is_err());
         assert!(validate_target("GET", "ftp://example.com/v1/list").is_err());
         assert!(validate_target("GET", "not a url").is_err());
-        assert!(validate_target("DELETE", "https://sync.example.com/v1/list").is_err());
+        assert!(validate_target("DELETE", "https://sync.example.com/v1/obj/k").is_ok());
+        assert!(validate_target("PATCH", "https://sync.example.com/v1/obj/k").is_err());
         assert!(validate_target("GET", "https://user:pass@sync.example.com/v1/list").is_err());
     }
 }

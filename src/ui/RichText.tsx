@@ -12,18 +12,47 @@ export interface RichTokenClick {
   text: string;
 }
 
+export interface MirrorTarget {
+  text: string;
+  live: boolean;
+}
+
 interface RichTextProps {
   text: string;
   onTokenClick?: (token: RichTokenClick) => void;
+  onMirrorClick?: (id: string) => void;
+  resolveMirror?: (id: string) => MirrorTarget | null;
 }
 
-export function RichText({ text, onTokenClick }: RichTextProps) {
+export function RichText({ text, onTokenClick, onMirrorClick, resolveMirror }: RichTextProps) {
   const segments = useMemo(() => parseRichText(text), [text]);
   return (
     <>
       {segments.map((seg, index) => {
         let node: ReactNode = seg.text;
-        if (seg.semanticClass && seg.semanticKind) {
+        if (seg.mirrorId) {
+          const id = seg.mirrorId;
+          const resolved = resolveMirror?.(id) ?? null;
+          const display = seg.mirrorAlias ?? (resolved?.live ? resolved.text : "missing reference");
+          node = (
+            <button
+              type="button"
+              className={`mirror-ref${resolved?.live ? "" : " missing"}`}
+              title={resolved?.live ? `Go to: ${resolved.text}` : `Missing node: ${id}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onMirrorClick?.(id);
+              }}
+            >
+              {display}
+            </button>
+          );
+        } else if (seg.semanticClass && seg.semanticKind) {
           const kind = seg.semanticKind;
           const token = {
             kind,

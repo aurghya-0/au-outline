@@ -6,14 +6,25 @@ interface SettingsProps {
   tokenPresent: boolean;
   onSave: (url: string, token: string) => Promise<void>;
   onSyncNow: (url: string, token: string) => Promise<void>;
+  onCleanLocal?: () => Promise<string>;
+  onCleanRemote?: () => Promise<string>;
   onClose: () => void;
 }
 
-export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: SettingsProps) {
+export function Settings({
+  syncUrl,
+  tokenPresent,
+  onSave,
+  onSyncNow,
+  onCleanLocal,
+  onCleanRemote,
+  onClose,
+}: SettingsProps) {
   const [url, setUrl] = useState(syncUrl);
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement | null>(null);
   const urlRef = useRef<HTMLInputElement | null>(null);
 
@@ -44,6 +55,20 @@ export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: 
     } else if (!e.shiftKey && document.activeElement === last) {
       e.preventDefault();
       first.focus();
+    }
+  };
+
+  const runCleanup = async (kind: "local" | "remote") => {
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = kind === "local" ? await onCleanLocal?.() : await onCleanRemote?.();
+      setMessage(result ?? "Done");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -124,6 +149,33 @@ export function Settings({ syncUrl, tokenPresent, onSave, onSyncNow, onClose }: 
           operating system keychain, never into settings files. Leave the URL empty to turn sync
           off. {tokenPresent ? "A token is saved." : "No token saved yet."}
         </p>
+        {(onCleanLocal || onCleanRemote) && (
+          <div className="maintenance-row">
+            {onCleanLocal && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runCleanup("local")}
+              >
+                Clean deleted rows locally
+              </button>
+            )}
+            {onCleanRemote && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runCleanup("remote")}
+              >
+                Clean remote storage
+              </button>
+            )}
+          </div>
+        )}
+        {message && (
+          <p className="hint" role="status">
+            {message}
+          </p>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}

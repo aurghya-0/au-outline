@@ -16,7 +16,7 @@ export function parseRichText(text: string, options: TokenizeOptions = {}): Rich
   const styled = parseInlineMarkdown(text);
   const out: RichSegment[] = [];
   for (const seg of styled) {
-    if (seg.code) {
+    if (seg.code || seg.mirrorId) {
       out.push({ ...seg, semanticKind: null, semanticClass: null });
       continue;
     }

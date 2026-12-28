@@ -1,4 +1,5 @@
 import type { VersionVector } from "loro-crdt";
+import { recordHistoryCheckpoint } from "./history";
 import { base64ToBytes, bytesToBase64, invoke } from "./ipc";
 import { OutlineStore } from "./store/outlineStore";
 
@@ -14,6 +15,9 @@ export interface OutlineStorage {
   remove(id: string): Promise<void>;
   readIndex(): Promise<string | null>;
   writeIndex(json: string): Promise<void>;
+  /** Local history checkpoints; optional so simple test storage can skip it. */
+  readHistory?(id: string): Promise<string | null>;
+  writeHistory?(id: string, json: string): Promise<void>;
 }
 
 /** Storage backed by Tauri commands (browser fallback lives in ipc.ts). */
@@ -44,6 +48,14 @@ export class IpcStorage implements OutlineStorage {
 
   async writeIndex(json: string): Promise<void> {
     await invoke("index_write", { json });
+  }
+
+  async readHistory(id: string): Promise<string | null> {
+    return invoke<string | null>("outline_history_read", { id });
+  }
+
+  async writeHistory(id: string, json: string): Promise<void> {
+    await invoke("outline_history_write", { id, json });
   }
 }
 
@@ -117,6 +129,8 @@ export interface SessionOptions {
   debounceMs?: number;
   compactRecords?: number;
   compactBytes?: number;
+  /** Capture a history checkpoint at most this often; 0 = every save, -1 = disable. */
+  historyIntervalMs?: number;
   onStatus?: (status: SaveStatus) => void;
   onError?: (error: unknown) => void;
   /** Test seam: disable the automatic retry timer after a failed save. */
@@ -135,6 +149,9 @@ export class OutlineSession {
   readonly #compactRecords: number;
   readonly #compactBytes: number;
   readonly #retryDelayMs: number;
+  readonly #historyIntervalMs: number;
+  #lastHistoryAt = 0;
+  #historyQueue: Promise<void> = Promise.resolve();
   readonly #onStatus?: (status: SaveStatus) => void;
   readonly #onError?: (error: unknown) => void;
   readonly #unsubscribe: () => void;
@@ -153,6 +170,7 @@ export class OutlineSession {
     this.#compactRecords = opts.compactRecords ?? 1000;
     this.#compactBytes = opts.compactBytes ?? 4 * 1024 * 1024;
     this.#retryDelayMs = opts.retryDelayMs ?? 2000;
+    this.#historyIntervalMs = opts.historyIntervalMs ?? 5000;
     this.#onStatus = opts.onStatus;
     this.#onError = opts.onError;
     this.#lastVV = store.versionVector();
@@ -214,7 +232,36 @@ export class OutlineSession {
         this.#bytesSinceCompact = 0;
       }
       this.#onStatus?.("saved");
+      this.#maybeRecordHistory("Autosave");
     }
+  }
+
+  #maybeRecordHistory(label: string): void {
+    if (this.#historyIntervalMs < 0) return;
+    const now = Date.now();
+    if (now - this.#lastHistoryAt < this.#historyIntervalMs) return;
+    this.#lastHistoryAt = now;
+    this.#historyQueue = this.#historyQueue
+      .then(() => recordHistoryCheckpoint(this.#storage, this.id, this.store, label, now))
+      .then(
+        () => undefined,
+        () => {
+          // History is an assistive local feature; save persistence must not fail for it.
+        },
+      );
+  }
+
+  /** Capture a checkpoint now (used for baseline and manual/history UI actions). */
+  captureCheckpoint(label: string): Promise<void> {
+    if (this.#historyIntervalMs < 0) return Promise.resolve();
+    this.#lastHistoryAt = Date.now();
+    this.#historyQueue = this.#historyQueue
+      .then(() => recordHistoryCheckpoint(this.#storage, this.id, this.store, label, Date.now()))
+      .then(
+        () => undefined,
+        () => {},
+      );
+    return this.#historyQueue;
   }
 
   dispose(): void {
@@ -232,7 +279,7 @@ export interface OpenedOutline {
   store: OutlineStore;
 }
 
-export async function openOutline(id: string, storage: OutlineStorage, opts?: SessionOptions): Promise<OpenedOutline> {
+export async function openStore(id: string, storage: OutlineStorage): Promise<OutlineStore> {
   const data = await storage.open(id);
   const store = data.snapshot ? OutlineStore.load(data.snapshot) : OutlineStore.empty();
   for (const record of data.records) {
@@ -243,6 +290,11 @@ export async function openOutline(id: string, storage: OutlineStorage, opts?: Se
       break;
     }
   }
+  return store;
+}
+
+export async function openOutline(id: string, storage: OutlineStorage, opts?: SessionOptions): Promise<OpenedOutline> {
+  const store = await openStore(id, storage);
   return { session: new OutlineSession(store, id, storage, opts), store };
 }
 

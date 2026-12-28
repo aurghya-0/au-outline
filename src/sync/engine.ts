@@ -119,6 +119,12 @@ export interface SyncStatus {
   error?: string;
 }
 
+export interface PruneResult {
+  deletedShards: number;
+  deletedSnapshots: number;
+  blockedBy: string | null;
+}
+
 export interface SyncEngineOptions {
   outlineId: string;
   deviceId: string;
@@ -309,6 +315,20 @@ export class OutlineSyncEngine {
     return this.#enqueue(() => this.#pull());
   }
 
+  /**
+   * Delete device shards already covered by the current snapshot and superseded
+   * snapshots. Aborts without deleting anything if any known device index is ahead
+   * of the snapshot frontier.
+   */
+  async pruneRemote(): Promise<PruneResult> {
+    const result: PruneResult = { deletedShards: 0, deletedSnapshots: 0, blockedBy: null };
+    await this.#enqueue(async () => {
+      const pruned = await this.#prune();
+      Object.assign(result, pruned);
+    });
+    return result;
+  }
+
   dispose(): void {
     this.#disposed = true;
     this.#unsubscribe?.();
@@ -462,6 +482,54 @@ export class OutlineSyncEngine {
     } finally {
       this.#applyingRemote = false;
     }
+  }
+
+  async #prune(): Promise<PruneResult> {
+    const result: PruneResult = { deletedShards: 0, deletedSnapshots: 0, blockedBy: null };
+    const base = `o/${this.outlineId}`;
+    const snapRes = await this.#endpoint.get(`${base}/snapshot.json`);
+    if (snapRes.status !== 200 || !snapRes.body) return result;
+    const info = parseSnapshotInfo(snapRes.body);
+    const entries = await this.#endpoint.list(`${base}/dev/`);
+    const devPrefix = `${base}/dev/`;
+    const devices = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.key.startsWith(devPrefix)) continue;
+      const parts = entry.key.slice(devPrefix.length).split("/");
+      if (parts.length === 2 && parts[1] === "index.json" && parts[0]) devices.add(parts[0]);
+    }
+    for (const device of [...devices].sort()) {
+      const indexRes = await this.#endpoint.get(`${base}/dev/${device}/index.json`);
+      if (indexRes.status === 404) continue;
+      if (indexRes.status !== 200 || !indexRes.body) {
+        throw new Error(`device index download failed: ${device}`);
+      }
+      const seq = parseIndexSeq(indexRes.body);
+      if (seq > (info.covers[device] ?? 0)) {
+        result.blockedBy = device;
+        return result;
+      }
+    }
+    for (const entry of entries) {
+      if (!entry.key.startsWith(devPrefix)) continue;
+      const parts = entry.key.slice(devPrefix.length).split("/");
+      if (parts.length !== 2 || !parts[0] || !/^\d+\.bin$/.test(parts[1]!)) continue;
+      const device = parts[0];
+      const seq = Number(parts[1]!.slice(0, -".bin".length));
+      if (seq > 0 && seq <= (info.covers[device] ?? 0)) {
+        await this.#endpoint.delete(entry.key);
+        result.deletedShards++;
+      }
+    }
+    const snapPrefix = `${base}/snap/`;
+    const currentKey = `${base}/${info.file}`;
+    const snapEntries = await this.#endpoint.list(snapPrefix);
+    for (const entry of snapEntries) {
+      if (!entry.key.startsWith(snapPrefix) || entry.key === currentKey) continue;
+      await this.#endpoint.delete(entry.key);
+      result.deletedSnapshots++;
+    }
+    return result;
   }
 
   async #pull(): Promise<void> {

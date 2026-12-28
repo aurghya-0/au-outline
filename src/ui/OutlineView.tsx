@@ -2,6 +2,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, MutableRefObject } from "react";
 import { SUBTREE_MIME } from "../model/clipboard";
+import { referencesNode } from "../model/refs";
+import { parseTags } from "../model/tags";
 import type { NodeId } from "../model/types";
 import {
   collectScheduledReminders,
@@ -13,11 +15,18 @@ import { OutlineSearch } from "../search/search";
 import type { SearchHit } from "../search/search";
 import type { OutlineStore } from "../store/outlineStore";
 import { RichText } from "./RichText";
-import type { RichTokenClick } from "./RichText";
+import type { MirrorTarget, RichTokenClick } from "./RichText";
 import { RowEditor } from "./RowEditor";
 import type { CaretRequest, EditorApi } from "./RowEditor";
 import { StatusButton } from "./StatusButton";
 import { TokenEditor } from "./TokenEditor";
+
+export interface OutlineRevealTarget {
+  outlineId: string;
+  nodeId: NodeId;
+  offset: number;
+  nonce: number;
+}
 
 interface OutlineViewProps {
   store: OutlineStore;
@@ -25,6 +34,8 @@ interface OutlineViewProps {
   commitRef?: MutableRefObject<(() => void) | null>;
   /** Set on mount so App can move focus from the title into the outline. */
   focusRef?: MutableRefObject<(() => void) | null>;
+  reveal?: OutlineRevealTarget | null;
+  onRevealHandled?: () => void;
   onFlushSave: () => void;
   onReminder?: (reminder: ScheduledReminder) => void;
 }
@@ -56,11 +67,15 @@ function RowText({
   id,
   onFocus,
   onTokenClick,
+  onMirrorClick,
+  resolveMirror,
 }: {
   store: OutlineStore;
   id: NodeId;
   onFocus: (shiftKey: boolean) => void;
   onTokenClick: (token: RichTokenClick) => void;
+  onMirrorClick: (id: NodeId) => void;
+  resolveMirror: (id: NodeId) => MirrorTarget | null;
 }) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
@@ -69,17 +84,30 @@ function RowText({
       className="row-text"
       onMouseDown={(e) => {
         const target = e.target as HTMLElement | null;
-        if (target?.closest("a, .tok-clickable")) return;
+        if (target?.closest("a, .mirror-ref, .tok-clickable")) return;
         e.preventDefault();
         onFocus(e.shiftKey);
       }}
     >
-      <RichText text={text} onTokenClick={onTokenClick} />
+      <RichText
+        text={text}
+        onTokenClick={onTokenClick}
+        onMirrorClick={onMirrorClick}
+        resolveMirror={resolveMirror}
+      />
     </div>
   );
 }
 
-export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminder }: OutlineViewProps) {
+export function OutlineView({
+  store,
+  commitRef,
+  focusRef,
+  reveal,
+  onRevealHandled,
+  onFlushSave,
+  onReminder,
+}: OutlineViewProps) {
   const subscribeStructure = useCallback((cb: () => void) => store.subscribeStructure(cb), [store]);
   const structVersion = useSyncExternalStore(subscribeStructure, () => store.structureVersion());
 
@@ -104,6 +132,8 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminde
   const [tokenEdit, setTokenEdit] = useState<{ rowId: NodeId; token: RichTokenClick } | null>(null);
   const dragSourceRef = useRef<NodeId | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: NodeId; position: DropPosition } | null>(null);
+  const [backlinks, setBacklinks] = useState<Array<{ id: NodeId; text: string }>>([]);
+  const [focusedTags, setFocusedTags] = useState<string[]>([]);
 
   const rows = store.rows();
   let selectedIds: NodeId[] = [];
@@ -304,7 +334,7 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminde
 
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.key.toLowerCase() !== "f") return;
       const target = e.target as HTMLElement | null;
       if (target?.closest(".modal")) return;
       e.preventDefault();
@@ -353,6 +383,71 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminde
     },
     [store, focusNode],
   );
+
+  const openMirror = useCallback(
+    (id: NodeId) => {
+      if (!store.state.isLive(id)) return;
+      apiRef.current?.commit();
+      store.revealNode(id);
+      focusNode(id, { offset: store.getText(id).length });
+    },
+    [store, focusNode],
+  );
+
+  const resolveMirror = useCallback(
+    (id: NodeId): MirrorTarget | null =>
+      store.state.isLive(id) ? { text: store.getText(id), live: true } : null,
+    [store],
+  );
+
+  useEffect(() => {
+    if (!reveal) return;
+    if (store.state.isLive(reveal.nodeId)) {
+      apiRef.current?.commit();
+      store.revealNode(reveal.nodeId);
+      focusNode(reveal.nodeId, { offset: reveal.offset });
+    }
+    onRevealHandled?.();
+  }, [focusNode, onRevealHandled, reveal, store]);
+
+  useEffect(() => {
+    if (focusedId === null || !store.state.isLive(focusedId)) {
+      setBacklinks([]);
+      setFocusedTags([]);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    const schedule = (ms: number) => {
+      if (cancelled) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(compute, ms);
+    };
+    const compute = () => {
+      timer = null;
+      if (cancelled || !store.state.isLive(focusedId)) return;
+      setFocusedTags(parseTags(store.getText(focusedId)).map((t) => t.tag));
+      const index = searchIndexRef.current;
+      if (!index || !index.isReady()) {
+        schedule(500);
+        return;
+      }
+      const found: Array<{ id: NodeId; text: string }> = [];
+      for (const entry of index.textEntries()) {
+        if (entry.id === focusedId) continue;
+        if (referencesNode(entry.text, focusedId)) {
+          found.push({ id: entry.id, text: entry.text });
+          if (found.length >= 50) break;
+        }
+      }
+      setBacklinks(found);
+    };
+    compute();
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [focusedId, store, structVersion]);
 
   const zoomOut = useCallback(() => {
     apiRef.current?.commit();
@@ -756,7 +851,7 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminde
             className="search-input"
             type="text"
             aria-label="Search outline"
-            placeholder="Search rows… (status:todo has:reminder due:today)"
+            placeholder="Search rows… (status:todo has:reminder due:today tag:work)"
             spellCheck={false}
             autoComplete="off"
             value={searchQuery}
@@ -772,6 +867,44 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminde
           <button type="button" className="search-close" onClick={closeSearch}>
             Esc
           </button>
+        </div>
+      )}
+      {focusedId !== null && (backlinks.length > 0 || focusedTags.length > 0) && (
+        <div className="links-bar" aria-label="Row links and tags">
+          {focusedTags.length > 0 && (
+            <span className="links-group">
+              Tags:{" "}
+              {focusedTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  className="tag-chip"
+                  onClick={() => {
+                    setSearchOpen(true);
+                    setSearchQuery(`tag:${tag}`);
+                  }}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </span>
+          )}
+          {backlinks.length > 0 && (
+            <span className="links-group">
+              Referenced by:{" "}
+              {backlinks.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className="backlink-chip"
+                  title={entry.text}
+                  onClick={() => openMirror(entry.id)}
+                >
+                  {entry.text.length > 40 ? `${entry.text.slice(0, 37)}…` : entry.text || "(empty)"}
+                </button>
+              ))}
+            </span>
+          )}
         </div>
       )}
       {store.zoomRootId !== null && (
@@ -867,6 +1000,7 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminde
                   <div
                     className={rowClass}
                     data-depth={row.depth}
+                    data-node-id={row.id}
                     data-testid="outline-row"
                     data-selected={selected ? "true" : undefined}
                     style={{ paddingLeft: 8 + row.depth * 20 }}
@@ -942,6 +1076,8 @@ export function OutlineView({ store, commitRef, focusRef, onFlushSave, onReminde
                           }
                         }}
                         onTokenClick={(token) => setTokenEdit({ rowId: row.id, token })}
+                        onMirrorClick={openMirror}
+                        resolveMirror={resolveMirror}
                       />
                     )}
                   </div>

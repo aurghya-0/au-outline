@@ -15,6 +15,9 @@ export interface StyledSegment {
   link: string | null;
   /** Offset of this segment's text in the original Markdown source. */
   sourceStart: number;
+  /** Inline node mirror `((nodeId))` / `((nodeId|alias))`. */
+  mirrorId?: string | null;
+  mirrorAlias?: string | null;
 }
 
 interface Style {
@@ -100,6 +103,32 @@ function parseRange(
 
   while (i < end) {
     const ch = text[i]!;
+
+    if (ch === "(" && text[i + 1] === "(") {
+      const close = text.indexOf("))", i + 2);
+      if (close > i + 2 && close < end) {
+        const body = text.slice(i + 2, close);
+        const bar = body.indexOf("|");
+        const id = bar < 0 ? body : body.slice(0, bar);
+        const alias = bar < 0 ? null : body.slice(bar + 1) || null;
+        if (/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id)) {
+          flush();
+          out.push({
+            text: alias ?? id,
+            bold: style.bold,
+            italic: style.italic,
+            strike: style.strike,
+            code: false,
+            link: style.link,
+            sourceStart: i,
+            mirrorId: id,
+            mirrorAlias: alias,
+          });
+          i = close + 2;
+          continue;
+        }
+      }
+    }
 
     if (ch === "`") {
       const close = text.indexOf("`", i + 1);

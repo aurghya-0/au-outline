@@ -51,6 +51,7 @@ const INDEX_KEY = "au-outline:index";
 const SETTINGS_KEY = "au-outline:settings";
 const TOKEN_KEY = "au-outline:token";
 const SYNC_KEY = "au-outline:sync:";
+const HISTORY_KEY = "au-outline:history:";
 
 async function browserSyncHttp(args: Record<string, unknown>): Promise<{
   status: number;
@@ -155,6 +156,11 @@ function browserFallback(cmd: string, args: Record<string, unknown>): unknown {
       return localStorage.getItem(SYNC_KEY + String(args.id));
     case "outline_sync_write":
       localStorage.setItem(SYNC_KEY + String(args.id), String(args.json));
+      return null;
+    case "outline_history_read":
+      return localStorage.getItem(HISTORY_KEY + String(args.id));
+    case "outline_history_write":
+      localStorage.setItem(HISTORY_KEY + String(args.id), String(args.json));
       return null;
     case "sync_http":
       return browserSyncHttp(args);

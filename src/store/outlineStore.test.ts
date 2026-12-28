@@ -447,6 +447,31 @@ describe("OutlineStore editing", () => {
     expect(s.state.isLive(a1)).toBe(false);
   });
 
+  it("garbage-collects tombstones without resurrecting nodes across replicas", () => {
+    const a = OutlineStore.create("T");
+    const id = a.insertNode({ parentId: null, text: "gone" })!;
+    const live = a.insertNode({ parentId: null, text: "stays" })!;
+    const b = OutlineStore.load(a.save());
+    a.removeSubtree(id);
+    expect(a.state.isLive(id)).toBe(false);
+    b.importUpdate(a.exportUpdate());
+    expect(b.state.isLive(id)).toBe(false);
+    expect(a.gcDeletedNodes()).toBe(1);
+    expect(a.state.nodes.has(id)).toBe(false);
+    expect(a.getText(id)).toBe("");
+    expect(a.state.isLive(live)).toBe(true);
+    b.importUpdate(a.exportUpdate());
+    expect(b.state.nodes.has(id)).toBe(false);
+    expect(b.state.isLive(live)).toBe(true);
+    const reopened = OutlineStore.load(a.save());
+    expect(reopened.state.nodes.has(id)).toBe(false);
+    expect(reopened.getText(live)).toBe("stays");
+    expect(reopened.rows().map((r) => reopened.getText(r.id))).toEqual(["stays"]);
+    a.close();
+    b.close();
+    reopened.close();
+  });
+
   it("notifies subscribers on mutations, zoom and undo, and unsubscribes", () => {
     const s = OutlineStore.create();
     let calls = 0;

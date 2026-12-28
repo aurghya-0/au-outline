@@ -848,6 +848,39 @@ export class OutlineStore {
     return this.#undo.canRedo();
   }
 
+  /** Restore a historical version as a new undoable commit. */
+  revertToFrontiers(frontiers: ReadonlyArray<{ peer: string; counter: number }>): boolean {
+    try {
+      this.doc.revertTo(
+        frontiers.map((f) => ({ peer: f.peer as `${number}`, counter: f.counter })),
+      );
+      this.doc.commit();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Remove tombstone records and their text/status entries as one committed map
+   * deletion. Call only after history retention is accepted or sync frontiers
+   * include the deletions; old history checkpoints may still restore old state.
+   */
+  gcDeletedNodes(): number {
+    const ids: NodeId[] = [];
+    for (const [id, node] of this.state.nodes) {
+      if (node.deleted) ids.push(id);
+    }
+    if (ids.length === 0) return 0;
+    for (const id of ids) {
+      this.#nodes.delete(id);
+      this.#texts.delete(id);
+      this.#status.delete(id);
+    }
+    this.doc.commit();
+    return ids.length;
+  }
+
   // ---- internals -----------------------------------------------------------
 
   #invalidateRows(): void {

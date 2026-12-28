@@ -16,10 +16,11 @@ export interface SyncEndpoint {
   list(prefix: string): Promise<RemoteEntry[]>;
   get(key: string, etag?: string): Promise<RemoteGetResult>;
   put(key: string, bytes: Uint8Array): Promise<{ etag: string | null }>;
+  delete(key: string): Promise<void>;
 }
 
 export interface SyncHttpRequest {
-  method: "GET" | "PUT";
+  method: "GET" | "PUT" | "DELETE";
   url: string;
   token: string;
   ifNoneMatch?: string;
@@ -187,6 +188,15 @@ export function createHttpEndpoint(
         }
       }
       return { etag };
+    },
+
+    async delete(key) {
+      const res = await http({
+        method: "DELETE",
+        url: `${base}/v1/obj/${encodeKey(key)}`,
+        token,
+      });
+      check(res, "delete");
     },
   };
 }

@@ -14,6 +14,7 @@ export interface R2ObjectLike {
 export interface R2BucketLike {
   get(key: string): Promise<R2ObjectLike | null>;
   put(key: string, value: Uint8Array): Promise<{ etag: string }>;
+  delete(key: string): Promise<void>;
   list(options: { prefix: string; cursor?: string; limit?: number }): Promise<{
     objects: Array<{ key: string; size: number; etag: string }>;
     truncated: boolean;
@@ -150,7 +151,12 @@ export async function handleFetch(request: Request, env: WorkerEnv): Promise<Res
       return json(200, { etag: normalizeEtag(stored.etag), size: body.length });
     }
 
-    return json(405, { error: "method not allowed" }, { allow: "GET, PUT" });
+    if (request.method === "DELETE") {
+      await env.BUCKET.delete(fullKey);
+      return new Response(null, { status: 204 });
+    }
+
+    return json(405, { error: "method not allowed" }, { allow: "GET, PUT, DELETE" });
   }
 
   return json(404, { error: "not found" });

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { parseNodeRefs } from "../model/refs";
+import { hasTag } from "../model/tags";
 import { OutlineStore } from "./outlineStore";
 
 function sync(a: OutlineStore, b: OutlineStore): void {
@@ -188,6 +190,25 @@ describe("convergence", () => {
     expect(va.rows.map((row) => row.id)).toContain(child);
     expect(va.rows.map((row) => row.id)).toContain(q);
     expectConverged(a, b);
+  });
+
+  it("keeps inline mirrors and tags through concurrent edits and a deleted target", () => {
+    const a = OutlineStore.create();
+    const target = a.insertNode({ parentId: null, text: "Target #work" })!;
+    const ref = a.insertNode({ parentId: null, text: `See ((${target}|alias))` })!;
+    const b = OutlineStore.load(a.save());
+    a.removeSubtree(target);
+    b.setText(ref, b.getText(ref) + " #extra");
+    const p = b.insertNode({ parentId: null, text: "Parent" })!;
+    b.moveNode(ref, p);
+    sync(a, b);
+    expectConverged(a, b);
+    const text = a.getText(ref);
+    expect(text).toBe(`See ((${target}|alias)) #extra`);
+    expect(parseNodeRefs(text).map((r) => [r.id, r.alias])).toEqual([[target, "alias"]]);
+    expect(hasTag(text, "extra")).toBe(true);
+    expect(a.state.isLive(target)).toBe(false);
+    expect(b.state.isLive(target)).toBe(false);
   });
 
   it("does not undo remote edits when undoing locally", () => {

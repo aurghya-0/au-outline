@@ -11,6 +11,12 @@ import { OutlineStore } from "../src/store/outlineStore";
 const GATE = { loadMs: 1500, flattenMs: 300, rssMB: 500, collapseMs: 5, searchMs: 100 };
 const FIXTURES = ["narrow", "wide"] as const;
 type Fixture = (typeof FIXTURES)[number];
+const NODE_COUNT = (() => {
+  const arg = process.argv.find((a) => a.startsWith("--nodes="));
+  const parsed = arg ? Number(arg.slice("--nodes=".length)) : 100_000;
+  return Number.isInteger(parsed) && parsed >= 1000 ? parsed : 100_000;
+})();
+const NODE_ARG = `--nodes=${NODE_COUNT}`;
 
 interface GenResult {
   fixture: Fixture;
@@ -47,7 +53,7 @@ function buildNarrow(): LoroDoc {
   doc.getMap("meta").set("title", "narrow");
   const nodes = doc.getMap("nodes");
   const texts = doc.getMap("text");
-  const total = 100_000;
+  const total = NODE_COUNT;
   const roots = 10;
   for (let i = 0; i < total; i++) {
     const id = "n" + i.toString(36);
@@ -75,9 +81,10 @@ function buildWide(): LoroDoc {
   doc.getMap("meta").set("title", "wide");
   const nodes = doc.getMap("nodes");
   const texts = doc.getMap("text");
-  const rootRanks = generateNKeysBetween(null, null, 10_000);
+  const roots = NODE_COUNT / 10;
+  const rootRanks = generateNKeysBetween(null, null, roots);
   let i = 0;
-  for (let r = 0; r < 10_000; r++) {
+  for (let r = 0; r < roots; r++) {
     const rootId = "w" + r.toString(36);
     nodes.set(rootId, { parentId: null, rank: rootRanks[r], collapsed: false, deleted: false });
     texts.ensureMergeableText(rootId).insert(0, nodeText(i++));
@@ -111,7 +118,7 @@ function runGen(fixture: Fixture, file: string): GenResult {
     buildMs: round(buildMs),
     snapshotBytes: snapshot.length,
     buildRssMB: rssMB(),
-    nodes: 100_000,
+    nodes: NODE_COUNT,
   };
 }
 
@@ -157,7 +164,7 @@ function runMeasure(fixture: Fixture, file: string): MeasureResult {
   search.warmSync();
   const searchWarmMs = performance.now() - tWarm;
   const queries = [
-    "node text number 99999",
+    `node text number ${NODE_COUNT - 1}`,
     "node text number 12345",
     "lorem ipsum dolor",
     "no-such-string-anywhere",
@@ -208,7 +215,7 @@ function runMeasure(fixture: Fixture, file: string): MeasureResult {
     buildMs: 0,
     snapshotBytes: size,
     buildRssMB: 0,
-    nodes: 100_000,
+    nodes: NODE_COUNT,
     loadMs: round(loadMs),
     flattenMs: round(flattenMs),
     rows: rowsCount,
@@ -255,8 +262,8 @@ function main(): void {
   try {
     for (const fixture of FIXTURES) {
       const file = path.join(tmpDir, `${fixture}.snap`);
-      const gen = JSON.parse(child(["gen", fixture, file])) as GenResult;
-      const m = JSON.parse(child(["measure", fixture, file])) as MeasureResult;
+      const gen = JSON.parse(child(["gen", fixture, file, NODE_ARG])) as GenResult;
+      const m = JSON.parse(child(["measure", fixture, file, NODE_ARG])) as MeasureResult;
       buildInfo.push(gen);
       results.push(m);
     }
@@ -264,7 +271,7 @@ function main(): void {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
-  console.log("\nFixture gen (100k nodes, fresh process each):");
+  console.log(`\nFixture gen (${NODE_COUNT} nodes, fresh process each):`);
   for (const g of buildInfo) {
     console.log(
       `  ${g.fixture.padEnd(6)} build ${g.buildMs} ms, snapshot ${(g.snapshotBytes / 1048576).toFixed(2)} MiB, build rss ${g.buildRssMB} MB`,
