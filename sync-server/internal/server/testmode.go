@@ -83,8 +83,8 @@ func (a *App) seedTestUser(ctx context.Context) error {
 		return err
 	}
 	_, err = a.Store.Pool.Exec(ctx,
-		"INSERT INTO users (id, username, password_hash, created_at) VALUES ($1, $2, $3, $4)",
-		id, "tester", hash, time.Now().UnixMilli())
+		"INSERT INTO users (id, username, role, password_hash, created_at) VALUES ($1, $2, $3, $4, $5)",
+		id, "tester", auth.RoleSuperadmin, hash, time.Now().UnixMilli())
 	return err
 }
 

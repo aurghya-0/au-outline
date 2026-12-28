@@ -1,14 +1,61 @@
 import { z } from "zod";
 import { defaultSyncHttp, normalizeSyncUrl } from "./transport";
 
+export type UserRole = "user" | "admin" | "superadmin";
+
 export interface AuthUser {
   id: string;
   username: string;
+  role: UserRole;
   createdAt?: number;
 }
 
 export interface ServerConfig {
   signupEnabled: boolean;
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  role: UserRole;
+  createdAt: number;
+  disabledAt: number | null;
+  storageBytes: number;
+  updateBytes: number;
+  snapshotBytes: number;
+  updateCount: number;
+  snapshotCount: number;
+  outlineCount: number;
+  deletedOutlineCount: number;
+  activeSessionCount: number;
+  activeDeviceCount: number;
+  lastActiveAt: number | null;
+}
+
+export interface AdminServerSummary {
+  userCount: number;
+  activeUserCount: number;
+  disabledUserCount: number;
+  adminCount: number;
+  superadminCount: number;
+  totalStorageBytes: number;
+  totalUpdateBytes: number;
+  totalSnapshotBytes: number;
+  totalOutlineCount: number;
+  totalDeletedOutlines: number;
+  totalSessionCount: number;
+  totalDeviceCount: number;
+  blobDiskBytes: number;
+  blobFileCount: number;
+  quotaBytes: number;
+  signupEnabled: boolean;
+  tombstoneDays: number;
+}
+
+export interface AdminOverview {
+  generatedAt: number;
+  server: AdminServerSummary;
+  users: AdminUserSummary[];
 }
 
 export interface AccountSession {
@@ -37,9 +84,11 @@ export class ServerAuthError extends Error {
   }
 }
 
+export const RoleSchema = z.enum(["user", "admin", "superadmin"]);
 const UserSchema = z.object({
   id: z.string(),
   username: z.string(),
+  role: RoleSchema.default("user"),
   createdAt: z.number().optional(),
 });
 const MeSchema = z.object({ user: UserSchema, auth: z.string() });
@@ -64,6 +113,47 @@ const DeviceSchema = z.object({
 const DeviceListSchema = z.object({ devices: z.array(DeviceSchema) });
 const DeviceCreateSchema = z.object({ device: DeviceSchema, token: z.string() });
 const DeviceLoginSchema = z.object({ user: UserSchema, device: DeviceSchema, token: z.string() });
+const AdminUserSummarySchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  role: RoleSchema,
+  createdAt: z.number(),
+  disabledAt: z.number().nullable(),
+  storageBytes: z.number(),
+  updateBytes: z.number(),
+  snapshotBytes: z.number(),
+  updateCount: z.number(),
+  snapshotCount: z.number(),
+  outlineCount: z.number(),
+  deletedOutlineCount: z.number(),
+  activeSessionCount: z.number(),
+  activeDeviceCount: z.number(),
+  lastActiveAt: z.number().nullable(),
+});
+const AdminServerSummarySchema = z.object({
+  userCount: z.number(),
+  activeUserCount: z.number(),
+  disabledUserCount: z.number(),
+  adminCount: z.number(),
+  superadminCount: z.number(),
+  totalStorageBytes: z.number(),
+  totalUpdateBytes: z.number(),
+  totalSnapshotBytes: z.number(),
+  totalOutlineCount: z.number(),
+  totalDeletedOutlines: z.number(),
+  totalSessionCount: z.number(),
+  totalDeviceCount: z.number(),
+  blobDiskBytes: z.number(),
+  blobFileCount: z.number(),
+  quotaBytes: z.number(),
+  signupEnabled: z.boolean(),
+  tombstoneDays: z.number(),
+});
+const AdminOverviewSchema = z.object({
+  generatedAt: z.number(),
+  server: AdminServerSummarySchema,
+  users: z.array(AdminUserSummarySchema),
+});
 
 export interface DeviceLoginResult {
   user: AuthUser;
@@ -278,4 +368,44 @@ export async function revokeDevice(baseUrl: string, id: string): Promise<void> {
     method: "DELETE",
   });
   if (!res.ok) throw statusError(res, body, "revoke device");
+}
+
+export function isAdminUser(user: AuthUser | null | undefined): boolean {
+  return user?.role === "admin" || user?.role === "superadmin";
+}
+
+export function isSuperadminUser(user: AuthUser | null | undefined): boolean {
+  return user?.role === "superadmin";
+}
+
+export async function fetchAdminOverview(baseUrl: string): Promise<AdminOverview> {
+  const { res, body } = await request(baseUrl, "/api/admin/overview");
+  if (!res.ok) throw statusError(res, body, "load admin insights");
+  return AdminOverviewSchema.parse(body);
+}
+
+export async function updateAdminUserRole(
+  baseUrl: string,
+  userId: string,
+  role: UserRole,
+): Promise<void> {
+  const { res, body } = await request(
+    baseUrl,
+    `/api/admin/users/${encodeURIComponent(userId)}/role`,
+    { method: "PATCH", json: { role } },
+  );
+  if (!res.ok) throw statusError(res, body, "update user role");
+}
+
+export async function setAdminUserDisabled(
+  baseUrl: string,
+  userId: string,
+  disabled: boolean,
+): Promise<void> {
+  const { res, body } = await request(
+    baseUrl,
+    `/api/admin/users/${encodeURIComponent(userId)}/${disabled ? "disable" : "enable"}`,
+    { method: "POST" },
+  );
+  if (!res.ok) throw statusError(res, body, disabled ? "disable user" : "enable user");
 }

@@ -10,7 +10,9 @@ import type { McpClient } from "../mcp/clientConfig";
 import { invoke, isTauri } from "../ipc";
 import { THEME_PALETTES } from "../settings";
 import type { Theme, ThemePalette } from "../settings";
+import { isAdminUser } from "../sync/auth";
 import type { AccountSession, AuthUser, ServerDevice } from "../sync/auth";
+import { AdminPanel } from "./AdminPanel";
 import { Icon } from "./Icon";
 
 interface BridgeStatus {
@@ -22,7 +24,7 @@ interface BridgeStatus {
   version: string;
 }
 
-type SettingsSection = "account" | "sync" | "appearance" | "encryption" | "mcp" | "maintenance";
+type SettingsSection = "account" | "admin" | "sync" | "appearance" | "encryption" | "mcp" | "maintenance";
 
 const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "sync", label: "Sync" },
@@ -34,6 +36,14 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
 
 const WEB_SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "account", label: "Account" },
+  { id: "appearance", label: "Appearance" },
+  { id: "encryption", label: "Encryption" },
+  { id: "maintenance", label: "Maintenance" },
+];
+
+const WEB_ADMIN_SECTIONS: Array<{ id: SettingsSection; label: string }> = [
+  { id: "account", label: "Account" },
+  { id: "admin", label: "Admin" },
   { id: "appearance", label: "Appearance" },
   { id: "encryption", label: "Encryption" },
   { id: "maintenance", label: "Maintenance" },
@@ -141,7 +151,11 @@ export function Settings({
   const [deviceName, setDeviceName] = useState("");
   const [createdDeviceToken, setCreatedDeviceToken] = useState<string | null>(null);
   const [passphrase, setPassphrase] = useState("");
-  const sections = webMode ? WEB_SECTIONS : SECTIONS;
+  const sections = webMode
+    ? isAdminUser(webUser)
+      ? WEB_ADMIN_SECTIONS
+      : WEB_SECTIONS
+    : SECTIONS;
   const [newPassphrase, setNewPassphrase] = useState("");
   const [recovery, setRecovery] = useState("");
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
@@ -494,7 +508,14 @@ export function Settings({
           ))}
         </nav>
         <main className="settings-content">
-          {section === "account" && webMode && (
+           {section === "admin" && webMode && webUser && isAdminUser(webUser) && (
+             <AdminPanel
+               baseUrl={syncUrl || (typeof window !== "undefined" ? window.location.origin : "")}
+               currentUser={webUser}
+             />
+           )}
+
+           {section === "account" && webMode && (
             <section className="settings-panel" aria-labelledby="settings-account-title">
               <h2 id="settings-account-title">Account</h2>
               <p className="hint">

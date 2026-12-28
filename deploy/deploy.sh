@@ -534,6 +534,7 @@ Au Outline is deployed at https://${DOMAIN}
   Caddy site:  ${SITE_FILE}
   Service:     systemctl status au-outline / journalctl -u au-outline -f
   Admin user:  sudo bash -c 'set -a; source ${ENV_FILE}; set +a; ${APP_DIR}/au-outline-sync user add <name>'
+  Superadmin:  sudo bash -c 'set -a; source ${ENV_FILE}; set +a; ${APP_DIR}/au-outline-sync user role <name> superadmin'
   Re-deploy:   cd ${ROOT_DIR} && sudo bash deploy/deploy.sh ${DOMAIN}
 
 Other Caddy sites on this server were left untouched. Back up PostgreSQL (pg_dump -Fc)

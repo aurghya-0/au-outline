@@ -818,6 +818,13 @@ export default function App() {
         if (cancelled) return;
         if (user === null) await dropWebSession();
         else if (webUserRef.current && user.id !== webUserRef.current.id) window.location.reload();
+        else if (
+          webUserRef.current &&
+          (user.username !== webUserRef.current.username || user.role !== webUserRef.current.role)
+        ) {
+          webUserRef.current = user;
+          setWebUser(user);
+        }
       } catch {
         // Keep the local app usable while the server is temporarily unreachable.
       }

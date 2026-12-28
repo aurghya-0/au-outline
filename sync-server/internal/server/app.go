@@ -172,6 +172,8 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request, ip string) error 
 			return err
 		}
 		return a.routeAccount(w, r, seg, auth, ip)
+	case "admin":
+		return a.routeAdmin(w, r, seg, ip)
 	case "outlines":
 		auth, err := a.requireAuth(r)
 		if err != nil {

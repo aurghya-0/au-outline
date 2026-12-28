@@ -140,7 +140,7 @@ func passwordArg(args []string, index int, label string) (string, error) {
 
 func runUserCLI(ctx context.Context, s *store.Store, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: au-outline-sync user <add|passwd|list|disable|enable> ...")
+		return errors.New("usage: au-outline-sync user <add|passwd|list|role|disable|enable> ...")
 	}
 	action := args[0]
 	switch action {
@@ -219,17 +219,22 @@ func runUserCLI(ctx context.Context, s *store.Store, args []string) error {
 		fmt.Printf("updated password for %s\n", username)
 		return nil
 	case "list":
-		rows, err := s.Pool.Query(ctx, "SELECT id, username FROM users ORDER BY username")
+		rows, err := s.Pool.Query(ctx, "SELECT id, username, role, disabled_at FROM users ORDER BY username")
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var id, username string
-			if err := rows.Scan(&id, &username); err != nil {
+			var id, username, role string
+			var disabled sql.NullInt64
+			if err := rows.Scan(&id, &username, &role, &disabled); err != nil {
 				return err
 			}
-			fmt.Printf("%s %s\n", id, username)
+			status := ""
+			if disabled.Valid {
+				status = "\tdisabled"
+			}
+			fmt.Printf("%s\t%s\t%s%s\n", id, username, role, status)
 		}
 		return rows.Err()
 	case "disable", "enable":
@@ -242,11 +247,26 @@ func runUserCLI(ctx context.Context, s *store.Store, args []string) error {
 		}
 		var rowsAffected int64
 		if action == "disable" {
-			t, err := s.Pool.Exec(ctx, "UPDATE users SET disabled_at = $1 WHERE username = $2", time.Now().UnixMilli(), username)
+			now := time.Now().UnixMilli()
+			err = s.Tx(ctx, func(tx pgx.Tx) error {
+				var id string
+				err := tx.QueryRow(ctx, "UPDATE users SET disabled_at = COALESCE(disabled_at, $1) WHERE username = $2 RETURNING id", now, username).Scan(&id)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				rowsAffected = 1
+				if _, err := tx.Exec(ctx, "DELETE FROM sessions WHERE user_id = $1", id); err != nil {
+					return err
+				}
+				_, err = tx.Exec(ctx, "UPDATE devices SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL", now, id)
+				return err
+			})
 			if err != nil {
 				return err
 			}
-			rowsAffected = t.RowsAffected()
 		} else {
 			t, err := s.Pool.Exec(ctx, "UPDATE users SET disabled_at = NULL WHERE username = $1", username)
 			if err != nil {
@@ -260,7 +280,7 @@ func runUserCLI(ctx context.Context, s *store.Store, args []string) error {
 		fmt.Printf("%sd user %s\n", action, username)
 		return nil
 	default:
-		return errors.New("usage: au-outline-sync user <add|passwd|list|disable|enable> ...")
+		return errors.New("usage: au-outline-sync user <add|passwd|list|role|disable|enable> ...")
 	}
 }
 

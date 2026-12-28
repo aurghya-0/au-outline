@@ -66,8 +66,9 @@ func (a *App) handleRenameAccount(w http.ResponseWriter, r *http.Request, actx *
 		return httpErr(http.StatusBadRequest, err.Error())
 	}
 	var createdAt int64
+	var role string
 	err = a.Store.Pool.QueryRow(r.Context(),
-		"UPDATE users SET username = $1 WHERE id = $2 RETURNING created_at", username, actx.UserID).Scan(&createdAt)
+		"UPDATE users SET username = $1 WHERE id = $2 RETURNING created_at, role", username, actx.UserID).Scan(&createdAt, &role)
 	if err != nil {
 		if store.IsUniqueViolation(err) {
 			return httpErr(http.StatusConflict, "username is already taken")
@@ -75,7 +76,7 @@ func (a *App) handleRenameAccount(w http.ResponseWriter, r *http.Request, actx *
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": userFromRow(actx.UserID, username, createdAt),
+		"user": userFromRow(actx.UserID, username, role, createdAt),
 	})
 	return nil
 }
@@ -195,12 +196,12 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request, actx 
 	}
 	now := time.Now().UnixMilli()
 	var newToken string
-	var username string
+	var username, role string
 	var createdAt int64
 	err = a.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		if err := tx.QueryRow(r.Context(),
-			"UPDATE users SET password_hash = $1 WHERE id = $2 RETURNING username, created_at",
-			newHash, actx.UserID).Scan(&username, &createdAt); err != nil {
+			"UPDATE users SET password_hash = $1 WHERE id = $2 RETURNING username, role, created_at",
+			newHash, actx.UserID).Scan(&username, &role, &createdAt); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(r.Context(), "DELETE FROM sessions WHERE user_id = $1", actx.UserID); err != nil {
@@ -220,7 +221,7 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request, actx 
 	a.Limiter.ResetKey(accountActionKey(ip))
 	w.Header().Set("Set-Cookie", auth.AuthCookie(newToken, a.secureCookies(r)))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": userFromRow(actx.UserID, username, createdAt),
+		"user": userFromRow(actx.UserID, username, role, createdAt),
 	})
 	return nil
 }

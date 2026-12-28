@@ -150,6 +150,11 @@ CREATE TABLE IF NOT EXISTS snapshots (
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_agent TEXT;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip TEXT;`,
 	},
+	{
+		Version: 3,
+		SQL: `
+ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';`,
+	},
 }
 
 const migrationLock = 8675309

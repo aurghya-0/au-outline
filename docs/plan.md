@@ -600,6 +600,22 @@ when E2E is enabled).
   self-hosted scripts/styles and `wasm-unsafe-eval` (Loro), no third-party scripts;
   public deployments require HTTPS and never expose Postgres.
 
+- **Roles, admin insights and account controls (implemented):** migration v3 adds
+  `users.role` (`user`/`admin`/`superadmin`, default `user`; `GET /api/auth/me`,
+  login and signup responses include `role`). `GET /api/admin/overview` (web session +
+  admin/superadmin) returns server totals (users active/disabled, admin/superadmin
+  counts, logical storage from updates + snapshots, outlines/tombstones, active
+  sessions/devices, deduplicated blob disk bytes/files, quota, signup and tombstone
+  settings) plus per-user rows (storage with update/snapshot split and counts,
+  outlines, sessions, devices, last activity). Only superadmins can
+  `PATCH /api/admin/users/:id/role`, `POST /api/admin/users/:id/disable` (revoking
+  sessions and devices) and `/enable`; self role/disable changes are blocked and each
+  mutation is rate-limited and logged. CLI `user role <name> user|admin|superadmin`
+  bootstraps the first superadmin (test-mode seeds `tester` as superadmin); the
+  web-only Admin section in Settings renders `AdminPanel` (admins read-only,
+  superadmins manage; hidden for normal users, desktop unchanged). Admin responses
+  expose usernames/storage metadata only, never outline content or secrets.
+
 ### Browser shell and storage plan
 
 - **Platform adapter:** one `Platform` boundary for storage, settings/secrets, dialogs,
@@ -919,7 +935,8 @@ src/
     Icon.tsx               authored 16px stroke SVG icon set
     TokenEditor.tsx        date/time/reminder click-to-edit dialog
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
-    Settings.tsx           desktop full-screen settings (Sync, Appearance, Encryption, MCP, Maintenance) + web Account centre (Account/Appearance/Encryption/Maintenance), focus trap/restore
+    AdminPanel.tsx         web admin dashboard: server storage/usage insights, per-user roles, disable/enable with confirmation, loading/error/empty states
+    Settings.tsx           desktop full-screen settings (Sync, Appearance, Encryption, MCP, Maintenance) + web Account centre (Account/Admin for admins/Appearance/Encryption/Maintenance), focus trap/restore
     GlobalSearch.tsx       cross-outline search modal (outline title, breadcrumb, match highlight, keyboard navigation)
     HistoryModal.tsx       local checkpoint list, read-only preview, undoable restore
     ShortcutHelp.tsx       F1 keyboard shortcut modal, focus trap/restore
@@ -951,6 +968,7 @@ tests/e2e/mcp.spec.ts      web Account settings hides desktop-only MCP panel/con
 tests/e2e/web.spec.ts      IndexedDB persistence/no-localStorage + Web Locks second-tab lease E2E
 tests/e2e/fixtures.ts      auto-reset fixture (Go/Postgres /__reset before each test)
 tests/e2e/account.spec.ts  open signup, account rename/password/device revoke/delete, mobile outline drawer
+tests/e2e/admin.spec.ts    superadmin storage insights/role/disable/enable, normal user hidden Admin, mobile fit
 ```
 
 ## Milestones
@@ -1386,7 +1404,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.1 Go server + responsive web shell): 245 Vitest tests in 34 files, 71
+**Current suite (v0.2.1 Go server + responsive web shell + admin dashboard): 246 Vitest tests in 34 files, 74
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 

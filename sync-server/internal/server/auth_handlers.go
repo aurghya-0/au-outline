@@ -28,6 +28,7 @@ const (
 type credUser struct {
 	ID           string
 	Username     string
+	Role         string
 	PasswordHash string
 	CreatedAt    int64
 	DisabledAt   *int64
@@ -52,9 +53,9 @@ func nullInt64Ptr(v sql.NullInt64) *int64 {
 func (a *App) findCredUser(ctx context.Context, username string) (*credUser, error) {
 	var u credUser
 	var disabled sql.NullInt64
-	err := a.Store.Pool.QueryRow(ctx, `SELECT id, username, password_hash, created_at, disabled_at
+	err := a.Store.Pool.QueryRow(ctx, `SELECT id, username, role, password_hash, created_at, disabled_at
 		FROM users WHERE username = $1`, username).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.CreatedAt, &disabled)
+		Scan(&u.ID, &u.Username, &u.Role, &u.PasswordHash, &u.CreatedAt, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -201,7 +202,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request, ip string) err
 	}
 	w.Header().Set("Set-Cookie", auth.AuthCookie(token, a.secureCookies(r)))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": userFromRow(user.ID, user.Username, user.CreatedAt),
+		"user": userFromRow(user.ID, user.Username, user.Role, user.CreatedAt),
 	})
 	return nil
 }
@@ -226,7 +227,7 @@ func (a *App) handleDeviceToken(w http.ResponseWriter, r *http.Request, ip strin
 		return err
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"user":   userFromRow(user.ID, user.Username, user.CreatedAt),
+		"user":   userFromRow(user.ID, user.Username, user.Role, user.CreatedAt),
 		"device": device,
 		"token":  token,
 	})
@@ -285,7 +286,7 @@ func (a *App) handleSignup(w http.ResponseWriter, r *http.Request, ip string) er
 	}
 	w.Header().Set("Set-Cookie", auth.AuthCookie(token, a.secureCookies(r)))
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"user": userFromRow(id, normalized, now),
+		"user": userFromRow(id, normalized, auth.RoleUser, now),
 	})
 	return nil
 }
@@ -322,7 +323,7 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request) error {
 		deviceID = &id
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user":     userFromRow(actx.UserID, actx.Username, actx.CreatedAt),
+		"user":     userFromRow(actx.UserID, actx.Username, actx.Role, actx.CreatedAt),
 		"auth":     actx.Kind,
 		"deviceId": deviceID,
 	})
