@@ -18,6 +18,9 @@ export interface StyledSegment {
   /** Inline node mirror `((nodeId))` / `((nodeId|alias))`. */
   mirrorId?: string | null;
   mirrorAlias?: string | null;
+  /** TeX source for inline/display MathJax rendering. */
+  math?: string | null;
+  mathDisplay?: boolean;
 }
 
 interface Style {
@@ -43,6 +46,73 @@ export function isSafeLinkUrl(raw: string): boolean {
   } catch {
     return false;
   }
+}
+
+function findDelimClose(text: string, from: number, end: number, delim: string): number {
+  for (let j = from; j <= end - delim.length; j++) {
+    if (text[j] === "\\" && delim !== "\\") {
+      j++;
+      continue;
+    }
+    if (text.startsWith(delim, j)) return j;
+  }
+  return -1;
+}
+
+function findInlineDollarClose(text: string, from: number, end: number): number {
+  for (let j = from; j < end; j++) {
+    if (text[j] === "\\") {
+      j++;
+      continue;
+    }
+    if (text[j] !== "$") continue;
+    if (j === from || /\s/.test(text[j - 1]!) || text[j + 1] === "$") continue;
+    return j;
+  }
+  return -1;
+}
+
+interface MathMatch {
+  body: string;
+  display: boolean;
+  end: number;
+}
+
+function readMathAt(text: string, start: number, end: number): MathMatch | null {
+  if (text.startsWith("$$", start)) {
+    const close = findDelimClose(text, start + 2, end, "$$");
+    if (close > start + 2) {
+      const body = text.slice(start + 2, close);
+      if (body.trim().length > 0) return { body, display: true, end: close + 2 };
+    }
+    return null;
+  }
+  if (text[start] === "$") {
+    if (start + 1 >= end || /\s/.test(text[start + 1]!)) return null;
+    const close = findInlineDollarClose(text, start + 1, end);
+    if (close > start + 1) {
+      const body = text.slice(start + 1, close);
+      if (body.trim().length > 0) return { body, display: false, end: close + 1 };
+    }
+    return null;
+  }
+  if (text[start] === "\\" && text[start + 1] === "(") {
+    const close = text.indexOf("\\)", start + 2);
+    if (close > start + 2 && close < end) {
+      const body = text.slice(start + 2, close);
+      if (body.trim().length > 0) return { body, display: false, end: close + 2 };
+    }
+    return null;
+  }
+  if (text[start] === "\\" && text[start + 1] === "[") {
+    const close = text.indexOf("\\]", start + 2);
+    if (close > start + 2 && close < end) {
+      const body = text.slice(start + 2, close);
+      if (body.trim().length > 0) return { body, display: true, end: close + 2 };
+    }
+    return null;
+  }
+  return null;
 }
 
 function findClose(text: string, from: number, end: number, delim: "**" | "*" | "~~"): number {
@@ -146,6 +216,30 @@ function parseRange(
         i = close + 1;
         continue;
       }
+    }
+
+    if (ch === "\\" && text[i + 1] === "$") {
+      pushLiteral(i + 1, i + 2);
+      i += 2;
+      continue;
+    }
+
+    const math = readMathAt(text, i, end);
+    if (math) {
+      flush();
+      out.push({
+        text: text.slice(i, math.end),
+        bold: style.bold,
+        italic: style.italic,
+        strike: style.strike,
+        code: false,
+        link: style.link,
+        sourceStart: i,
+        math: math.body,
+        mathDisplay: math.display,
+      });
+      i = math.end;
+      continue;
     }
 
     if (ch === "*" && text[i + 1] === "*") {

@@ -144,7 +144,7 @@ test("pastes multi-line text as a tree and round-trips a copied subtree", async 
   await expectLines(page, ["First", "Anchor", "P2", "P1", "  P1a", "Anchor"]);
 });
 
-test("zooms into a node and back out", async ({ page }) => {
+test("opens a node as its own page and navigates back out", async ({ page }) => {
   await openApp(page);
   await startEmptyOutline(page);
   await page.keyboard.type("Root");
@@ -157,16 +157,65 @@ test("zooms into a node and back out", async ({ page }) => {
   await expectLines(page, ["Root", "  Kid", "    Kid2"]);
 
   await page.keyboard.press("Control+]");
-  await expectLines(page, ["Kid2"]);
-  await expect(page.locator(".zoom-bar")).toContainText("Kid2");
+  await expect(page.getByLabel("Page title")).toHaveValue("Kid2");
+  await expect(page.locator(".node-page-header")).toContainText("Root");
+  await expect(page.locator(".node-page-header")).toContainText("Kid");
+  await expect(page.locator(".outline-empty")).toContainText("No child items");
+  await expect(page).toHaveURL(/#\/outline\/.+\/node\/.+/);
 
   await page.keyboard.press("Control+[");
+  await expect(page.getByLabel("Page title")).toHaveValue("Kid");
+  await expectLines(page, ["Kid2"]);
+  await page.keyboard.press("Control+[");
+  await expect(page.getByLabel("Page title")).toHaveValue("Root");
   await expectLines(page, ["Kid", "  Kid2"]);
   await page.keyboard.press("Control+[");
+  await expect(page.locator(".node-page-header")).toHaveCount(0);
   await expectLines(page, ["Root", "  Kid", "    Kid2"]);
-  await page.keyboard.press("Control+[");
-  await expectLines(page, ["Root", "  Kid", "    Kid2"]);
-  await expect(page.locator(".zoom-bar")).toHaveCount(0);
+  await expect(page).toHaveURL(/#\/outline\/[^/]+$/);
+});
+
+test("node pages survive reload and browser back returns to the outline", async ({ page }) => {
+  await openApp(page);
+  await startEmptyOutline(page);
+  await page.keyboard.type("Parent");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Child");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Control+]");
+  await expect(page.getByLabel("Page title")).toHaveValue("Child");
+  await expect(page).toHaveURL(/#\/outline\/.+\/node\/.+/);
+
+  await page.reload();
+  await page.getByLabel("Page title").waitFor();
+  await expect(page.getByLabel("Page title")).toHaveValue("Child");
+  await expect(page.locator(".node-page-header")).toContainText("Parent");
+
+  await page.goBack();
+  await page.getByLabel("Outline title").waitFor();
+  await expect(page.locator(".node-page-header")).toHaveCount(0);
+  await expectLines(page, ["Parent", "  Child"]);
+});
+
+test("edits a node on its page and navigates via breadcrumbs", async ({ page }) => {
+  await openApp(page);
+  await startEmptyOutline(page);
+  await page.keyboard.type("Parent");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Child");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Control+]");
+  await expect(page.getByLabel("Page title")).toHaveValue("Child");
+  await page.getByLabel("Page title").fill("Child renamed");
+  await page.getByLabel("Page title").press("Enter");
+  await expect(page.locator(".outline-empty")).toBeFocused();
+
+  await page.locator(".node-breadcrumb").getByRole("button", { name: "Parent" }).click();
+  await expect(page.getByLabel("Page title")).toHaveValue("Parent");
+  await expectLines(page, ["Child renamed"]);
+  await page.locator(".node-breadcrumb").getByRole("button", { name: "My outline" }).click();
+  await expect(page.locator(".node-page-header")).toHaveCount(0);
+  await expectLines(page, ["Parent", "  Child renamed"]);
 });
 
 test("persists across reload, switches outlines and exports markdown", async ({ page }) => {

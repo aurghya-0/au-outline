@@ -177,10 +177,10 @@ test("deleting a zoomed root recovers the full outline", async ({ page }) => {
   await page.keyboard.press("Enter");
   await page.keyboard.type("Kid2");
   await expectLines(page, ["Root", "  Kid", "  Kid2"]);
-  await page.keyboard.press("Control+]"); // zoom into Kid2
-  await expect(page.locator(".zoom-bar")).toContainText("Kid2");
-  await page.keyboard.press("Control+Shift+Backspace"); // delete zoom root
-  await expect(page.locator(".zoom-bar")).toHaveCount(0);
+  await page.keyboard.press("Control+]"); // open Kid2 node page
+  await expect(page.getByLabel("Page title")).toHaveValue("Kid2");
+  await page.keyboard.press("Control+Shift+Backspace"); // delete page node
+  await expect(page.locator(".node-page-header")).toHaveCount(0);
   await expectLines(page, ["Root", "  Kid"]);
 });
 
@@ -235,13 +235,13 @@ test("clicking a search result jumps and clears an unrelated zoom", async ({ pag
 
   await page.locator(".row-text", { hasText: /^Alpha$/ }).click();
   await page.keyboard.press("Control+]");
-  await expect(page.locator(".zoom-bar")).toContainText("Alpha");
+  await expect(page.getByLabel("Page title")).toHaveValue("Alpha");
   await page.keyboard.press("Control+f");
   const search = page.getByRole("textbox", { name: "Search outline" });
   await search.fill("target");
   await expect(page.locator(".search-count")).toHaveText("1 match");
   await page.locator(".search-result-button").click();
-  await expect(page.locator(".zoom-bar")).toHaveCount(0);
+  await expect(page.locator(".node-page-header")).toHaveCount(0);
   await expectLines(page, ["Alpha", "  Child", "Sibling", "Beta target"]);
   await expect(page.locator("textarea.row-textarea")).toHaveValue("Beta target");
 });

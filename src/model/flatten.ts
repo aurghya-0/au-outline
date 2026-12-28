@@ -8,6 +8,8 @@ export interface FlattenFlags {
 
 export interface FlattenOptions {
   zoomRoot?: NodeId | null;
+  /** Node page mode: emit the zoom root's children, not the root itself. */
+  omitZoomRoot?: boolean;
   /** Walk collapsed subtrees too (expanded order, used for keyboard/merge logic). */
   ignoreCollapsed?: boolean;
   /** Filled with whether the tree needed orphan/cycle resolution. */
@@ -102,7 +104,12 @@ export function flattenRows(state: OutlineState, options: FlattenOptions = {}): 
   const stack: { id: NodeId; depth: number }[] = [];
   if (zoomRoot !== null) {
     if (!live(zoomRoot)) return rows;
-    stack.push({ id: zoomRoot, depth: 0 });
+    if (options.omitZoomRoot) {
+      const kids = childrenOf(zoomRoot);
+      for (let i = kids.length - 1; i >= 0; i--) stack.push({ id: kids[i], depth: 0 });
+    } else {
+      stack.push({ id: zoomRoot, depth: 0 });
+    }
   } else {
     const top = childrenOf(null);
     for (let i = top.length - 1; i >= 0; i--) stack.push({ id: top[i], depth: 0 });

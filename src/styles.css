@@ -271,32 +271,151 @@ body {
   flex-direction: column;
 }
 
-.zoom-bar {
+.node-page-header {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 12px;
-  font-size: 12px;
-  color: var(--muted);
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 16px 10px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
-.zoom-bar .zoom-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.node-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
 }
 
-.zoom-bar button {
-  flex: none;
+.node-breadcrumb button {
+  max-width: 240px;
+  padding: 2px 5px;
+  overflow: hidden;
   font: inherit;
-  color: var(--accent);
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   background: transparent;
-  border: 1px solid var(--border);
+  border: none;
   border-radius: 4px;
-  padding: 1px 6px;
   cursor: pointer;
+}
+
+.node-breadcrumb button:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+}
+
+.node-breadcrumb-sep {
+  padding: 0 1px;
+}
+
+.node-page-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.node-page-title-row .status-toggle {
+  margin-top: 4px;
+}
+
+.node-page-title-row:hover .status-toggle.status-none,
+.node-page-title-row:focus-within .status-toggle.status-none {
+  display: inline-flex;
+}
+
+.node-page-title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  overflow: hidden;
+  font: inherit;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--fg);
+  caret-color: var(--accent);
+  resize: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+
+.node-page-title-input:hover {
+  border-color: var(--border);
+}
+
+.node-page-title-input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.node-page-title-input::placeholder {
+  color: var(--muted);
+}
+
+.node-page-title-display {
+  flex: 1;
+  min-width: 0;
+  min-height: 35px;
+  padding: 2px 4px;
+  overflow-wrap: anywhere;
+  font-size: 24px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--fg);
+  cursor: text;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+
+.node-page-title-display:hover {
+  border-color: var(--border);
+}
+
+.node-page-title-placeholder {
+  color: var(--muted);
+}
+
+.math-inline {
+  display: inline;
+}
+
+.math-inline svg,
+.math-display svg {
+  max-width: 100%;
+}
+
+.math-display {
+  display: block;
+  margin: 8px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.math-display svg {
+  display: block;
+  margin: 0 auto;
+}
+
+.math-source {
+  padding: 1px 4px;
+  overflow-wrap: anywhere;
+  font-family: Consolas, "SFMono-Regular", Menlo, monospace;
+  font-size: 0.92em;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+}
+
+.math-error {
+  color: var(--error);
 }
 
 .outline-scroll {

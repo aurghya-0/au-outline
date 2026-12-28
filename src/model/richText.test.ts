@@ -31,6 +31,17 @@ describe("rich text composition", () => {
     }
   });
 
+  it("suppresses semantic highlighting inside math", () => {
+    const segs = parseRichText("$tomorrow #todo 9am$ tomorrow", { locale: "en-US" });
+    expect(segs.filter((s) => s.math != null)).toHaveLength(1);
+    expect(segs.find((s) => s.math != null)).toMatchObject({
+      math: "tomorrow #todo 9am",
+      semanticKind: null,
+      semanticClass: null,
+    });
+    expect(segs.filter((s) => s.semanticClass !== null).map((s) => s.text)).toEqual(["tomorrow"]);
+  });
+
   it("returns literal segments for plain text", () => {
     const segs = parseRichText("plain text", { locale: "en-US" });
     expect(segs).toHaveLength(1);

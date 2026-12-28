@@ -1,8 +1,9 @@
 import { useMemo } from "react";
 import type { ReactNode } from "react";
 import type { HighlightKind } from "../model/highlight";
-import { parseRichText } from "../model/richText";
-import { openExternalUrl } from "../openUrl";
+ import { parseRichText } from "../model/richText";
+ import { openExternalUrl } from "../openUrl";
+ import { MathJax } from "./MathJax";
 
 export interface RichTokenClick {
   kind: HighlightKind;
@@ -30,7 +31,9 @@ export function RichText({ text, onTokenClick, onMirrorClick, resolveMirror }: R
     <>
       {segments.map((seg, index) => {
         let node: ReactNode = seg.text;
-        if (seg.mirrorId) {
+        if (seg.math != null) {
+          node = <MathJax source={seg.math} display={seg.mathDisplay === true} raw={seg.text} />;
+        } else if (seg.mirrorId) {
           const id = seg.mirrorId;
           const resolved = resolveMirror?.(id) ?? null;
           const display = seg.mirrorAlias ?? (resolved?.live ? resolved.text : "missing reference");

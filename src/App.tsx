@@ -32,6 +32,7 @@ import {
   writeTextFile,
 } from "./persistence";
 import type { OpenedOutline, OutlineIndexFile, SessionOptions, SaveStatus } from "./persistence";
+import { outlineHash, parseRoute } from "./routing";
 import {
   deleteE2eKey,
   deleteSyncToken,
@@ -591,10 +592,14 @@ export default function App() {
           }
           activate(created, idx);
         } else {
+          const route = parseRoute(window.location.hash);
+          const routedId =
+            route && idx.outlines.some((o) => o.id === route.outlineId) ? route.outlineId : null;
           const targetId =
-            idx.lastOpenedId && idx.outlines.some((o) => o.id === idx.lastOpenedId)
+            routedId ??
+            (idx.lastOpenedId && idx.outlines.some((o) => o.id === idx.lastOpenedId)
               ? idx.lastOpenedId
-              : idx.outlines[0]!.id;
+              : idx.outlines[0]!.id);
           const opened = await openOutline(targetId, storage, sessionOptions);
           if (cancelled) {
             opened.session.dispose();
@@ -616,6 +621,13 @@ export default function App() {
       void closeCurrent();
     };
   }, [activate, closeCurrent, discoverOutlines, reportStorageError, sessionOptions]);
+
+  useEffect(() => {
+    if (!session) return;
+    const route = parseRoute(window.location.hash);
+    if (route?.outlineId === session.id) return;
+    window.history.replaceState(null, "", outlineHash(session.id));
+  }, [session]);
 
   useEffect(() => {
     const flush = () => flushLocal();
@@ -687,7 +699,14 @@ export default function App() {
   const switchTo = useCallback(
     async (id: string) => {
       const idx = indexRef.current;
-      if (!idx || sessionRef.current?.id === id) return;
+      if (!idx) return;
+      if (sessionRef.current?.id === id) {
+        if (sessionRef.current.store.zoomRootId !== null) {
+          sessionRef.current.store.setZoom(null);
+          window.history.pushState(null, "", outlineHash(id));
+        }
+        return;
+      }
       const previousId = sessionRef.current?.id ?? null;
       const token = ++openTokenRef.current;
       commitRef.current?.();
@@ -729,6 +748,24 @@ export default function App() {
     },
     [activate, closeCurrent, reportStorageError, sessionOptions, writeIndexSoon],
   );
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const route = parseRoute(window.location.hash);
+      if (!route) return;
+      const current = sessionRef.current;
+      if (!current || route.outlineId === current.id) return;
+      if (indexRef.current?.outlines.some((outline) => outline.id === route.outlineId)) {
+        void switchTo(route.outlineId);
+      }
+    };
+    window.addEventListener("popstate", onHashChange);
+    window.addEventListener("hashchange", onHashChange);
+    return () => {
+      window.removeEventListener("popstate", onHashChange);
+      window.removeEventListener("hashchange", onHashChange);
+    };
+  }, [switchTo]);
 
   const openGlobalHit = useCallback(
     async (hit: GlobalSearchHit) => {
@@ -1550,6 +1587,8 @@ export default function App() {
             <OutlineView
               key={session.id}
               store={session.store}
+              outlineId={session.id}
+              outlineTitle={title}
               commitRef={commitRef}
               focusRef={focusRef}
               reveal={pendingReveal?.outlineId === session.id ? pendingReveal : null}

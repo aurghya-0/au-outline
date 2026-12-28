@@ -43,6 +43,9 @@ the blob format reserves room for it; no app name beyond the repo name.
 | State in React | Tiny external store + `useSyncExternalStore`: `structureVersion` for the row list, `nodeVersion(id)` per row | Built into the store (no state library). Text edits bump one node only; structural changes bump the list | Redux/Zustand doc copies (payload size, re-render fan-out) |
 | Virtualized rows | `@tanstack/react-virtual` with dynamic measurement (auto-growing textarea) | Handles variable row heights, overscan, scroll-to-index out of the box | Hand-rolled variable-height windowing |
 | Editor | One focused `<textarea>` per outline (auto-grow, local buffer, commit after 300 ms idle / blur / action); other rows plain text | One place for caret/IME/clipboard logic; a typing burst becomes one splice commit and one undo step | contentEditable every row |
+| Node pages | Store zoom extended with `zoomChildrenOnly` (page root shown as title header; rows are its children at depth 0), hash routes `#/outline/{id}/node/{nodeId}`, breadcrumb/title header and browser history/popstate sync | Reuses the existing zoom/row-cache/keymap path; deep links, reload and back work; large nested lists focus on one subtree without ancestor indentation | Separate CRDT page documents (duplication/drift), in-memory-only zoom |
+| Math rendering | MathJax 3 (`mathjax-full` source modules, `liteAdaptor`, TeX→SVG, `html` package excluded + SVG sanitization), lazy dynamic import and cache | Self-contained offline SVG under the Tauri CSP with no network/font fetch; lazy chunk keeps startup unaffected | KaTeX/remote CDN (user asked MathJax; offline requirement) |
+| Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
 | Export dialog | `tauri-plugin-dialog` save dialog + `write_text_file`; browser fallback uses a Blob download | Native save path with filters; same button works in Playwright | Hard-coded Downloads path |
 | Styling | Plain CSS with custom properties, light/dark | No runtime cost | CSS-in-JS |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
@@ -394,13 +397,16 @@ outline open):
 
 - **Outline list** (sidebar): new / rename / delete outline, last opened restored.
 - **Tree editing**: bullets, text, collapse (triangle; collapsed state persists in doc),
-  zoom into any node (`Ctrl+[` / `Ctrl+]` or click bullet), indent, outdent, move,
-  delete with the semantics above, undo/redo.
+  open any node as its own page (`Ctrl+]` or click bullet) with breadcrumb/editable
+  title and hash deep links, go up a page (`Ctrl+[`), indent, outdent, move, delete
+  with the semantics above, undo/redo.
 - **Clipboard**: copy plain text / markdown of subtree, internal copy/paste of subtrees,
   multi-line paste → nodes.
 - **Search**: `Ctrl+F` in the open outline; results as filtered rows, Enter jumps to node.
 - **Sync**: Settings (server URL, token, "sync now"), status indicator in footer.
 - **Export**: Markdown, OPML, JSON.
+- **Math**: inline `$...$` / `\(...\)` and display `$$...$$` / `\[...\]` TeX rendered
+  with MathJax SVG on blurred rows and page titles (focused editing stays raw).
 - **Papercuts handled**: IME composition, caret column memory across rows, Home/End,
   focus restored to last node on reopen, dark/light theme, empty-outline hint (auto-
   focused; Enter creates the first row), Enter in the title moves into the outline,
@@ -495,7 +501,8 @@ Keymap:
 | Tab / Shift+Tab | Indent (as last child of previous sibling, expanding it) / outdent |
 | Alt+Shift+↑/↓ (Cmd+Shift on mac) | Move node up/down among siblings |
 | Ctrl/Cmd+Enter | Toggle collapse on current node |
-| Ctrl/Cmd+] / [ | Zoom in (to current node) / out one level |
+| Ctrl/Cmd+] / [ | Open the focused node as a page / go up one page |
+| `$...$` / `\(...\)`, `$$...$$` / `\[...\]` | Inline / display TeX math rendered on blur |
 | Ctrl/Cmd+Shift+Backspace | Delete node (`deleteForward`: clear text first if it has children) |
 | Backspace at caret 0 | Merge into previous expanded row, or clear text on the first row |
 | ↑ / ↓ | Move between rows at the remembered column; native within multi-line text |
@@ -596,11 +603,15 @@ src/
     oauth.ts(+test)        GitHub device-flow start/poll/revoke client
     stateStorage.ts        IpcSyncStateStore (outline_sync_read/write commands)
   openUrl.ts               safe http/https/mailto opener (Tauri open_url or window.open)
+  routing.ts(+test)         hash routes for outline and node pages (#/outline/{id}/node/{nodeId})
+  mathjax.ts, mathjaxEngine.ts(+test) lazy MathJax TeX-to-SVG renderer, cache and sanitization
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
     Sidebar.tsx            outline list, new/select/delete
-    OutlineView.tsx        virtualized rows, focus/keymap, clipboard, zoom, search bar/results, rich text/token clicks, multi-row selection, drag-drop, status buttons, reminder scan, empty state
-    RichText.tsx           inline markdown + semantic highlight renderer, safe links, editable token pills
+    OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/token clicks, multi-row selection, drag-drop, status buttons, reminder scan, empty state
+    NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering, page-level keyboard shortcuts
+    MathJax.tsx            lazy inline/display MathJax SVG component
+    RichText.tsx           inline markdown + semantic highlight + math renderer, safe links, editable token pills
     StatusButton.tsx       structured status cycle control
     TokenEditor.tsx        date/time/reminder click-to-edit dialog
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
@@ -618,6 +629,7 @@ tests/e2e/workflows.spec.ts    multi-outline reload/delete/switch/search/paste/m
 tests/e2e/interactions.spec.ts editing edge cases, rapid switches, multiline, zoom deletion, subtree paste
 tests/e2e/guardrails.spec.ts   invalid sync URL, synced-outline deletion, narrow layout, title+switch
 tests/e2e/m6.spec.ts       inline markdown/rich text + raw focus, structured status/search, multi-row bulk ops, drag-drop, Markdown/OPML import, token editor, reminder toast
+tests/e2e/math.spec.ts     inline/display MathJax rendering on blurred rows, raw focused TeX
 tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlinks/tags, history preview/restore
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts local HTTP wrapper around the real Worker handler + in-memory R2 fake (Playwright + Tauri smoke)
@@ -1095,7 +1107,11 @@ MCP server is local stdio only.
   MCP server write-tool annotations, writes_disabled→opt-in flow, conflict, batch
   dry-run/idempotency/history restore, create/rename/delete tools, resource updated
   notifications with subscription.
-- **E2E (Playwright vs Vite, 53 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **Post-M10 additions (Vitest, 33 files / 248 tests)** — hash route parsing and
+  round-trips; inline/display TeX parsing, currency/escaped-dollar handling and semantic
+  suppression inside math; MathJax TeX-to-SVG conversion and unsafe output stripping;
+  children-only page flatten and store row-cache patches (collapse/insert/remove).
+- **E2E (Playwright vs Vite, 57 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1107,7 +1123,9 @@ MCP server is local stdio only.
   while editing continues, IME composition commit/persist for Japanese/Chinese/Korean
   via CDP, accessible button names + Settings focus trap/restore; theme switch
   overrides a dark OS preference, persists across reload and toggles back
-  (font-independent row click in the highlighting spec). Workflows/interactions/
+  (font-independent row click in the highlighting spec); MathJax inline/display SVG
+  rendering on blurred rows and page titles with raw focused TeX; node pages with
+  breadcrumb/title editing, deep-link reload and browser back. Workflows/interactions/
   guardrails specs add: immediate reload persistence, empty-state Enter, title Enter,
   empty-indent Enter, multi-outline switch/delete/rename/rapid switch, search across
   switches and pending edits, paste/trailing newlines/empty-row subtree fill + undo,

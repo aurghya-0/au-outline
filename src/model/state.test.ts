@@ -140,6 +140,16 @@ describe("flattenRows", () => {
     expect(flattenRows(s, { zoomRoot: "missing" })).toEqual([]);
   });
 
+  it("emits a node page's children at depth zero", () => {
+    const s = build(base);
+    expect(ids(flattenRows(s, { zoomRoot: "r1", omitZoomRoot: true }))).toEqual([
+      "c1:0",
+      "g1:1",
+      "c2:0",
+    ]);
+    expect(flattenRows(s, { zoomRoot: "missing", omitZoomRoot: true })).toEqual([]);
+  });
+
   it("finds the previous row in expanded order", () => {
     const s = build(base);
     expect(previousExpandedRow(s, "r2")).toBe("c2");

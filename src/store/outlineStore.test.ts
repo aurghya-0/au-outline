@@ -490,4 +490,38 @@ describe("OutlineStore editing", () => {
     s.setZoom("missing");
     expect(s.zoomRootId).toBe(a);
   });
+
+  it("supports children-only node pages with cached row patches", () => {
+    const s = OutlineStore.create();
+    const root = s.insertNode({ parentId: null, text: "Root" })!;
+    const c1 = s.insertNode({ parentId: root, text: "C1" })!;
+    const g = s.insertNode({ parentId: c1, text: "G" })!;
+    const c2 = s.insertNode({ parentId: root, text: "C2" })!;
+    s.setZoom(root, true);
+    expect(s.rows().map((r) => [r.id, r.depth])).toEqual([
+      [c1, 0],
+      [g, 1],
+      [c2, 0],
+    ]);
+    // Collapsing the page root in the outline does not hide its page children.
+    s.toggleCollapse(root);
+    expect(s.rows().map((r) => r.id)).toEqual([c1, g, c2]);
+    const c2a = s.insertNode({ parentId: c2, text: "C2a" })!;
+    expect(s.rows().map((r) => [r.id, r.depth])).toEqual([
+      [c1, 0],
+      [g, 1],
+      [c2, 0],
+      [c2a, 1],
+    ]);
+    s.removeNode(c2);
+    expect(s.rows().map((r) => r.id)).toEqual([c1, g, c2a]);
+    s.toggleCollapse(root);
+    s.setZoom(null);
+    expect(s.rows().map((r) => [r.id, r.depth])).toEqual([
+      [root, 0],
+      [c1, 1],
+      [g, 2],
+      [c2a, 1],
+    ]);
+  });
 });

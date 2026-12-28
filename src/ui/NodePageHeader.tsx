@@ -1,0 +1,190 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { KeyboardEvent } from "react";
+import type { NodeId } from "../model/types";
+import type { OutlineStore } from "../store/outlineStore";
+import { RichText } from "./RichText";
+import { StatusButton } from "./StatusButton";
+
+interface NodePageHeaderProps {
+  store: OutlineStore;
+  rootId: NodeId;
+  outlineTitle: string;
+  onNavigate: (nodeId: NodeId | null) => void;
+  onEnter: () => void;
+  onZoomOut: () => void;
+  onDeleteRoot: () => void;
+  onCycleStatus: (id: NodeId) => void;
+}
+
+export function NodePageHeader({
+  store,
+  rootId,
+  outlineTitle,
+  onNavigate,
+  onEnter,
+  onZoomOut,
+  onDeleteRoot,
+  onCycleStatus,
+}: NodePageHeaderProps) {
+  const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
+  useSyncExternalStore(subscribe, () => store.revision());
+  const ancestors: Array<{ id: NodeId; text: string }> = [];
+  let cur = store.state.liveNode(rootId) ? store.liveParentOf(store.state.nodes.get(rootId)!) : null;
+  const seen = new Set<NodeId>();
+  while (cur !== null && !seen.has(cur)) {
+    seen.add(cur);
+    ancestors.unshift({ id: cur, text: store.getText(cur) });
+    const parent = store.state.liveNode(cur);
+    cur = parent ? store.liveParentOf(parent) : null;
+  }
+
+  return (
+    <div className="node-page-header">
+      <nav className="node-breadcrumb" aria-label="Breadcrumb">
+        <button type="button" title="Back to outline" onClick={() => onNavigate(null)}>
+          {outlineTitle || "Outline"}
+        </button>
+        {ancestors.map((ancestor) => (
+          <Fragment key={ancestor.id}>
+            <span className="node-breadcrumb-sep" aria-hidden="true">
+              /
+            </span>
+            <button type="button" onClick={() => onNavigate(ancestor.id)}>
+              {ancestor.text || "(untitled)"}
+            </button>
+          </Fragment>
+        ))}
+      </nav>
+      <div className="node-page-title-row">
+        <StatusButton store={store} id={rootId} onCycle={onCycleStatus} />
+        <NodePageTitle
+          store={store}
+          id={rootId}
+          onEnter={onEnter}
+          onZoomOut={onZoomOut}
+          onDeleteRoot={onDeleteRoot}
+        />
+      </div>
+    </div>
+  );
+}
+
+function NodePageTitle({
+  store,
+  id,
+  onEnter,
+  onZoomOut,
+  onDeleteRoot,
+}: {
+  store: OutlineStore;
+  id: NodeId;
+  onEnter: () => void;
+  onZoomOut: () => void;
+  onDeleteRoot: () => void;
+}) {
+  const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
+  const text = useSyncExternalStore(subscribe, () => store.getText(id));
+  const [value, setValue] = useState(text);
+  const [editing, setEditing] = useState(true);
+  const valueRef = useRef(value);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const autoGrow = useCallback(() => {
+    const el = taRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, []);
+
+  useEffect(() => {
+    if (text === valueRef.current) return;
+    valueRef.current = text;
+    setValue(text);
+  }, [text]);
+
+  useLayoutEffect(() => {
+    autoGrow();
+  }, [value, autoGrow]);
+
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const el = taRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const pos = valueRef.current.length;
+    el.setSelectionRange(pos, pos);
+  }, [id, editing]);
+
+  const onShortcut = (e: KeyboardEvent<HTMLElement>) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.shiftKey && e.key === "[") {
+      e.preventDefault();
+      onZoomOut();
+      return true;
+    }
+    if (mod && e.shiftKey && e.key === "Backspace") {
+      e.preventDefault();
+      onDeleteRoot();
+      return true;
+    }
+    return false;
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (onShortcut(e)) return;
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      onEnter();
+    }
+  };
+
+  if (!editing) {
+    return (
+      <div
+        className="node-page-title-display"
+        role="button"
+        tabIndex={0}
+        aria-label={`Edit page title: ${text || "untitled"}`}
+        onMouseDown={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (target?.closest("a, button, .tok-clickable")) return;
+          e.preventDefault();
+          setEditing(true);
+        }}
+        onKeyDown={(e) => {
+          if (onShortcut(e)) return;
+          if (e.key === "Enter") {
+            e.preventDefault();
+            setEditing(true);
+          }
+        }}
+      >
+        {text ? (
+          <RichText text={text} />
+        ) : (
+          <span className="node-page-title-placeholder">Untitled node</span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <textarea
+      ref={taRef}
+      className="node-page-title-input"
+      aria-label="Page title"
+      rows={1}
+      spellCheck
+      placeholder="Untitled node"
+      value={value}
+      onChange={(e) => {
+        const next = e.target.value;
+        valueRef.current = next;
+        setValue(next);
+        if (store.state.isLive(id)) store.setText(id, next);
+      }}
+      onBlur={() => setEditing(false)}
+      onKeyDown={onKeyDown}
+    />
+  );
+}

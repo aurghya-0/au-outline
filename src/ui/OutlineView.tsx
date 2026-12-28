@@ -11,9 +11,11 @@ import {
   nextReminderDue,
 } from "../remindersScheduler";
 import type { ScheduledReminder } from "../remindersScheduler";
+import { nodeHash, outlineHash, parseRoute } from "../routing";
 import { OutlineSearch } from "../search/search";
 import type { SearchHit } from "../search/search";
 import type { OutlineStore } from "../store/outlineStore";
+import { NodePageHeader } from "./NodePageHeader";
 import { RichText } from "./RichText";
 import type { MirrorTarget, RichTokenClick } from "./RichText";
 import { RowEditor } from "./RowEditor";
@@ -30,6 +32,8 @@ export interface OutlineRevealTarget {
 
 interface OutlineViewProps {
   store: OutlineStore;
+  outlineId: string;
+  outlineTitle: string;
   /** Set on mount so App can commit the active row buffer synchronously on close. */
   commitRef?: MutableRefObject<(() => void) | null>;
   /** Set on mount so App can move focus from the title into the outline. */
@@ -101,6 +105,8 @@ function RowText({
 
 export function OutlineView({
   store,
+  outlineId,
+  outlineTitle,
   commitRef,
   focusRef,
   reveal,
@@ -147,6 +153,7 @@ export function OutlineView({
   const selectedIdsRef = useRef<NodeId[]>(selectedIds);
   selectedIdsRef.current = selectedIds;
   const selectedSet = new Set(selectedIds);
+  const pageMode = store.zoomRootId !== null && store.zoomChildrenOnly;
   const rowCount = rows.length;
   const showingSearch = searchOpen && searchQuery.trim() !== "" && searchSearched;
   const itemCount = showingSearch ? searchResults.length : rows.length;
@@ -170,9 +177,20 @@ export function OutlineView({
     };
   }, [commitRef, store]);
 
+  const syncHash = useCallback(
+    (nodeId: NodeId | null, mode: "push" | "replace" = "push") => {
+      if (!outlineId) return;
+      const hash = nodeId ? nodeHash(outlineId, nodeId) : outlineHash(outlineId);
+      if (window.location.hash === hash) return;
+      if (mode === "replace") window.history.replaceState(null, "", hash);
+      else window.history.pushState(null, "", hash);
+    },
+    [outlineId],
+  );
+
   useEffect(() => {
-    if (rowCount === 0 && !searchOpen) emptyRef.current?.focus();
-  }, [rowCount, searchOpen, structVersion, store]);
+    if (rowCount === 0 && !searchOpen && !pageMode) emptyRef.current?.focus();
+  }, [rowCount, searchOpen, pageMode, structVersion, store, emptyRef]);
 
   useEffect(() => {
     const index = new OutlineSearch(store);
@@ -263,11 +281,12 @@ export function OutlineView({
       setSearchSearched(false);
       setSearchActive(0);
       if (!store.revealNode(hit.id)) return;
+      syncHash(store.zoomRootId !== null && store.zoomChildrenOnly ? store.zoomRootId : null, "replace");
       focusedIdRef.current = hit.id;
       caretRef.current = { id: hit.id, offset: hit.matchIndex };
       setFocusedId(hit.id);
     },
-    [store],
+    [store, syncHash],
   );
 
   const handleSearchKeyDown = useCallback(
@@ -375,13 +394,56 @@ export function OutlineView({
     [clearSelection],
   );
 
+  const navigatePage = useCallback(
+    (nodeId: NodeId | null, focusId?: NodeId, mode: "push" | "replace" = "push") => {
+      apiRef.current?.commit();
+      const liveId = nodeId !== null && store.state.isLive(nodeId) ? nodeId : null;
+      store.setZoom(liveId, liveId !== null);
+      clearSelection();
+      if (focusId && store.rows().some((row) => row.id === focusId)) {
+        focusNode(focusId, { offset: store.getText(focusId).length });
+      } else {
+        focusedIdRef.current = null;
+        setFocusedId(null);
+      }
+      syncHash(liveId, mode);
+    },
+    [clearSelection, focusNode, store, syncHash],
+  );
+
+  useEffect(() => {
+    const applyRoute = () => {
+      const route = parseRoute(window.location.hash);
+      if (!route || route.outlineId !== outlineId) return;
+      if (route.nodeId) {
+        if (store.state.isLive(route.nodeId)) {
+          if (store.zoomRootId !== route.nodeId || !store.zoomChildrenOnly) {
+            focusedIdRef.current = null;
+            setFocusedId(null);
+            store.setZoom(route.nodeId, true);
+          }
+        } else {
+          store.setZoom(null);
+          syncHash(null, "replace");
+        }
+      } else if (store.zoomRootId !== null || store.zoomChildrenOnly) {
+        store.setZoom(null);
+      }
+    };
+    applyRoute();
+    window.addEventListener("popstate", applyRoute);
+    window.addEventListener("hashchange", applyRoute);
+    return () => {
+      window.removeEventListener("popstate", applyRoute);
+      window.removeEventListener("hashchange", applyRoute);
+    };
+  }, [outlineId, store, syncHash]);
+
   const zoomInto = useCallback(
     (id: NodeId) => {
-      apiRef.current?.commit();
-      store.setZoom(id);
-      focusNode(id, { offset: store.getText(id).length });
+      navigatePage(id);
     },
-    [store, focusNode],
+    [navigatePage],
   );
 
   const openMirror = useCallback(
@@ -389,9 +451,10 @@ export function OutlineView({
       if (!store.state.isLive(id)) return;
       apiRef.current?.commit();
       store.revealNode(id);
+      syncHash(store.zoomRootId !== null && store.zoomChildrenOnly ? store.zoomRootId : null, "replace");
       focusNode(id, { offset: store.getText(id).length });
     },
-    [store, focusNode],
+    [store, focusNode, syncHash],
   );
 
   const resolveMirror = useCallback(
@@ -405,10 +468,11 @@ export function OutlineView({
     if (store.state.isLive(reveal.nodeId)) {
       apiRef.current?.commit();
       store.revealNode(reveal.nodeId);
+      syncHash(store.zoomRootId !== null && store.zoomChildrenOnly ? store.zoomRootId : null, "replace");
       focusNode(reveal.nodeId, { offset: reveal.offset });
     }
     onRevealHandled?.();
-  }, [focusNode, onRevealHandled, reveal, store]);
+  }, [focusNode, onRevealHandled, reveal, store, syncHash]);
 
   useEffect(() => {
     if (focusedId === null || !store.state.isLive(focusedId)) {
@@ -450,15 +514,13 @@ export function OutlineView({
   }, [focusedId, store, structVersion]);
 
   const zoomOut = useCallback(() => {
-    apiRef.current?.commit();
     const z = store.zoomRootId;
     if (z === null) return;
-    const node = store.state.nodes.get(z);
-    const parentId =
-      node && node.parentId !== null && store.state.isLive(node.parentId) ? node.parentId : null;
-    store.setZoom(parentId);
-    focusNode(parentId ?? z, { offset: store.getText(parentId ?? z).length });
-  }, [store, focusNode]);
+    const node = store.state.liveNode(z);
+    const parentId = node ? store.liveParentOf(node) : null;
+    if (parentId !== null) navigatePage(parentId);
+    else navigatePage(null, z);
+  }, [store, navigatePage]);
 
   useEffect(() => {
     if (!focusRef) return;
@@ -481,6 +543,21 @@ export function OutlineView({
       if (focusRef.current === focusOutline) focusRef.current = null;
     };
   }, [focusRef, store, focusNode]);
+
+  const focusPageChildren = useCallback(() => {
+    const first = store.rows()[0];
+    if (first) focusNode(first.id, { offset: store.getText(first.id).length });
+    else emptyRef.current?.focus();
+  }, [store, focusNode]);
+
+  const deletePageRoot = useCallback(() => {
+    const id = store.zoomRootId;
+    if (id === null) return;
+    const node = store.state.liveNode(id);
+    const parentId = node ? store.liveParentOf(node) : null;
+    if (!store.deleteForward(id)) return;
+    if (!store.state.isLive(id)) navigatePage(null, parentId ?? undefined);
+  }, [store, navigatePage]);
 
   const deleteNodeFocused = useCallback(
     (id: NodeId) => {
@@ -810,10 +887,11 @@ export function OutlineView({
     if (idx >= 0) virtualizer.scrollToIndex(idx, { align: "auto" });
   }, [focusedId, structVersion, store, virtualizer]);
 
-  // Drop a dead zoom root and refocus when the focused row disappears.
+  // Drop a dead page root and recover focus when the focused row disappears.
   useEffect(() => {
     if (store.zoomRootId !== null && !store.state.isLive(store.zoomRootId)) {
       store.setZoom(null);
+      syncHash(null, "replace");
       return;
     }
     const currentRows = store.rows();
@@ -824,15 +902,18 @@ export function OutlineView({
       }
       return;
     }
+    const isPage = store.zoomRootId !== null && store.zoomChildrenOnly;
+    if (isPage && focusedId === null) return;
     if (focusedId === null || !currentRows.some((r) => r.id === focusedId)) {
       const target = currentRows[0];
       focusNode(target.id, { offset: store.getText(target.id).length });
     }
-  }, [structVersion, focusedId, store, focusNode]);
+  }, [structVersion, focusedId, store, focusNode, syncHash]);
 
   const createFirstNode = () => {
     if (store.zoomRootId !== null && !store.state.isLive(store.zoomRootId)) store.setZoom(null);
-    const id = store.insertNode({ parentId: null, text: "" });
+    const parentId = store.zoomRootId !== null && store.zoomChildrenOnly ? store.zoomRootId : null;
+    const id = store.insertNode({ parentId, text: "" });
     if (id) focusNode(id, { offset: 0 });
   };
 
@@ -844,6 +925,19 @@ export function OutlineView({
 
   return (
     <div className="outline-view">
+      {pageMode && store.zoomRootId !== null && (
+        <NodePageHeader
+          key={store.zoomRootId}
+          store={store}
+          rootId={store.zoomRootId}
+          outlineTitle={outlineTitle}
+          onNavigate={(id) => navigatePage(id)}
+          onEnter={focusPageChildren}
+          onZoomOut={zoomOut}
+          onDeleteRoot={deletePageRoot}
+          onCycleStatus={cycleStatus}
+        />
+      )}
       {searchOpen && (
         <div className="search-bar" role="search" aria-label="Search">
           <input
@@ -907,16 +1001,6 @@ export function OutlineView({
           )}
         </div>
       )}
-      {store.zoomRootId !== null && (
-        <div className="zoom-bar">
-          <span className="zoom-label">
-            Zoomed: {store.getText(store.zoomRootId) || "(empty)"}
-          </span>
-          <button type="button" onClick={zoomOut}>
-            Zoom out (Ctrl+[)
-          </button>
-        </div>
-      )}
       {showingSearch && searchResults.length === 0 ? (
         <p className="search-empty">No matches for “{searchQuery.trim()}”</p>
       ) : rows.length === 0 && !showingSearch ? (
@@ -936,8 +1020,12 @@ export function OutlineView({
             }
           }}
         >
-          <p>Empty outline</p>
-          <p className="hint">Click here or press Enter to add the first item</p>
+          <p>{pageMode ? "No child items" : "Empty outline"}</p>
+          <p className="hint">
+            {pageMode
+              ? "Click here or press Enter to add the first child"
+              : "Click here or press Enter to add the first item"}
+          </p>
         </div>
       ) : (
         <div ref={viewportRef} className="outline-scroll">
@@ -1039,8 +1127,8 @@ export function OutlineView({
                     <button
                       type="button"
                       className="bullet"
-                      aria-label="Zoom into item"
-                      title="Zoom in"
+                      aria-label="Open node page"
+                      title="Open node page"
                       onClick={() => zoomInto(row.id)}
                     >
                       •

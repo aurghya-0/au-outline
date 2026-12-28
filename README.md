@@ -30,9 +30,11 @@
 | ⚡ | **Fast by construction** | Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows, incremental row cache — 100k nodes load in ≤ 1.5 s |
 | 🗂️ | **Multiple outlines** | Stored locally with crash-safe append logs and compacted snapshots |
 | ☁️ | **Optional sync** | Cloudflare Worker + R2 bucket (single personal token, device shards + snapshots) — off by default |
-| 🌳 | **Outline power tools** | Multi-row selection + bulk operations, drag-and-drop reorder, subtree copy/cut/paste, zoom, search, undo/redo, Markdown / OPML / JSON export |
+| 🌳 | **Outline power tools** | Multi-row selection + bulk operations, drag-and-drop reorder, subtree copy/cut/paste, node pages, search, undo/redo, Markdown / OPML / JSON export |
+| 📄 | **Node pages** | Open any node as its own page (bullet click or `Ctrl/Cmd+]`) with breadcrumb navigation, editable page title, deep-link hash URL, reload and back/forward support |
 | 🔎 | **Organization** | Cross-outline search (`Ctrl/Cmd+Shift+F`) with titles/breadcrumbs, inline `#tags` (`tag:` filter), node mirrors `((id|alias))`, backlinks/tag chips, local history checkpoints with preview/restore |
 | 🎨 | **Simple rich text** | Inline Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, safe `[text](url)` links) rendered on non-focused rows; the focused row stays raw text |
+| 🧮 | **MathJax math** | Inline `$...$` / `\(...\)` and display `$$...$$` / `\[...\]` TeX rendered to SVG on non-focused rows and page titles; MathJax loads lazily only when math appears |
 | ✅ | **Structured todo status** | `none → todo → doing → done`, stored in its own CRDT map |
 | 🔖 | **Inline semantic highlighting** | Dates, times, statuses (`todo` / `doing` / `done`) and `!` reminders, click-to-edit date/time pills, recurring `daily` / `weekly` reminders (`xN` for finite), and structured search (`status:todo`, `has:reminder`, `due:today`) |
 | 📥 | **Markdown / OPML import** | As a new outline or appended at root, plus Markdown / OPML / JSON export |
@@ -111,7 +113,9 @@ cargo test
 | `Alt+Shift+↑/↓` over a range | Bulk move selected rows |
 | Drag the `⠿` handle | Move a row or selected range before / after / inside another row |
 | Click a date/time/reminder pill | Edit it in the date/time dialog |
-| `Ctrl/Cmd+]` / `Ctrl/Cmd+[` | Zoom into row / zoom out |
+| `Ctrl/Cmd+]` / `Ctrl/Cmd+[` | Open the focused row as its own page / go up one page |
+| `$...$` / `\(...\)` | Inline TeX math (rendered with MathJax on blur) |
+| `$$...$$` / `\[...\]` | Display TeX math (rendered with MathJax on blur) |
 | `Ctrl/Cmd+Shift+Backspace` | Delete row (clears text first when it has children); over a range deletes selected subtrees |
 | `Backspace` at row start | Merge into previous expanded row, or clear first row |
 | `↑` / `↓` | Move between rows with column memory; native inside multi-line rows |
@@ -125,7 +129,7 @@ cargo test
 | Topbar **History** | View local checkpoints, preview and restore one (restore is a new undoable version) |
 | `F1` | Shortcut help |
 
-> 💡 Click a triangle to collapse/expand; click a bullet to zoom into that row. Inline markdown and semantic highlighting are presentational over plain text — the focused row always shows the source; no formatted-span CRDT is stored. Reminder chips fire an in-app toast while the app is open; markdown links open through the validated external opener.
+> 💡 Click a triangle to collapse/expand; click a bullet to open that node as its own page. Inline markdown, math, and semantic highlighting are presentational over plain text — the focused row always shows the source; no formatted-span CRDT is stored. Reminder chips fire an in-app toast while the app is open; markdown links open through the validated external opener.
 >
 > 📥 Import Markdown or OPML from the topbar **Import…** menu: choose *Markdown/OPML as new outline* or *Append to open outline*. Files are capped at 5 MB / 100k nodes / depth 200.
 

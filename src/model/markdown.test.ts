@@ -68,4 +68,21 @@ describe("inline markdown rich text", () => {
     const segs = parseInlineMarkdown(text);
     expect(segs.map((s) => s.text).join("")).toBe("<img src=x onerror=alert(1)> safe");
   });
+
+  it("parses inline and display math without touching markdown inside it", () => {
+    const text = "Energy $E = mc^2$ and \\(x_1 * y\\) then $$\\frac{a}{b}$$";
+    const segs = parseInlineMarkdown(text);
+    const math = segs.filter((s) => s.math != null);
+    expect(math.map((s) => s.math)).toEqual(["E = mc^2", "x_1 * y", "\\frac{a}{b}"]);
+    expect(math.map((s) => s.mathDisplay)).toEqual([false, false, true]);
+    expect(segs.map((s) => s.text).join("")).toBe(text);
+    expect(segs.some((s) => s.italic || s.bold)).toBe(false);
+  });
+
+  it("leaves currency and escaped dollars literal", () => {
+    expect(parseInlineMarkdown("$5 and $10").map((s) => s.text).join("")).toBe("$5 and $10");
+    expect(parseInlineMarkdown("$ x $").map((s) => s.text).join("")).toBe("$ x $");
+    expect(parseInlineMarkdown("cost \\$5").map((s) => s.text).join("")).toBe("cost $5");
+    expect(parseInlineMarkdown("$5 and $10").every((s) => s.math == null)).toBe(true);
+  });
 });

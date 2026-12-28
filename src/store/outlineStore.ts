@@ -68,6 +68,8 @@ export class OutlineStore {
   #structureVersion = 0;
   #patchMode = false;
   zoomRootId: NodeId | null = null;
+  /** Node page mode: rows are the children of zoomRootId (root shown as page title). */
+  zoomChildrenOnly = false;
 
   private constructor(doc: LoroDoc) {
     this.doc = doc;
@@ -208,16 +210,22 @@ export class OutlineStore {
   rows(): Row[] {
     if (this.#rows === null) {
       const flags: FlattenFlags = {};
-      this.#rows = flattenRows(this.state, { zoomRoot: this.zoomRootId, flags });
+      this.#rows = flattenRows(this.state, {
+        zoomRoot: this.zoomRootId,
+        omitZoomRoot: this.zoomChildrenOnly,
+        flags,
+      });
       this.#anomaly = flags.anomaly === true;
     }
     return this.#rows;
   }
 
-  setZoom(id: NodeId | null): void {
+  setZoom(id: NodeId | null, childrenOnly = false): void {
     if (id !== null && !this.state.isLive(id)) return;
-    if (this.zoomRootId === id) return;
+    const nextChildrenOnly = id !== null && childrenOnly;
+    if (this.zoomRootId === id && this.zoomChildrenOnly === nextChildrenOnly) return;
     this.zoomRootId = id;
+    this.zoomChildrenOnly = nextChildrenOnly;
     this.#rows = null;
     this.#anomaly = false;
     this.#bumpStructure();
@@ -230,9 +238,13 @@ export class OutlineStore {
     let nodeChanges = false;
     const zoomChanged =
       this.zoomRootId !== null &&
-      this.zoomRootId !== id &&
-      !this.#isAncestorOf(this.zoomRootId, id);
-    if (zoomChanged) this.zoomRootId = null;
+      (this.zoomRootId === id
+        ? this.zoomChildrenOnly
+        : !this.#isAncestorOf(this.zoomRootId, id));
+    if (zoomChanged) {
+      this.zoomRootId = null;
+      this.zoomChildrenOnly = false;
+    }
     const seen = new Set<NodeId>();
     let cur = this.liveParentOf(this.state.nodes.get(id)!);
     while (cur !== null && !seen.has(cur)) {
@@ -1098,8 +1110,12 @@ export class OutlineStore {
     while (cur !== null) {
       const n = this.state.liveNode(cur);
       if (!n) return null;
-      if (!first && n.collapsed) return null;
-      if (this.zoomRootId !== null && cur === this.zoomRootId) return depth;
+      const atZoomRoot = this.zoomRootId !== null && cur === this.zoomRootId;
+      if (!first && n.collapsed && !(this.zoomChildrenOnly && atZoomRoot)) return null;
+      if (atZoomRoot) {
+        if (this.zoomChildrenOnly) return id === this.zoomRootId ? null : depth - 1;
+        return depth;
+      }
       cur = n.parentId;
       first = false;
       if (cur !== null) depth++;
