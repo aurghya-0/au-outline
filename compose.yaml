@@ -27,7 +27,7 @@ services:
       AU_OUTLINE_QUOTA_BYTES: ${AU_OUTLINE_QUOTA_BYTES:-1073741824}
       AU_OUTLINE_TOMBSTONE_DAYS: ${AU_OUTLINE_TOMBSTONE_DAYS:-30}
     volumes:
-      - blob-data:/data/blobs
+      - blob-data:/data
     ports:
       - "127.0.0.1:${APP_PORT:-8787}:8787"
     restart: unless-stopped

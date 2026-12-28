@@ -1,6 +1,6 @@
 FROM node:22-bookworm-slim AS web
 WORKDIR /build
-RUN corepack enable && corepack prepare pnpm@12.29.0 --activate
+RUN npm install -g pnpm@12.29.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .

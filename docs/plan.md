@@ -455,7 +455,7 @@ and works offline when the server is unreachable.
 - **Blobs outside Postgres:** update frames and snapshots live under
   `AU_OUTLINE_DATA_DIR/blobs` (default `/data/blobs`) as immutable files, written
   temp → fsync → rename (content-addressed by SHA-256 where useful). Postgres stores
-  paths, hashes and sizes. Keeping 2 MB update frames and 20 MB snapshots out of
+  paths, hashes and sizes. Keeping 8 MiB update frames and 20 MiB snapshots out of
   `bytea` avoids WAL/backup bloat; an S3-compatible blob adapter can replace the
   directory later.
 - **Why Postgres, not SQLite/Mongo:** Postgres gives transactional cursor assignment,
@@ -477,7 +477,7 @@ Docker layout (files at repo root; schema/migrations under `sync-server/`):
 | `Dockerfile` | Multi-stage: pnpm builds `dist-web`; Bun builds/bundles `sync-server` (`bun build --compile` preferred, bundle + Bun runtime fallback); runtime is non-root, contains binary/server, SPA, migrations, `/data` volume, `EXPOSE 8787`, `HEALTHCHECK` via `au-outline-sync healthcheck /api/health` |
 | `.dockerignore` | Excludes `node_modules`, `dist`, `.git`, `.omp`, `src-tauri/target`, `test-results`, `data` and local artifacts |
 | `compose.yaml` `db` | `postgres:17-alpine`, `pg-data:/var/lib/postgresql/data`, `pg_isready` healthcheck, `POSTGRES_*` from `.env`; no published port |
-| `compose.yaml` `app` | Builds the image; `depends_on: db: service_healthy`; `DATABASE_URL`, `AU_OUTLINE_DATA_DIR=/data`, `AU_OUTLINE_PUBLIC_URL`; `blob-data:/data/blobs`; app port bound to loopback `127.0.0.1:8787` for local/behind-host-proxy use |
+| `compose.yaml` `app` | Builds the image; `depends_on: db: service_healthy`; `DATABASE_URL`, `AU_OUTLINE_DATA_DIR=/data`, `AU_OUTLINE_PUBLIC_URL`; `blob-data:/data`; app port bound to loopback `127.0.0.1:8787` for local/behind-host-proxy use |
 | `compose.yaml` `caddy` (profile `proxy`) | Optional `caddy:2` terminating TLS and reverse-proxying `app:8787`; `deploy/Caddyfile` + `caddy-data`/`caddy-config` volumes; ports 80/443 |
 | `.env.example` | `POSTGRES_PASSWORD`, `AU_OUTLINE_PUBLIC_URL`, `AU_OUTLINE_DOMAIN`, optional `AU_OUTLINE_QUOTA_BYTES`, `AU_OUTLINE_MAX_UPDATE_BYTES`, `AU_OUTLINE_MAX_SNAPSHOT_BYTES`, `AU_OUTLINE_TOMBSTONE_DAYS`; no secrets baked into the image |
 
@@ -506,7 +506,7 @@ when E2E is enabled).
 | Endpoint | Behavior |
 |---|---|
 | `GET /api/outlines` | List `{id, cursor, updatedAt, deletedAt?}` for the authenticated user. No object-key listing; titles stay inside the CRDT document. |
-| `PUT /api/outlines/:id/updates/:deviceId/:seq` | Upload one framed Loro update (≤ 2 MB default). Idempotent on `(deviceId, seq)` with same hash; same seq + different hash → `409`. Server assigns the next cursor and returns it. |
+| `PUT /api/outlines/:id/updates/:deviceId/:seq` | Upload one framed Loro update (≤ 8 MiB default; covers 5 MB imports/pastes). Idempotent on `(deviceId, seq)` with same hash; same seq + different hash → `409`. Server assigns the next cursor and returns it. |
 | `GET /api/outlines/:id/changes?since=C` | Return current cursor, latest snapshot metadata if `snapshot.coversCursor > C`, and updates after the snapshot/cursor (cursor-ordered, bounded page). Binary payloads fetched/stored raw. |
 | `PUT /api/outlines/:id/snapshot` | Upload a client snapshot with `coversCursor` (≤ 20 MB). Accept only monotonically newer snapshots; after durable blob write, update the pointer and prune updates `cursor <= coversCursor` in one transaction. Never prune without a committed snapshot; optional retention grace before deleting blobs. |
 | `DELETE /api/outlines/:id` | Write a tombstone (rows + blobs purged after retention); outline list exposes tombstones so other devices hide/trash the local copy instead of resurrecting it. |

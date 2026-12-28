@@ -10,7 +10,7 @@ export interface ServerConfig {
 
 export const DEFAULT_CONFIG: ServerConfig = {
   publicUrl: null,
-  updateMaxBytes: 2 * 1024 * 1024,
+  updateMaxBytes: 8 * 1024 * 1024,
   snapshotMaxBytes: 20 * 1024 * 1024,
   quotaBytes: 1024 * 1024 * 1024,
   tombstoneRetentionMs: 30 * 24 * 60 * 60 * 1000,
