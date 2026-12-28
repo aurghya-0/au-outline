@@ -97,68 +97,37 @@ components:
 ---
 # Design System: au-outline
 
-<!-- impeccable:design-schema 1 -->
+<!-- impeccable:design-map -->
+Map: src/styles.css
+Full: .impeccable/design-full.md (read a section when you need its detail)
 
-## Mode
 ## Overview
 
-Operate — a desktop writing tool; familiarity, legibility and speed outrank ornament.
 **Creative North Star: "The Reference-Setting Ruled Page"**
 
-## Direction
 A quiet desk under a lamp: paper, ink and one accent for action, checkboxes and focus brackets. Outlines are typeset pages with a 920px hairline rail, 1px accent focus brackets, tracked sans chrome and serif writing; light/dark × blue/grey/red/purple are conditions of the same desk (red default).
 
-**Reference-setting ruled page.** A quiet study desk under a lamp: paper, ink, and one rubric accent reserved for the active mark, checkboxes and focus brackets. The outline is treated like a typeset reference page rather than a generic list: a continuous hairline margin rail runs down the writing column, row focus is a pair of 1px accent brackets, and chrome is set in small, tracked sans capitals while the writing itself is a serif text face. Light and dark are two lighting conditions of the same desk, not a generic light/dark inversion; four tonal families (blue, grey, red, purple) tint that desk.
-## Palettes
 - Paper ground, ink type, one accent for state/action.
 - 1px rules and square brackets; no cards or ambient shadows.
 - Serif writing vs tracked UI sans; mono for code, math, counts and keys.
 - Four palettes × light/dark ≥4.5:1 (min 5.10:1).
 
-Four coordinated color families, each rendered in light and dark modes (`data-palette` + `data-theme`). Red is the default and the original bone/ink/vermilion desk. All body, muted, token and accent-on-accent pairs measure at least 4.5:1 (minimum 5.10:1 across the eight palettes).
 ## Colors
 
-| Palette | Light: ground / ink / accent | Dark: ground / ink / accent | Character |
-|---|---|---|---|
-| Blue | `#edf2f5` / `#18232b` / `#1d5f88` | `#11181e` / `#e2ebf0` / `#66b3e6` | Cool marine ledger; quiet cyan paper |
-| Grey | `#f2f1ee` / `#1c1b19` / `#403d37` | `#161615` / `#e9e7e2` / `#cbc6bc` | Neutral graphite; ink-wash study |
-| Red | `#f4f0e6` / `#1f1d19` / `#b23520` | `#171614` / `#ece6d9` / `#e86a4f` | Original bone paper + vermilion rubric |
-| Purple | `#f3eff5` / `#261b2c` / `#7a3c96` | `#151118` / `#ece3ef` / `#c38cda` | Plum ink and violet rubric |
 **Primary:** Rubric Vermilion #b23520 (#8e2818 strong), Lamp Vermilion #e86a4f (#ff8b70 strong), Bone Highlight #fbf8f0; accents Blue #1d5f88/#66b3e6, Grey #403d37/#cbc6bc, Purple #7a3c96/#c38cda (light/dark). **Neutral:** #f4f0e6 paper, #fbf8f0 raised, #ece6d9 muted, #1f1d19 ink, #665e51 muted ink, #d6cdbb/#b3a894 rules; dark #171614/#1f1d1a/#ece6d9/#a79e8e/#35312b/#554f44. Tokens in `src/styles.css` switch via `data-palette` + `data-theme`.
 
-Additional derived tokens per palette live in `src/styles.css`: raised surface, secondary panel, muted ink, rules, row hover/focus/selected, control hover/active, semantic date/time/reminder marks, highlight and checkbox border. The four swatches in the sidebar footer and Settings show both light and dark accents split diagonally.
 **The Rubric Accent Rule.** Accent marks action, selection and state only (checkboxes, focus brackets, active index, primary buttons, active palette/Settings markers, reminders); body copy, reading surfaces and large backgrounds stay paper and ink.
 
 ## Typography
 
-- **Prose** (outline rows, page titles, outline title, modal headings, settings headings): `"Sitka Text", Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif`. Rows 16px / 1.55; page titles 30px / 1.2, weight 600, tracking -0.015em; outline title 19px.
-- **UI chrome** (toolbar, labels, buttons, breadcrumbs, status): `"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif`, 10–13px. Toolbar labels are 10px uppercase, weight 600, tracking 0.06em.
-- **Code** (math source, MCP snippets, kbd): `"Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace`.
 Prose `"Sitka Text", Charter, "Iowan Old Style", Georgia, serif`; UI `"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`; Mono `"Cascadia Mono", Consolas, monospace`. Page title 30px/600/1.2/-0.015em; outline title 19px/600; rows 16px/1.55; headings 23–25px; UI 12–13px; labels 10px/600 uppercase 0.06–0.08em; mono 11px.
 
-## Composition and signature
 **The Prose-and-Chrome Rule.** Writing uses serif prose; commands, labels and metadata use small tracked uppercase UI sans; mono is only for code, math, counts and keys. Never set long writing in UI sans or toolbar commands in serif.
 
-- **Sidebar**: paper-toned **index ledger** — 14px double-square emblem at the top (no program name), a full-width ink-filled `New outline` button (turns accent on hover), an `Index` header with zero-padded outline count, and numbered outline entries (`01`, `02`, …) in the prose face. The active entry is a selected paper band with a 1px accent-tinted ring and accent index number; delete appears on hover/focus/selection. A bottom footer holds the four palette swatches. At ≤760px the sidebar compacts to 164px, hides the footer label and keeps horizontal swatches.
-- **Main shell**: quiet wrapping toolbar; continuous hairline rail at the left edge of the 920px writing column; thin framed footer status strip.
-- **Signature move**: the ruled rail plus square focus brackets around the active row, with accent ink only where action/state lives. Sidebar index numbers, emblem, active outline band, palette swatches, row controls, checkbox squares and primary buttons all draw from the active palette accent.
-- **Settings appearance**: the Appearance section offers Light/Dark mode buttons and four labeled palette options with split light/dark swatches; changes apply immediately and persist in `settings.json`.
-- **Shape and elevation**: square corners (0–2px radius only on inputs/small controls); depth comes from paper tones and 1px rules rather than drop shadows; overlays are ink-bordered sheets on a dimmed ground.
-- **Icons**: authored 16px SVG stroke set (`Icon.tsx`) for chevrons, grip, plus, close, sun/moon, help, search, history, settings and sync; no emoji or text glyph icons.
-- **Checkboxes**: `[ ]` / `[x]` markers render as 16px square controls on idle rows, page titles and the focused editor alike; unchecked is a 1.5px ink outline, checked fills vermilion with a bone check; completed rows mute and strike their text. The focused editor shows only the task body next to the checkbox (typing a leading `[ ] ` converts live; Backspace on an empty task removes its box), so editing never reverts a checkbox to raw marker text.
-- **Row controls and banking motion**: drag handles sit just off the left edge and bank into place on row hover/focus, controls get a subtle paper-well backing on hover, and collapse chevrons rotate 90° smoothly instead of swapping glyphs. Dragged rows lift and bank (translate + slight rotation + paper shadow) above their siblings; keyboard focus brackets still frame the full row, including controls.
-- **States**: hover tints paper; focus brackets on rows; row focus/selection, drop lines, search active hit, disabled 0.45–0.5 opacity, inline errors in accent-strong; toasts are full-bordered paper slips with an accent square marker, not side bars.
-- **Motion**: 120–180ms ease-out on color/border/transform feedback; drag banking uses a 180ms cubic-bezier settle; no page-load choreography; `prefers-reduced-motion` reduces transitions to near-zero.
-- **Responsive**: at 760px the sidebar narrows to 164px with compact numbering and palette swatches, toolbar wraps, Settings navigation becomes horizontal, and the writing column keeps its rail; verified at 480px width with no horizontal overflow.
 ## Layout
 
-## Files
 `252px` sidebar (emblem-only, New outline, Index + count, numbered list, palette footer) + main with full-width bottom status. Writing column max `920px`, `12px` left padding + 1px rail; Settings fixed full-screen (`220px` nav + `720px` panel); modals 460px (search 680px, history 780px). At 760px: sidebar 164px, topbar wraps, Settings nav horizontal, rows 15px, titles 24px; verified at 480px.
 
-- `src/styles.css` — tokens and all component styles.
-- `src/ui/Icon.tsx`, `src/ui/TaskCheckbox.tsx` — authored icons and checkbox control.
-- `src/ui/OutlineView.tsx`, `src/ui/NodePageHeader.tsx`, `src/ui/Sidebar.tsx`, `src/ui/Settings.tsx`, `src/App.tsx` — shell and surfaces.
-- `PRODUCT.md` — product truth; `docs/plan.md` — architecture, milestones and release record.
 ## Elevation & Depth
 
 Flat: paper tones (`--bg`, `--surface`, `--surface-muted`) and 1px rules separate layers; overlays use `rgba(18, 16, 13, 0.52)` with a 1px ink border; only a dragged row lifts (`0 1px 0 var(--border), 0 8px 18px -14px color-mix(in srgb, var(--fg) 55%, transparent)` at `translateX(6px) rotate(-0.4deg)`).

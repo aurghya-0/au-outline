@@ -1,0 +1,392 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-28T10:03:10Z",
+  "title": "Design System: au-outline",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Rubric Vermilion",
+        "canonical": "#b23520",
+        "tonalRamp": [
+          "#361b16",
+          "#5b2820",
+          "#863527",
+          "#bb402b",
+          "#dc5842",
+          "#df8a7c",
+          "#e7b9b1",
+          "#f5e8e5"
+        ]
+      },
+      "primary-strong": {
+        "role": "primary",
+        "displayName": "Deep Vermilion",
+        "canonical": "#8e2818",
+        "tonalRamp": [
+          "#371a16",
+          "#5b271f",
+          "#873326",
+          "#bc3d29",
+          "#de5540",
+          "#e0897b",
+          "#e7b8b1",
+          "#f5e7e5"
+        ]
+      },
+      "primary-contrast": {
+        "role": "primary",
+        "displayName": "Bone Highlight",
+        "canonical": "#fbf8f0",
+        "tonalRamp": [
+          "#342c19",
+          "#564825",
+          "#7e692f",
+          "#af8e37",
+          "#cfac4e",
+          "#d7c084",
+          "#e2d6b6",
+          "#f4f0e7"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Lamp-lit Paper",
+        "canonical": "#f4f0e6",
+        "tonalRamp": [
+          "#2f2a1d",
+          "#4e442d",
+          "#71623c",
+          "#9b844b",
+          "#baa164",
+          "#c9b992",
+          "#dbd2bd",
+          "#f1efe9"
+        ]
+      },
+      "paper-raised": {
+        "role": "neutral",
+        "displayName": "Raised Paper",
+        "canonical": "#fbf8f0",
+        "tonalRamp": [
+          "#342c19",
+          "#564825",
+          "#7e692f",
+          "#af8e37",
+          "#cfac4e",
+          "#d7c084",
+          "#e2d6b6",
+          "#f4f0e7"
+        ]
+      },
+      "paper-muted": {
+        "role": "neutral",
+        "displayName": "Shaded Paper",
+        "canonical": "#ece6d9",
+        "tonalRamp": [
+          "#2e291f",
+          "#4b422f",
+          "#6e5f40",
+          "#957f50",
+          "#b49c6a",
+          "#c5b696",
+          "#d9d1bf",
+          "#f1efe9"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Iron-gall Ink",
+        "canonical": "#1f1d19",
+        "tonalRamp": [
+          "#292724",
+          "#423f39",
+          "#5e594f",
+          "#7e7668",
+          "#9b9383",
+          "#b5b0a6",
+          "#d0cdc8",
+          "#eeeeec"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#665e51",
+        "tonalRamp": [
+          "#292724",
+          "#423e38",
+          "#5f594f",
+          "#7f7667",
+          "#9c9282",
+          "#b6afa5",
+          "#d0cdc8",
+          "#eeedec"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Hairline Rule",
+        "canonical": "#d6cdbb",
+        "tonalRamp": [
+          "#2c2821",
+          "#484133",
+          "#685c46",
+          "#8c7b59",
+          "#aa9873",
+          "#bfb39c",
+          "#d5cfc3",
+          "#f0eeea"
+        ]
+      },
+      "rule-strong": {
+        "role": "neutral",
+        "displayName": "Strong Rule",
+        "canonical": "#b3a894",
+        "tonalRamp": [
+          "#2a2722",
+          "#443f36",
+          "#625a4b",
+          "#847861",
+          "#a2947c",
+          "#b9b2a1",
+          "#d2cec6",
+          "#efeeeb"
+        ]
+      },
+      "dark-primary": {
+        "role": "primary",
+        "displayName": "Lamp Vermilion",
+        "canonical": "#e86a4f",
+        "tonalRamp": [
+          "#381b15",
+          "#5e281d",
+          "#8b3522",
+          "#c23f23",
+          "#e45839",
+          "#e48a77",
+          "#e9b9af",
+          "#f6e8e5"
+        ]
+      },
+      "dark-paper": {
+        "role": "neutral",
+        "displayName": "Night Desk",
+        "canonical": "#171614",
+        "tonalRamp": [
+          "#282725",
+          "#403e3a",
+          "#5b5852",
+          "#7a756c",
+          "#979187",
+          "#b2afa8",
+          "#cfcdc9",
+          "#eeedec"
+        ]
+      },
+      "dark-ink": {
+        "role": "neutral",
+        "displayName": "Night Ink",
+        "canonical": "#ece6d9",
+        "tonalRamp": [
+          "#2e291f",
+          "#4b422f",
+          "#6e5f40",
+          "#957f50",
+          "#b49c6a",
+          "#c5b696",
+          "#d9d1bf",
+          "#f1efe9"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "page-title": {
+        "displayName": "Page Title",
+        "purpose": "Node-page title and its editable field."
+      },
+      "prose": {
+        "displayName": "Prose",
+        "purpose": "Outline rows, search results and document writing."
+      },
+      "ui": {
+        "displayName": "UI Body",
+        "purpose": "Forms, toasts, metadata and interface copy."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase toolbar commands, field labels, breadcrumbs and section heads."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Code, keys, counts, snippets and math source."
+      }
+    },
+    "shadows": [
+      {
+        "name": "drag-lift",
+        "value": "0 1px 0 var(--border), 0 8px 18px -14px color-mix(in srgb, var(--fg) 55%, transparent)",
+        "purpose": "The only lifted sheet: a row being dragged banks and lifts above its siblings."
+      },
+      {
+        "name": "drop-before",
+        "value": "0 -2px 0 var(--accent)",
+        "purpose": "Drop indicator above the target row."
+      },
+      {
+        "name": "drop-after",
+        "value": "0 2px 0 var(--accent)",
+        "purpose": "Drop indicator below the target row."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "ease",
+        "purpose": "Hover, color, border, opacity and shadow feedback at 120–150ms."
+      },
+      {
+        "name": "ease-bank",
+        "value": "cubic-bezier(0.2, 0.7, 0.3, 1)",
+        "purpose": "Drag-handle banking, drag-row lift and collapse-chevron rotation at 180ms."
+      },
+      {
+        "name": "duration-feedback",
+        "value": "120ms",
+        "purpose": "Small control and row hover feedback."
+      },
+      {
+        "name": "duration-settle",
+        "value": "180ms",
+        "purpose": "Transform settle for banking handles, chevrons and lifted rows."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "compact",
+        "value": "760px",
+        "purpose": "Sidebar narrows to 164px, topbar wraps, Settings nav becomes horizontal."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "New outline button",
+      "kind": "button",
+      "refersTo": "new-outline",
+      "description": "Sidebar primary lead action: ink-filled tracked uppercase button that turns accent on hover.",
+      "html": "<button class=\"ds-new-outline\"><svg viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" aria-hidden=\"true\"><path d=\"M8 3v10M3 8h10\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\"/></svg>New outline</button>",
+      "css": ".ds-new-outline { display: flex; align-items: center; gap: 8px; margin: 0 14px 18px; padding: 9px 10px; font: 600 10px/1.2 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; letter-spacing: 0.08em; text-transform: uppercase; color: var(--bg, #f4f0e6); background: var(--fg, #1f1d19); border: 1px solid var(--fg, #1f1d19); border-radius: 2px; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease; } .ds-new-outline:hover { color: var(--accent-contrast, #fbf8f0); background: var(--accent, #b23520); border-color: var(--accent, #b23520); } .ds-new-outline:active { transform: translateY(1px); } .ds-new-outline:focus-visible { outline: 1px solid var(--accent, #b23520); outline-offset: 2px; }"
+    },
+    {
+      "name": "Primary button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Accent-filled confirmation button for modal and Settings actions.",
+      "html": "<button class=\"ds-button-primary\">Save changes</button>",
+      "css": ".ds-button-primary { padding: 7px 12px; font: 600 10px/1.2 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-contrast, #fbf8f0); background: var(--accent, #b23520); border: 1px solid var(--accent, #b23520); border-radius: 2px; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease; } .ds-button-primary:hover { background: var(--accent-strong, #8e2818); border-color: var(--accent-strong, #8e2818); } .ds-button-primary:focus-visible { outline: 2px solid var(--accent, #b23520); outline-offset: 2px; } .ds-button-primary:disabled { opacity: 0.45; cursor: default; }"
+    },
+    {
+      "name": "Secondary button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Outlined quiet action for modal/Settings cancellation and secondary commands.",
+      "html": "<button class=\"ds-button-secondary\">Back</button>",
+      "css": ".ds-button-secondary { padding: 7px 12px; font: 600 10px/1.2 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg, #1f1d19); background: transparent; border: 1px solid var(--border-strong, #b3a894); border-radius: 2px; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-button-secondary:hover { background: var(--row-hover, #ede7d9); border-color: var(--fg, #1f1d19); } .ds-button-secondary:focus-visible { outline: 2px solid var(--accent, #b23520); outline-offset: 2px; } .ds-button-secondary:disabled { opacity: 0.45; cursor: default; }"
+    },
+    {
+      "name": "Task checkbox",
+      "kind": "input",
+      "refersTo": "task-checkbox",
+      "description": "16px square checkbox kept visible in rows and while editing; checked fills accent with a contrast check.",
+      "html": "<button class=\"ds-task-checkbox is-checked\" role=\"checkbox\" aria-checked=\"true\" aria-label=\"Mark task incomplete\"><svg viewBox=\"0 0 14 14\" width=\"11\" height=\"11\" aria-hidden=\"true\"><path d=\"M3 7.4 5.8 10 11 4.2\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></button>",
+      "css": ".ds-task-checkbox { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; color: var(--accent-contrast, #fbf8f0); background: transparent; border: 1.5px solid var(--check-border, #4d463a); border-radius: 2px; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease; } .ds-task-checkbox svg { opacity: 0; transform: scale(0.8); transition: opacity 150ms ease, transform 150ms ease; } .ds-task-checkbox:hover { border-color: var(--accent, #b23520); background: var(--accent-wash, #f0ded6); } .ds-task-checkbox.is-checked { background: var(--accent, #b23520); border-color: var(--accent, #b23520); } .ds-task-checkbox.is-checked svg { opacity: 1; transform: scale(1); } .ds-task-checkbox:focus-visible { outline: 2px solid var(--accent, #b23520); outline-offset: 2px; }"
+    },
+    {
+      "name": "Outline index entry",
+      "kind": "nav",
+      "refersTo": "outline-item",
+      "description": "Sidebar ledger entry: mono index plus prose title; selected state uses a paper band with accent ring and index.",
+      "html": "<div class=\"ds-outline-item is-selected\"><span class=\"ds-outline-index\">01</span><button class=\"ds-outline-open\">My outline</button></div>",
+      "css": ".ds-outline-item { display: flex; align-items: center; border-radius: 2px; transition: background-color 120ms ease, box-shadow 120ms ease; } .ds-outline-index { flex: none; width: 30px; padding-left: 8px; font: 8.5px/1.25 \"Cascadia Mono\", Consolas, monospace; letter-spacing: 0.04em; color: var(--muted, #665e51); opacity: 0.72; } .ds-outline-open { flex: 1; min-width: 0; padding: 8px 4px 8px 0; font: 14px/1.25 \"Sitka Text\", Charter, Georgia, serif; text-align: left; color: var(--muted, #665e51); background: transparent; border: none; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .ds-outline-item:hover { background: var(--row-hover, #ede7d9); } .ds-outline-item:hover .ds-outline-open { color: var(--fg, #1f1d19); } .ds-outline-item.is-selected { background: var(--row-selected, #e9dfcb); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent, #b23520) 55%, var(--border, #d6cdbb)); } .ds-outline-item.is-selected .ds-outline-index { color: var(--accent, #b23520); opacity: 1; font-weight: 600; } .ds-outline-item.is-selected .ds-outline-open { color: var(--fg, #1f1d19); font-weight: 600; }"
+    },
+    {
+      "name": "Palette swatch",
+      "kind": "chip",
+      "refersTo": "palette-swatch",
+      "description": "14px diagonal split swatch showing the light and dark accent of a palette; active button gets a paper well and accent border.",
+      "html": "<button class=\"ds-palette-button is-active\" aria-label=\"Red palette\" aria-pressed=\"true\"><span class=\"ds-palette-swatch\"></span></button>",
+      "css": ".ds-palette-button { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 2px; cursor: pointer; transition: background-color 120ms ease, border-color 120ms ease; } .ds-palette-button:hover { background: var(--control-hover, #e2d8c5); border-color: var(--border, #d6cdbb); } .ds-palette-button.is-active { background: var(--surface, #fbf8f0); border-color: var(--accent, #b23520); } .ds-palette-swatch { display: block; width: 14px; height: 14px; border: 1px solid color-mix(in srgb, var(--fg, #1f1d19) 22%, transparent); border-radius: 1px; background: linear-gradient(135deg, #1d5f88 0 50%, #66b3e6 50% 100%); }"
+    },
+    {
+      "name": "Text field",
+      "kind": "input",
+      "refersTo": "field-input",
+      "description": "Uppercase tracked label above a square-ish paper input; border turns accent on focus.",
+      "html": "<label class=\"ds-field\"><span>Server URL</span><input class=\"ds-field-input\" type=\"url\" value=\"https://sync.example.com\" /></label>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 5px; font: 600 10px/1.2 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted, #665e51); } .ds-field-input { padding: 7px 8px; font: 400 13px/1.45 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; letter-spacing: normal; text-transform: none; color: var(--fg, #1f1d19); background: var(--bg, #f4f0e6); border: 1px solid var(--border, #d6cdbb); border-radius: 2px; transition: border-color 150ms ease; } .ds-field-input:hover { border-color: var(--border-strong, #b3a894); } .ds-field-input:focus { outline: none; border-color: var(--accent, #b23520); }"
+    },
+    {
+      "name": "Modal sheet",
+      "kind": "card",
+      "refersTo": "modal",
+      "description": "Square paper sheet on a dimmed ground with a prose heading and right-aligned action row above a hairline.",
+      "html": "<div class=\"ds-modal-backdrop\"><div class=\"ds-modal\"><h2>Rename outline</h2><p class=\"ds-modal-hint\">Changes save to this device immediately.</p><div class=\"ds-modal-actions\"><button class=\"ds-modal-secondary\">Back</button><button class=\"ds-modal-primary\">Save</button></div></div></div>",
+      "css": ".ds-modal-backdrop { display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(18, 16, 13, 0.52); } .ds-modal { display: flex; flex-direction: column; gap: 14px; width: min(460px, 100%); padding: 22px 24px; color: var(--fg, #1f1d19); background: var(--surface, #fbf8f0); border: 1px solid var(--border-strong, #b3a894); border-radius: 0; } .ds-modal h2 { margin: 0; font: 600 23px/1.2 \"Sitka Text\", Charter, Georgia, serif; letter-spacing: -0.015em; } .ds-modal-hint { margin: 0; font: 11px/1.5 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; color: var(--muted, #665e51); } .ds-modal-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border, #d6cdbb); } .ds-modal-secondary, .ds-modal-primary { padding: 7px 12px; font: 600 10px/1.2 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; letter-spacing: 0.06em; text-transform: uppercase; border-radius: 2px; cursor: pointer; } .ds-modal-secondary { color: var(--fg, #1f1d19); background: transparent; border: 1px solid var(--border-strong, #b3a894); } .ds-modal-primary { color: var(--accent-contrast, #fbf8f0); background: var(--accent, #b23520); border: 1px solid var(--accent, #b23520); } .ds-modal-primary:hover { background: var(--accent-strong, #8e2818); }"
+    },
+    {
+      "name": "Toast slip",
+      "kind": "card",
+      "refersTo": "toast",
+      "description": "Square paper notification led by a 6px accent square, never a colored side bar.",
+      "html": "<div class=\"ds-toast\"><span class=\"ds-toast-message\">Synced to cloud storage</span><button class=\"ds-toast-dismiss\" aria-label=\"Dismiss\">×</button></div>",
+      "css": ".ds-toast { display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px; font: 12px/1.45 \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; color: var(--fg, #1f1d19); background: var(--surface, #fbf8f0); border: 1px solid var(--border-strong, #b3a894); border-radius: 0; } .ds-toast::before { content: \"\"; flex: none; width: 6px; height: 6px; margin-top: 5px; background: var(--accent, #b23520); } .ds-toast-message { flex: 1; min-width: 0; } .ds-toast-dismiss { width: 22px; height: 22px; padding: 0; color: var(--muted, #665e51); background: transparent; border: none; border-radius: 2px; cursor: pointer; } .ds-toast-dismiss:hover { color: var(--fg, #1f1d19); background: var(--row-hover, #ede7d9); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Reference-Setting Ruled Page",
+    "overview": "A quiet desk under a lamp: paper, ink and one accent for action, checkboxes and focus brackets. Outlines are typeset pages with a 920px hairline rail, 1px accent focus brackets, tracked sans chrome and serif writing; light/dark × blue/grey/red/purple are conditions of the same desk (red default).",
+    "keyCharacteristics": [
+      "Paper ground, ink type, one accent for state/action.",
+      "1px rules and square brackets; no cards or ambient shadows.",
+      "Serif writing vs tracked UI sans; mono for code, math, counts and keys.",
+      "Four palettes × light/dark ≥4.5:1 (min 5.10:1)."
+    ],
+    "rules": [
+      {
+        "name": "The Rubric Accent Rule",
+        "body": "Accent marks action, selection and state only (checkboxes, focus brackets, active index, primary buttons, active palette/Settings markers, reminders); body copy, reading surfaces and large backgrounds stay paper and ink.",
+        "section": "colors"
+      },
+      {
+        "name": "The Prose-and-Chrome Rule",
+        "body": "Writing uses serif prose; commands, labels and metadata use small tracked uppercase UI sans; mono is only for code, math, counts and keys. Never set long writing in UI sans or toolbar commands in serif.",
+        "section": "typography"
+      },
+      {
+        "name": "The Rule-Not-Shadow Rule",
+        "body": "Paper tones and 1px rules separate layers; shadows belong only to the lifted drag row and bare dimming backdrop. Never add ambient elevation or card shadows to panels, popovers or buttons.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use accent only for state/action/selection; keep reading surfaces paper/ink.",
+      "Do keep rows/panels/modals square (0px), small controls 2px, 1px rules.",
+      "Do keep writing serif and chrome tracked uppercase UI sans; mono for code/math/counts/keys.",
+      "Do keep checkboxes visible in idle rows, focused editors and titles with undo/persistence.",
+      "Do keep sidebar emblem-only (no program name), authored SVG icons, ≥4.5:1 contrast, reduced-motion."
+    ],
+    "donts": [
+      "Don't paint accent across large backgrounds/body copy.",
+      "Don't add ambient shadows/rounded cards; only dragged rows lift and backdrop dims bare.",
+      "Don't add a sidebar program name or restore the tri-state todo cycle; tasks are `[ ]`/`[x]`.",
+      "Don't show raw checkbox markers in focused editors; show the box beside body-only editor.",
+      "Don't use heavier focus rings/glow or serif toolbar/UI-sans prose."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "e01bf36a9908aabcc01020d80f2a903655df08daf11c3e30a603fb481fd01f3d"
+  }
+}
