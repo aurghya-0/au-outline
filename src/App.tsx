@@ -494,15 +494,21 @@ export default function App() {
         }
       }
       const remote = await api.listOutlines();
+      const latest = indexRef.current;
+      if (!latest) return;
       const activeIds = new Set(remote.filter((o) => o.deletedAt === null).map((o) => o.id));
       const deletedIds = new Set(remote.filter((o) => o.deletedAt !== null).map((o) => o.id));
-      const known = new Set(idx.outlines.map((o) => o.id));
-      const toRemove = idx.outlines.filter((o) => deletedIds.has(o.id)).map((o) => o.id);
-      const added = [...activeIds].filter(
-        (id) => !known.has(id) && !hidden.has(id) && !deletedIds.has(id),
+      const known = new Set(latest.outlines.map((o) => o.id));
+      const toRemove = latest.outlines.filter((o) => deletedIds.has(o.id)).map((o) => o.id);
+      const currentHidden = latest.hiddenRemoteIds ?? [];
+      const succeeded = idx.hiddenRemoteIds?.filter((id) => !hidden.has(id)) ?? [];
+      const remainingHidden = currentHidden.filter(
+        (id) => !succeeded.includes(id) && !deletedIds.has(id),
       );
-      const remainingHidden = [...hidden].filter((id) => !deletedIds.has(id));
-      const hiddenChanged = remainingHidden.length !== (idx.hiddenRemoteIds?.length ?? 0);
+      const added = [...activeIds].filter(
+        (id) => !known.has(id) && !remainingHidden.includes(id) && !deletedIds.has(id),
+      );
+      const hiddenChanged = remainingHidden.length !== currentHidden.length;
       if (toRemove.length === 0 && added.length === 0 && !hiddenChanged) return;
       await removeOutlinesLocallyRef.current(toRemove, {
         commitActive: false,
@@ -513,7 +519,7 @@ export default function App() {
     } catch (e) {
       pushToast(`Sync: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [hasSyncAuth, pushToast, writeIndexSoon]);
+  }, [hasSyncAuth, pushToast]);
 
   const activateEncryptionKey = useCallback(
     async (key: Uint8Array) => {
@@ -696,8 +702,9 @@ export default function App() {
           activate(created, next);
           return;
         }
-        const mustOpen = activeDeleted || !sessionRef.current;
-        if (mustOpen) {
+        // Only replace an open outline that was actually removed; background discovery
+        // adding remote outlines must not race an in-flight outline switch.
+        if (activeDeleted) {
           const target = next.lastOpenedId ?? next.outlines[0]!.id;
           next = { ...next, lastOpenedId: target };
           writeIndexSoon(next);
