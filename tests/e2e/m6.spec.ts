@@ -66,6 +66,9 @@ test("structured status cycles by button and shortcut, persists, and filters in 
   const row1 = (await rows(page)).nth(0);
   const row2 = (await rows(page)).nth(1);
 
+  // Unset status is optional: no indicator until the row is hovered or focused.
+  await expect(row1.locator(".status-toggle")).toBeHidden();
+  await row1.hover();
   await row1.getByRole("button", { name: "Status: none" }).click();
   await expect(row1.getByRole("button", { name: "Status: todo" })).toBeVisible();
   await row1.getByRole("button", { name: "Status: todo" }).click();
