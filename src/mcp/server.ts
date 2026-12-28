@@ -126,7 +126,7 @@ export function createOutlineMcpServer(service: OutlineService, options: McpServ
     {
       title: "Get node",
       description:
-        "Read one node's text, status, tags, ancestors, direct children and same-outline backlinks. Returns structured node_not_found when the id is missing in the outlined state.",
+        "Read one node's text, tags, ancestors, direct children and same-outline backlinks. Returns structured node_not_found when the id is missing in the outlined state.",
       inputSchema: {
         outlineId: z.string().describe("Outline id"),
         nodeId: z.string().describe("Node id"),
@@ -141,9 +141,9 @@ export function createOutlineMcpServer(service: OutlineService, options: McpServ
     {
       title: "Search outlines",
       description:
-        "Search all local outlines using the desktop syntax: plain text plus tag:, status:todo|doing|done|none, has:reminder, due:today|tomorrow|week|overdue. Returns outline title, breadcrumb, match offset/length and a cursor. Cached per process; stats are refreshed when outline files change.",
+        "Search all local outlines using the desktop syntax: plain text plus tag:, has:reminder, due:today|tomorrow|week|overdue. Returns outline title, breadcrumb, match offset/length and a cursor. Cached per process; stats are refreshed when outline files change.",
       inputSchema: {
-        query: z.string().describe("Search query, e.g. 'launch status:todo tag:work'"),
+        query: z.string().describe("Search query, e.g. 'launch tag:work has:reminder'"),
         limit: z.number().int().min(1).max(200).optional().describe("Hits per page (default 50, max 200)"),
         cursor: z.string().optional().describe("Opaque cursor from a previous search_outlines response"),
         maxBytes: z.number().int().min(16384).max(1048576).optional().describe("Response byte cap (16 KiB-1 MiB)"),
@@ -276,18 +276,6 @@ export function createOutlineMcpServer(service: OutlineService, options: McpServ
         annotations: WRITE_ANNOTATIONS,
       },
       {
-        name: "set_node_status",
-        title: "Set node status",
-        description: "Set structured todo status to todo, doing, done or null.",
-        inputSchema: {
-          outlineId: z.string(),
-          nodeId: z.string(),
-          status: z.enum(["todo", "doing", "done"]).nullable(),
-          expectedVersion,
-        },
-        annotations: WRITE_ANNOTATIONS,
-      },
-      {
         name: "move_node",
         title: "Move node",
         description: "Move one node before/after/inside targetId; rejects cycles and invalid moves without writing.",
@@ -325,7 +313,7 @@ export function createOutlineMcpServer(service: OutlineService, options: McpServ
         name: "apply_edits",
         title: "Apply edit batch",
         description:
-          "Apply an ordered batch of edits in one undo step. Edit ops: add_node{parentId?,afterId?,text}, set_node_text{nodeId,text}, set_node_status{nodeId,status}, move_node{nodeId,targetId,position}, indent_node/outdent_node/delete_node{nodeId}, append_markdown{markdown,parentId?,afterId?}, rename_outline{title}. Max 200 edits / 1 MB text. dryRun predicts changed ids without writing. idempotencyKey makes retries safe.",
+          "Apply an ordered batch of edits in one undo step. Edit ops: add_node{parentId?,afterId?,text}, set_node_text{nodeId,text}, move_node{nodeId,targetId,position}, indent_node/outdent_node/delete_node{nodeId}, append_markdown{markdown,parentId?,afterId?}, rename_outline{title}. Max 200 edits / 1 MB text. dryRun predicts changed ids without writing. idempotencyKey makes retries safe.",
         inputSchema: {
           outlineId: z.string(),
           edits: z.array(z.record(z.string(), z.unknown())),

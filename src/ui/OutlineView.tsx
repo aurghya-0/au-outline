@@ -1,6 +1,7 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, MutableRefObject } from "react";
+import { parseCheckboxPrefix } from "../model/checkbox";
 import { SUBTREE_MIME } from "../model/clipboard";
 import { referencesNode } from "../model/refs";
 import { parseTags } from "../model/tags";
@@ -15,12 +16,13 @@ import { nodeHash, outlineHash, parseRoute } from "../routing";
 import { OutlineSearch } from "../search/search";
 import type { SearchHit } from "../search/search";
 import type { OutlineStore } from "../store/outlineStore";
+import { Icon } from "./Icon";
 import { NodePageHeader } from "./NodePageHeader";
 import { RichText } from "./RichText";
 import type { MirrorTarget, RichTokenClick } from "./RichText";
 import { RowEditor } from "./RowEditor";
 import type { CaretRequest, EditorApi } from "./RowEditor";
-import { StatusButton } from "./StatusButton";
+import { TaskCheckbox } from "./TaskCheckbox";
 import { TokenEditor } from "./TokenEditor";
 
 export interface OutlineRevealTarget {
@@ -72,6 +74,7 @@ function RowText({
   onFocus,
   onTokenClick,
   onMirrorClick,
+  onToggleCheckbox,
   resolveMirror,
 }: {
   store: OutlineStore;
@@ -79,26 +82,35 @@ function RowText({
   onFocus: (shiftKey: boolean) => void;
   onTokenClick: (token: RichTokenClick) => void;
   onMirrorClick: (id: NodeId) => void;
+  onToggleCheckbox: (id: NodeId) => void;
   resolveMirror: (id: NodeId) => MirrorTarget | null;
 }) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
+  const checkbox = parseCheckboxPrefix(text);
   return (
     <div
-      className="row-text"
+      className={`row-text${checkbox?.checked ? " is-complete" : ""}`}
+      data-checked={checkbox?.checked ? "true" : undefined}
       onMouseDown={(e) => {
         const target = e.target as HTMLElement | null;
-        if (target?.closest("a, .mirror-ref, .tok-clickable")) return;
+        if (target?.closest("a, button, .mirror-ref, .tok-clickable")) return;
         e.preventDefault();
         onFocus(e.shiftKey);
       }}
     >
-      <RichText
-        text={text}
-        onTokenClick={onTokenClick}
-        onMirrorClick={onMirrorClick}
-        resolveMirror={resolveMirror}
-      />
+      {checkbox && (
+        <TaskCheckbox checked={checkbox.checked} onToggle={() => onToggleCheckbox(id)} />
+      )}
+      <span className="row-text-body">
+        <RichText
+          text={checkbox ? checkbox.body : text}
+          sourceOffset={checkbox ? checkbox.bodyStart : 0}
+          onTokenClick={onTokenClick}
+          onMirrorClick={onMirrorClick}
+          resolveMirror={resolveMirror}
+        />
+      </span>
     </div>
   );
 }
@@ -627,10 +639,10 @@ export function OutlineView({
     [copyNode, clipboardRoots, removeRootsAndFocus],
   );
 
-  const cycleStatus = useCallback(
+  const toggleCheckbox = useCallback(
     (id: NodeId) => {
       if (id === focusedIdRef.current) apiRef.current?.commit();
-      store.cycleStatus(id);
+      store.toggleCheckbox(id);
     },
     [store],
   );
@@ -745,8 +757,8 @@ export function OutlineView({
       if (mod && e.shiftKey && key === "Enter") {
         e.preventDefault();
         flush();
-        if (bulk) store.cycleStatusMany(bulk);
-        else cycleStatus(id);
+        if (bulk) store.toggleCheckboxMany(bulk);
+        else store.toggleCheckbox(id);
         return;
       }
       if (mod && key === "Enter") {
@@ -877,7 +889,7 @@ export function OutlineView({
         return;
       }
     },
-    [store, focusNode, zoomInto, zoomOut, deleteNodeFocused, clearSelection, cycleStatus, removeRootsAndFocus, setSelectionRange, virtualizer],
+    [store, focusNode, zoomInto, zoomOut, deleteNodeFocused, clearSelection, removeRootsAndFocus, setSelectionRange, virtualizer],
   );
 
   // Keep the focused row rendered and scrolled into view.
@@ -935,7 +947,6 @@ export function OutlineView({
           onEnter={focusPageChildren}
           onZoomOut={zoomOut}
           onDeleteRoot={deletePageRoot}
-          onCycleStatus={cycleStatus}
         />
       )}
       {searchOpen && (
@@ -945,7 +956,7 @@ export function OutlineView({
             className="search-input"
             type="text"
             aria-label="Search outline"
-            placeholder="Search rows… (status:todo has:reminder due:today tag:work)"
+            placeholder="Search rows… (tag:work has:reminder due:today)"
             spellCheck={false}
             autoComplete="off"
             value={searchQuery}
@@ -1103,7 +1114,7 @@ export function OutlineView({
                       onDragStart={(e) => onRowDragStart(e, row.id)}
                       onDragEnd={onRowDragEnd}
                     >
-                      ⠿
+                      <Icon name="grip" size={14} />
                     </span>
                     {row.hasChildren ? (
                       <button
@@ -1118,12 +1129,11 @@ export function OutlineView({
                           requestAnimationFrame(() => apiRef.current?.applyCaret({}));
                         }}
                       >
-                        {row.collapsed ? "▸" : "▾"}
+                        <Icon name={row.collapsed ? "chevronRight" : "chevronDown"} size={14} />
                       </button>
                     ) : (
                       <span className="triangle-spacer" aria-hidden="true" />
                     )}
-                    <StatusButton store={store} id={row.id} onCycle={cycleStatus} />
                     <button
                       type="button"
                       className="bullet"
@@ -1131,7 +1141,7 @@ export function OutlineView({
                       title="Open node page"
                       onClick={() => zoomInto(row.id)}
                     >
-                      •
+                      <span className="bullet-dot" aria-hidden="true" />
                     </button>
                     {focused ? (
                       <RowEditor
@@ -1165,6 +1175,7 @@ export function OutlineView({
                         }}
                         onTokenClick={(token) => setTokenEdit({ rowId: row.id, token })}
                         onMirrorClick={openMirror}
+                        onToggleCheckbox={toggleCheckbox}
                         resolveMirror={resolveMirror}
                       />
                     )}

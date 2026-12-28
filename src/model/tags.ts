@@ -4,10 +4,9 @@ export interface TagSpan {
   end: number;
 }
 
-const RESERVED: Record<string, true> = { todo: true, doing: true, done: true };
 const TAG_RE = /(^|[\s(\[{"'])#([\p{L}_][\p{L}\p{N}_-]*)/gu;
 
-/** Inline #tag tokens: word-boundary `#`, unicode letters/numbers, `-`/`_`; status words excluded. */
+/** Inline #tag tokens: word-boundary `#`, unicode letters/numbers, `-`/`_`. */
 export function parseTags(text: string): TagSpan[] {
   const out: TagSpan[] = [];
   TAG_RE.lastIndex = 0;
@@ -15,10 +14,8 @@ export function parseTags(text: string): TagSpan[] {
   while ((match = TAG_RE.exec(text)) !== null) {
     const leading = match[1] ?? "";
     const tag = match[2]!.toLowerCase();
-    if (RESERVED[tag] !== true) {
-      const start = match.index + leading.length;
-      out.push({ tag, start, end: start + 1 + match[2]!.length });
-    }
+    const start = match.index + leading.length;
+    out.push({ tag, start, end: start + 1 + match[2]!.length });
   }
   return out;
 }

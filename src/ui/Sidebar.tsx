@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { OutlineIndexFile } from "../persistence";
+import { Icon } from "./Icon";
 
 interface SidebarProps {
   index: OutlineIndexFile | null;
@@ -15,9 +16,13 @@ export function Sidebar({ index, currentId, onNew, onSelect, onDelete }: Sidebar
 
   return (
     <aside className="sidebar" aria-label="Outlines">
-      <h1>au-outline</h1>
-      <button type="button" className="new-outline" onClick={() => void onNew()}>
-        + New outline
+      <div className="sidebar-brand">
+        <h1>au-outline</h1>
+        <span className="brand-rule" aria-hidden="true" />
+      </div>
+      <button type="button" className="new-outline" aria-label="+ New outline" onClick={() => void onNew()}>
+        <Icon name="plus" />
+        New outline
       </button>
       {index === null ? (
         <p className="empty">Loading…</p>
@@ -59,7 +64,7 @@ export function Sidebar({ index, currentId, onNew, onSelect, onDelete }: Sidebar
                     aria-label={`Delete ${o.title || "outline"}`}
                     onClick={() => setConfirmId(o.id)}
                   >
-                    ×
+                    <Icon name="close" size={13} />
                   </button>
                 )}
               </li>

@@ -11,7 +11,7 @@ const SHORTCUTS: Array<{ keys: string; action: string }> = [
   { keys: "Tab / Shift+Tab", action: "Indent under the previous sibling / outdent" },
   { keys: "Alt+Shift+↑ / ↓ (Cmd+Shift on mac)", action: "Move the row up or down among siblings" },
   { keys: "Ctrl/Cmd+Enter", action: "Collapse or expand the row" },
-  { keys: "Ctrl/Cmd+Shift+Enter", action: "Cycle todo status: none → todo → doing → done" },
+  { keys: "Ctrl/Cmd+Shift+Enter", action: "Toggle checkbox (creates an unchecked task if absent)" },
   { keys: "Shift+↑/↓, Shift+click", action: "Select a range of rows for bulk actions" },
   { keys: "Shift+Tab / Tab over a range", action: "Bulk outdent / indent selected rows" },
   { keys: "Alt/Cmd+Shift+↑/↓ over a range", action: "Bulk move selected rows" },

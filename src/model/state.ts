@@ -1,6 +1,5 @@
 import { compareSiblings } from "./ranks";
-import { parseTodoStatus } from "./types";
-import type { NodeId, NodeState, TodoStatus } from "./types";
+import type { NodeId, NodeState } from "./types";
 
 /** Validate a node record coming out of the CRDT map (remote data is untrusted). */
 export function parseNodeState(value: unknown): NodeState | null {
@@ -18,7 +17,6 @@ export function parseNodeState(value: unknown): NodeState | null {
  */
 export class OutlineState {
   readonly nodes = new Map<NodeId, NodeState>();
-  readonly status = new Map<NodeId, TodoStatus>();
   private children = new Map<NodeId | null, NodeId[]>();
   private live = 0;
 
@@ -47,13 +45,6 @@ export class OutlineState {
       this.linkChild(id, next);
       this.live++;
     }
-  }
-
-  /** Apply a structured todo status from the CRDT `status` map (undefined = none). */
-  applyStatus(id: NodeId, raw: unknown): void {
-    const status = parseTodoStatus(raw);
-    if (status === null) this.status.delete(id);
-    else this.status.set(id, status);
   }
 
   isLive(id: NodeId | null): boolean {

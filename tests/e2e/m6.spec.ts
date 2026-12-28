@@ -49,57 +49,68 @@ test("inline markdown renders rich text on non-focused rows while focused text s
   await expect(row1.locator("textarea")).toHaveValue(raw);
   await expect(row1.locator(".row-text")).toHaveCount(0);
 
-  // Now the second row is non-focused: semantic highlighting composes inside bold
-  // and unsafe links stay literal text.
+  // Now the second row is non-focused: semantic highlighting composes inside bold,
+  // todo words are plain text, and unsafe links stay literal text.
   await expect(row2.locator(".row-text strong .tok-date")).toHaveText(["tomorrow"]);
-  await expect(row2.locator(".row-text .tok-status")).toHaveText(["#todo"]);
+  await expect(row2.locator(".row-text .tok-status")).toHaveCount(0);
   await expect(row2.locator(".row-text .tok-time")).toHaveText(["9am"]);
   await expect(row2.locator(".row-text a")).toHaveCount(0);
+  expect(await row2.locator(".row-text").textContent()).toContain("#todo");
   expect(await row2.locator(".row-text").textContent()).toContain("[bad](javascript:alert(1))");
 });
 
-test("structured status cycles by button and shortcut, persists, and filters in search", async ({
+test("checkbox tasks toggle by click and shortcut, undo, and persist across reload", async ({
   page,
 }) => {
   await openApp(page);
-  await createRows(page, ["Alpha task", "Beta task"]);
+  await createRows(page, ["[ ] Alpha task", "[ ] Beta task"]);
   const row1 = (await rows(page)).nth(0);
   const row2 = (await rows(page)).nth(1);
 
-  // Unset status is optional: no indicator until the row is hovered or focused.
-  await expect(row1.locator(".status-toggle")).toBeHidden();
-  await row1.hover();
-  await row1.getByRole("button", { name: "Status: none" }).click();
-  await expect(row1.getByRole("button", { name: "Status: todo" })).toBeVisible();
-  await row1.getByRole("button", { name: "Status: todo" }).click();
-  await expect(row1.getByRole("button", { name: "Status: doing" })).toBeVisible();
+  // Unchecked rows render a real checkbox while idle; the focused row stays raw Markdown.
+  await expect(row1.getByRole("checkbox", { name: "Mark task complete" })).not.toBeChecked();
+  await expect(row1.locator(".row-text")).not.toHaveClass(/is-complete/);
+  await row1.getByRole("checkbox", { name: "Mark task complete" }).click();
+  await expect(row1.getByRole("checkbox", { name: "Mark task incomplete" })).toBeChecked();
+  await expect(row1.locator(".row-text")).toHaveClass(/is-complete/);
 
-  // Focused second row: shortcut cycles its status.
+  // Focused second row: shortcut toggles its checkbox; undo/redo restores it.
+  await expect(row2.locator("textarea")).toHaveValue("[ ] Beta task");
   await page.keyboard.press("Control+Shift+Enter");
-  await expect(row2.getByRole("button", { name: "Status: todo" })).toBeVisible();
-
-  // Undo reverts the last status change without touching the text.
+  await expect(row2.locator("textarea")).toHaveValue("[x] Beta task");
   await page.keyboard.press("Control+z");
-  await expect(row2.getByRole("button", { name: "Status: none" })).toBeVisible();
+  await expect(row2.locator("textarea")).toHaveValue("[ ] Beta task");
   await page.keyboard.press("Control+Shift+z");
-  await expect(row2.getByRole("button", { name: "Status: todo" })).toBeVisible();
+  await expect(row2.locator("textarea")).toHaveValue("[x] Beta task");
 
   await page.reload();
   await page.getByLabel("Outline title").waitFor();
   const reloaded1 = (await rows(page)).nth(0);
   const reloaded2 = (await rows(page)).nth(1);
-  await expect(reloaded1.getByRole("button", { name: "Status: doing" })).toBeVisible();
-  await expect(reloaded2.getByRole("button", { name: "Status: todo" })).toBeVisible();
-  await expectLines(page, ["Alpha task", "Beta task"]);
+  // The first row auto-focuses after reload; the second row shows its persisted checkbox.
+  await expect(reloaded1.locator("textarea")).toHaveValue("[x] Alpha task");
+  await expect(reloaded2.getByRole("checkbox", { name: "Mark task incomplete" })).toBeChecked();
 
-  await page.keyboard.press("Control+f");
-  await page.getByLabel("Search outline").fill("status:todo");
-  await expect(page.getByTestId("search-result-row")).toHaveCount(1);
-  await expect(page.getByTestId("search-result-row")).toHaveText("Beta task");
-  await page.getByLabel("Search outline").fill("status:doing");
-  await expect(page.getByTestId("search-result-row")).toHaveCount(1);
-  await expect(page.getByTestId("search-result-row")).toHaveText("Alpha task");
-  await page.getByLabel("Search outline").press("Escape");
+  // Moving focus reveals the first row's persisted completed styling.
+  await reloaded2.locator(".row-text-body").click();
+  await expect(reloaded1.getByRole("checkbox", { name: "Mark task incomplete" })).toBeChecked();
+  await expect(reloaded1.locator(".row-text")).toHaveClass(/is-complete/);
+});
+
+test("checkbox rows preserve their marker when editing an inline date token", async ({ page }) => {
+  await openApp(page);
+  await createRows(page, ["[ ] Call !tomorrow 9am", "Other"]);
+  const row1 = (await rows(page)).nth(0);
+  await expect(row1.getByRole("checkbox", { name: "Mark task complete" })).not.toBeChecked();
+  await row1.locator(".tok-reminder").click();
+  const dialog = page.getByRole("dialog", { name: "Edit date and time" });
+  await dialog.getByLabel("Date").fill("2027-01-15");
+  await dialog.getByLabel("Time").fill("14:30");
+  await dialog.getByRole("button", { name: "Apply" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row1.locator(".tok-reminder")).toHaveText("!2027-01-15 14:30");
+  await row1.locator(".row-text-body").click();
+  await expect(row1.locator("textarea")).toHaveValue("[ ] Call !2027-01-15 14:30");
 });
 
 test("multi-row selection supports bulk indent, outdent, move and delete with one undo", async ({
@@ -137,20 +148,20 @@ test("multi-row selection supports bulk indent, outdent, move and delete with on
   await expectLines(page, ["A", "C", "D", "B"]);
 });
 
-test("shift-click selects a range and Ctrl+Shift+Enter cycles status for the range", async ({
+test("shift-click selects a range and Ctrl+Shift+Enter toggles checkboxes for the range", async ({
   page,
 }) => {
   await openApp(page);
-  await createRows(page, ["One", "Two", "Three"]);
+  await createRows(page, ["[ ] One", "[ ] Two", "[ ] Three"]);
   // Click the first row without shift, then shift-click the last row.
   const rowList = await rows(page);
-  await rowList.nth(0).locator(".row-text").click();
-  await rowList.nth(2).locator(".row-text").click({ modifiers: ["Shift"] });
+  await rowList.nth(0).locator(".row-text-body").click();
+  await rowList.nth(2).locator(".row-text-body").click({ modifiers: ["Shift"] });
   await expect(page.locator(".row.selected")).toHaveCount(3);
   await page.keyboard.press("Control+Shift+Enter");
-  for (let i = 0; i < 3; i++) {
-    await expect((await rows(page)).nth(i).getByRole("button", { name: "Status: todo" })).toBeVisible();
-  }
+  await expect((await rows(page)).nth(0).getByRole("checkbox", { name: "Mark task incomplete" })).toBeChecked();
+  await expect((await rows(page)).nth(1).getByRole("checkbox", { name: "Mark task incomplete" })).toBeChecked();
+  await expect((await rows(page)).nth(2).locator("textarea")).toHaveValue("[x] Three");
 });
 
 test("drag-and-drop moves a row inside another row with undo", async ({ page }) => {

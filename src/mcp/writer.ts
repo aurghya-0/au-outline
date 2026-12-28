@@ -34,7 +34,6 @@ export const WRITE_TOOL_NAMES = [
   "paste_outline",
   "add_node",
   "set_node_text",
-  "set_node_status",
   "move_node",
   "indent_node",
   "outdent_node",
@@ -398,14 +397,6 @@ export class OutlineWriter {
       case "set_node_text":
         edit = { op: "set_node_text", nodeId: requireNodeId(args, "nodeId"), text: requireString(args.text, "text") };
         break;
-      case "set_node_status": {
-        const status = args.status;
-        if (status !== null && status !== "todo" && status !== "doing" && status !== "done") {
-          throw new WriteError("invalid_argument", "status must be todo, doing, done or null");
-        }
-        edit = { op: "set_node_status", nodeId: requireNodeId(args, "nodeId"), status };
-        break;
-      }
       case "move_node": {
         const position = args.position;
         if (position !== "before" && position !== "after" && position !== "inside") {

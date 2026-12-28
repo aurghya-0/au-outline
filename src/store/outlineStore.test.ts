@@ -329,33 +329,31 @@ describe("OutlineStore editing", () => {
     expect(loaded.getText(b)).toBe("B");
   });
 
-  it("stores optional todo status in its own map and round-trips snapshots", () => {
+  it("toggles markdown checkboxes with undo, bulk grouping and snapshot round-trips", () => {
     const s = OutlineStore.create();
     const a = s.insertNode({ parentId: null, text: "A" })!;
-    expect(s.statusOf(a)).toBeNull();
-    expect(s.setStatus(a, "todo")).toBe(true);
-    expect(s.setStatus(a, "todo")).toBe(false);
-    expect(s.statusOf(a)).toBe("todo");
-    expect(s.cycleStatus(a)).toBe("doing");
-    expect(s.cycleStatus(a)).toBe("done");
-    expect(s.cycleStatus(a)).toBeNull();
-    expect(s.cycleStatus(a)).toBe("todo");
-    expect(s.setStatus(a, null)).toBe(true);
-    expect(s.setStatus(a, "nope" as never)).toBe(false);
-    expect(s.setStatus("missing", "todo")).toBe(false);
-    s.setStatus(a, "done");
+    const b = s.insertNode({ parentId: null, text: "[x] B" })!;
+    expect(s.toggleCheckbox(a)).toBe(true);
+    expect(s.getText(a)).toBe("[ ] A");
+    expect(s.toggleCheckbox(a)).toBe(true);
+    expect(s.getText(a)).toBe("[x] A");
     expect(s.undo()).toBe(true);
-    expect(s.statusOf(a)).toBeNull();
+    expect(s.getText(a)).toBe("[ ] A");
     expect(s.redo()).toBe(true);
-    expect(s.statusOf(a)).toBe("done");
+    expect(s.getText(a)).toBe("[x] A");
+    expect(s.toggleCheckbox("missing")).toBe(false);
+
+    expect(s.toggleCheckboxMany([a, b])).toBe(true);
+    expect(s.getText(a)).toBe("[ ] A");
+    expect(s.getText(b)).toBe("[ ] B");
+    expect(s.undo()).toBe(true);
+    expect(s.getText(a)).toBe("[x] A");
+    expect(s.getText(b)).toBe("[x] B");
 
     const loaded = OutlineStore.load(s.save());
-    expect(loaded.statusOf(a)).toBe("done");
-    expect(loaded.getText(a)).toBe("A");
-    // Older shapes without the status map still load.
-    const bare = OutlineStore.create();
-    const b = bare.insertNode({ parentId: null, text: "B" })!;
-    expect(OutlineStore.load(bare.save()).statusOf(b)).toBeNull();
+    expect(loaded.getText(a)).toBe("[x] A");
+    expect(loaded.getText(b)).toBe("[x] B");
+    expect(s.markdown(s.topLevelIds())).toBe("- [x] A\n- [x] B");
   });
 
   it("bulk indents, outdents, moves and deletes with one undo step", () => {

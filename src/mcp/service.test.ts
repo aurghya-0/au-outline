@@ -52,11 +52,8 @@ async function makeWorkFixture(): Promise<WorkFixture> {
     "Work",
     (store) => {
       ids.projects = store.insertNode({ parentId: null, text: "Projects #work" })!;
-      store.setStatus(ids.projects, "todo");
       ids.alpha = store.insertNode({ parentId: ids.projects, text: "Alpha **bold** !tomorrow 9am" })!;
-      store.setStatus(ids.alpha, "doing");
       ids.gamma = store.insertNode({ parentId: ids.projects, text: "Gamma #home" })!;
-      store.setStatus(ids.gamma, "done");
       ids.reference = store.insertNode({
         parentId: null,
         text: `Reference ((${ids.projects}|the target))`,
@@ -122,15 +119,15 @@ describe("OutlineService read-only tools", () => {
       const first = await service.getOutline({ outlineId: "work", limit: 2 });
       expect(first.outline).toMatchObject({ id: "work", title: "Work", nodeCount: 5, localOnly: false });
       expect(first.rows).toMatchObject([
-        { id: ids.projects, parentId: null, depth: 0, status: "todo", text: "Projects #work" },
-        { id: ids.alpha, parentId: ids.projects, depth: 1, status: "doing", text: "Alpha **bold** !tomorrow 9am" },
+        { id: ids.projects, parentId: null, depth: 0, text: "Projects #work" },
+        { id: ids.alpha, parentId: ids.projects, depth: 1, text: "Alpha **bold** !tomorrow 9am" },
       ]);
       expect(first.hasMore).toBe(true);
       expect(first.totalRows).toBe(5);
       const second = await service.getOutline({ outlineId: "work", limit: 2, cursor: first.nextCursor as string });
       expect(second.rows).toMatchObject([
-        { id: ids.gamma, depth: 1, status: "done" },
-        { id: ids.reference, depth: 0, status: null },
+        { id: ids.gamma, depth: 1 },
+        { id: ids.reference, depth: 0 },
       ]);
       const third = await service.getOutline({ outlineId: "work", limit: 2, cursor: second.nextCursor as string });
       expect(third.rows).toMatchObject([{ id: ids.later, text: "Later root" }]);
@@ -210,7 +207,7 @@ describe("OutlineService read-only tools", () => {
     }
   });
 
-  it("gets one node with status, tags, ancestors, children and backlinks", async () => {
+  it("gets one node with tags, ancestors, children and backlinks", async () => {
     const { service, ids } = await makeWorkFixture();
     try {
       const result = await service.getNode({ outlineId: "work", nodeId: ids.projects });
@@ -221,12 +218,11 @@ describe("OutlineService read-only tools", () => {
           parentId: null,
           depth: 0,
           text: "Projects #work",
-          status: "todo",
           tags: ["work"],
           ancestors: [],
           children: [
-            { id: ids.alpha, status: "doing" },
-            { id: ids.gamma, status: "done", text: "Gamma #home" },
+            { id: ids.alpha, text: "Alpha **bold** !tomorrow 9am" },
+            { id: ids.gamma, text: "Gamma #home" },
           ],
         },
       });
@@ -263,8 +259,6 @@ describe("OutlineService read-only tools", () => {
       const tag = await service.searchOutlines({ query: "tag:work" });
       expect(tag.hits).toHaveLength(1);
       expect((tag.hits as Array<{ text: string }>)[0]!.text).toContain("Projects");
-      const doing = await service.searchOutlines({ query: "status:doing" });
-      expect((doing.hits as Array<{ text: string }>)[0]!.text).toContain("Alpha");
       const reminder = await service.searchOutlines({ query: "has:reminder" });
       expect((reminder.hits as Array<Record<string, unknown>>).map((h) => h.outlineId)).toEqual(["work", "life"]);
       const dueToday = await service.searchOutlines({ query: "due:today" });

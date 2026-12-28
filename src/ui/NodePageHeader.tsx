@@ -1,9 +1,10 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent } from "react";
+import { parseCheckboxPrefix } from "../model/checkbox";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 import { RichText } from "./RichText";
-import { StatusButton } from "./StatusButton";
+import { TaskCheckbox } from "./TaskCheckbox";
 
 interface NodePageHeaderProps {
   store: OutlineStore;
@@ -13,7 +14,6 @@ interface NodePageHeaderProps {
   onEnter: () => void;
   onZoomOut: () => void;
   onDeleteRoot: () => void;
-  onCycleStatus: (id: NodeId) => void;
 }
 
 export function NodePageHeader({
@@ -24,7 +24,6 @@ export function NodePageHeader({
   onEnter,
   onZoomOut,
   onDeleteRoot,
-  onCycleStatus,
 }: NodePageHeaderProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   useSyncExternalStore(subscribe, () => store.revision());
@@ -56,7 +55,6 @@ export function NodePageHeader({
         ))}
       </nav>
       <div className="node-page-title-row">
-        <StatusButton store={store} id={rootId} onCycle={onCycleStatus} />
         <NodePageTitle
           store={store}
           id={rootId}
@@ -139,9 +137,11 @@ function NodePageTitle({
   };
 
   if (!editing) {
+    const checkbox = parseCheckboxPrefix(text);
+    const displayText = checkbox ? checkbox.body : text;
     return (
       <div
-        className="node-page-title-display"
+        className={`node-page-title-display${checkbox?.checked ? " is-complete" : ""}`}
         role="button"
         tabIndex={0}
         aria-label={`Edit page title: ${text || "untitled"}`}
@@ -159,8 +159,19 @@ function NodePageTitle({
           }
         }}
       >
+        {checkbox && (
+          <TaskCheckbox
+            checked={checkbox.checked}
+            onToggle={() => store.toggleCheckbox(id)}
+          />
+        )}
         {text ? (
-          <RichText text={text} />
+          <span className="node-page-title-body">
+            <RichText
+              text={displayText}
+              sourceOffset={checkbox ? checkbox.bodyStart : 0}
+            />
+          </span>
         ) : (
           <span className="node-page-title-placeholder">Untitled node</span>
         )}

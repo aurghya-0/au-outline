@@ -3,16 +3,20 @@ import { parseRichText } from "./richText";
 
 describe("rich text composition", () => {
   it("runs semantic highlighting inside bold/italic/link text", () => {
-    const text = "**tomorrow 9am** *todo* [Dec 27](https://a.test)";
+    const text = "**tomorrow 9am** *14:00* [Dec 27](https://a.test)";
     const segs = parseRichText(text, { locale: "en-US" });
     const dates = segs.filter((s) => s.semanticKind === "date");
     expect(dates.map((s) => s.text)).toEqual(["tomorrow", "Dec 27"]);
     expect(dates[0]).toMatchObject({ bold: true, semanticClass: "tok-date" });
     expect(dates[1]).toMatchObject({ link: "https://a.test", semanticClass: "tok-date" });
-    const status = segs.find((s) => s.semanticKind === "status");
-    expect(status).toMatchObject({ text: "todo", italic: true, semanticClass: "tok-status tok-todo" });
-    const time = segs.find((s) => s.semanticKind === "time");
-    expect(time).toMatchObject({ text: "9am", bold: true, semanticClass: "tok-time" });
+    const time = segs.find((s) => s.semanticKind === "time" && s.italic);
+    expect(time).toMatchObject({ text: "14:00", italic: true, semanticClass: "tok-time" });
+    expect(segs.filter((s) => s.semanticKind !== null).map((s) => s.text)).toEqual([
+      "tomorrow",
+      "9am",
+      "14:00",
+      "Dec 27",
+    ]);
   });
 
   it("suppresses semantic highlighting inside inline code", () => {

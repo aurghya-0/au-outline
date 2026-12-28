@@ -1,3 +1,5 @@
+import { Icon } from "./Icon";
+
 export interface Toast {
   id: number;
   message: string;
@@ -21,7 +23,7 @@ export function Toasts({ toasts, onDismiss }: ToastsProps) {
             aria-label="Dismiss notification"
             onClick={() => onDismiss(toast.id)}
           >
-            ×
+            <Icon name="close" size={13} />
           </button>
         </div>
       ))}

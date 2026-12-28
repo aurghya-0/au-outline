@@ -5,16 +5,27 @@ import { parseNodeRefs, referencesNode } from "./refs";
 describe("tags", () => {
   it("parses #tag tokens with boundaries, unicode and lower-casing", () => {
     const text = "Buy #Milk and #Home_Stuff (#urgent) [#later] email@#notatag foo#bar #todo #doing #done";
-    expect(parseTags(text).map((t) => t.tag)).toEqual(["milk", "home_stuff", "urgent", "later"]);
+    expect(parseTags(text).map((t) => t.tag)).toEqual([
+      "milk",
+      "home_stuff",
+      "urgent",
+      "later",
+      "todo",
+      "doing",
+      "done",
+    ]);
     expect(parseTags(text).map((t) => text.slice(t.start, t.end))).toEqual([
       "#Milk",
       "#Home_Stuff",
       "#urgent",
       "#later",
+      "#todo",
+      "#doing",
+      "#done",
     ]);
     expect(hasTag(text, "Milk")).toBe(true);
     expect(hasTag(text, "#urgent")).toBe(true);
-    expect(hasTag(text, "todo")).toBe(false);
+    expect(hasTag(text, "todo")).toBe(true);
     expect(hasTag("text #täg-1", "täg-1")).toBe(true);
   });
 

@@ -1,6 +1,5 @@
 import { parseMarkdownOutline } from "../model/importers";
-import { parseTodoStatus } from "../model/types";
-import type { NodeId, TodoStatus } from "../model/types";
+import type { NodeId } from "../model/types";
 import { OutlineStore } from "../store/outlineStore";
 import { WriteError } from "./codes";
 import type { Frontier } from "./codes";
@@ -70,12 +69,6 @@ export interface SetNodeTextEdit {
   text: string;
 }
 
-export interface SetNodeStatusEdit {
-  op: "set_node_status";
-  nodeId: NodeId;
-  status: TodoStatus | null;
-}
-
 export interface MoveNodeEdit {
   op: "move_node";
   nodeId: NodeId;
@@ -103,7 +96,6 @@ export interface RenameOutlineEdit {
 export type OutlineEdit =
   | AddNodeEdit
   | SetNodeTextEdit
-  | SetNodeStatusEdit
   | MoveNodeEdit
   | NodeRefEdit
   | AppendMarkdownEdit
@@ -170,11 +162,6 @@ function validateEditShape(edit: OutlineEdit): number {
     case "set_node_text":
       validateText(edit.text);
       return textBytes(edit.text);
-    case "set_node_status":
-      if (edit.status !== null && parseTodoStatus(edit.status) === null) {
-        throw new WriteError("invalid_argument", "status must be todo, doing, done or null");
-      }
-      return 0;
     case "move_node":
       if (edit.position !== "before" && edit.position !== "after" && edit.position !== "inside") {
         throw new WriteError("invalid_argument", "position must be before, after or inside");
@@ -251,14 +238,6 @@ export function applyEdit(store: OutlineStore, edit: OutlineEdit): EditResult {
       validateText(edit.text);
       requireLive(store, edit.nodeId);
       const changed = store.setText(edit.nodeId, edit.text);
-      return { changedNodeIds: changed ? [edit.nodeId] : [], createdNodeIds: [] };
-    }
-    case "set_node_status": {
-      requireLive(store, edit.nodeId);
-      if (edit.status !== null && parseTodoStatus(edit.status) === null) {
-        throw new WriteError("invalid_argument", "status must be todo, doing, done or null");
-      }
-      const changed = store.setStatus(edit.nodeId, edit.status);
       return { changedNodeIds: changed ? [edit.nodeId] : [], createdNodeIds: [] };
     }
     case "move_node": {
@@ -357,13 +336,6 @@ export function editForTool(tool: string, args: Record<string, unknown>): Outlin
       };
     case "set_node_text":
       return { op: "set_node_text", nodeId: argNodeId(args, "nodeId"), text: argString(args, "text") };
-    case "set_node_status": {
-      const status = args.status;
-      if (status !== null && status !== "todo" && status !== "doing" && status !== "done") {
-        throw new WriteError("invalid_argument", "status must be todo, doing, done or null");
-      }
-      return { op: "set_node_status", nodeId: argNodeId(args, "nodeId"), status };
-    }
     case "move_node": {
       const position = args.position;
       if (position !== "before" && position !== "after" && position !== "inside") {
@@ -433,7 +405,7 @@ export function previewEdits(store: OutlineStore, edits: readonly OutlineEdit[])
   }
 }
 
-/** Node ids whose structure, text or status differs between two stores. */
+/** Node ids whose structure or text differs between two stores. */
 export function changedBetween(before: OutlineStore, after: OutlineStore): NodeId[] {
   const ids = new Set<NodeId>();
   for (const id of before.state.nodes.keys()) ids.add(id);
@@ -443,10 +415,6 @@ export function changedBetween(before: OutlineStore, after: OutlineStore): NodeI
     const a = before.state.nodes.get(id);
     const b = after.state.nodes.get(id);
     if (!a || !b || a.parentId !== b.parentId || a.rank !== b.rank || a.deleted !== b.deleted) {
-      changed.push(id);
-      continue;
-    }
-    if (before.state.status.get(id) !== after.state.status.get(id)) {
       changed.push(id);
       continue;
     }

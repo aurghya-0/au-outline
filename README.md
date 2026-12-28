@@ -35,8 +35,8 @@
 | 🔎 | **Organization** | Cross-outline search (`Ctrl/Cmd+Shift+F`) with titles/breadcrumbs, inline `#tags` (`tag:` filter), node mirrors `((id|alias))`, backlinks/tag chips, local history checkpoints with preview/restore |
 | 🎨 | **Simple rich text** | Inline Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, safe `[text](url)` links) rendered on non-focused rows; the focused row stays raw text |
 | 🧮 | **MathJax math** | Inline `$...$` / `\(...\)` and display `$$...$$` / `\[...\]` TeX rendered to SVG on non-focused rows and page titles; MathJax loads lazily only when math appears |
-| ✅ | **Structured todo status** | `none → todo → doing → done`, stored in its own CRDT map |
-| 🔖 | **Inline semantic highlighting** | Dates, times, statuses (`todo` / `doing` / `done`) and `!` reminders, click-to-edit date/time pills, recurring `daily` / `weekly` reminders (`xN` for finite), and structured search (`status:todo`, `has:reminder`, `due:today`) |
+| ☑️ | **Markdown checkboxes** | Start a row with `[ ]` / `[x]` (or press `Ctrl/Cmd+Shift+Enter`) to make a checkbox task; click the square or use the shortcut to complete it; checked rows are struck through and round-trip Markdown import/export |
+| 🔖 | **Inline semantic highlighting** | Dates, times and `!` reminders, click-to-edit date/time pills, recurring `daily` / `weekly` reminders (`xN` for finite), and structured search (`tag:`, `has:reminder`, `due:today`) |
 | 📥 | **Markdown / OPML import** | As a new outline or appended at root, plus Markdown / OPML / JSON export |
 | 🔌 | **Agent MCP server** | Local stdio MCP server (`au-outline-mcp`) for Codex, Claude Code, Antigravity, Pi and Oh My Pi: read tools/resources; opt-in writes via authenticated app bridge or locked standalone mode, checkpoints/trash/idempotency/audit; shipped with installers |
 | 🌗 | **Light / dark theme** | Topbar switch overrides the OS color scheme and persists in `settings.json` |
@@ -95,7 +95,7 @@ cargo test
 
 - `.github/workflows/ci.yml` runs typecheck, Vitest, the 10k benchmark gate, frontend build, Playwright E2E and Rust fmt/clippy/tests on pushes and pull requests.
 - `.github/workflows/release.yml` runs on `v*` tags (or manual dispatch with a matching tag): verifies the tag against `package.json`, `tauri.conf.json`, `Cargo.toml` and `src/mcp/version.ts`, builds the Bun sidecar and installers for **Windows x64** (MSI/NSIS), **Windows ARM64** (MSI/NSIS) and **Linux x64** (`deb`/AppImage), then publishes a GitHub Release with `SHA256SUMS.txt`. Installers are currently unsigned, and Windows installers stop the MCP sidecar process before replacing or removing files so updates/uninstalls are not blocked by a running `au-outline-mcp.exe`.
-- Releases: [`v0.1.0`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.0) (M10 MCP writes/live bridge foundation), [`v0.1.1`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.1) (light/dark theme switch + CI stabilization), and [`v0.1.2`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2) (node pages/deep links, MathJax inline/display math, optional status placeholders, full-screen sectioned Settings, and Windows installer sidecar shutdown hooks). Each release ships unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage and `SHA256SUMS.txt`.
+- Releases: [`v0.1.0`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.0) (M10 MCP writes/live bridge foundation), [`v0.1.1`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.1) (light/dark theme switch + CI stabilization), and [`v0.1.2`](https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2) (node pages/deep links, MathJax inline/display math, full-screen sectioned Settings, and Windows installer sidecar shutdown hooks). Each release ships unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage and `SHA256SUMS.txt`.
 
 ---
 
@@ -108,11 +108,11 @@ cargo test
 | `Tab` / `Shift+Tab` | Indent under previous sibling / outdent |
 | `Alt+Shift+↑/↓` (mac: `Cmd+Shift+↑/↓`) | Move row among siblings |
 | `Ctrl/Cmd+Enter` | Collapse / expand row |
-| `Ctrl/Cmd+Shift+Enter` | Cycle status: none → todo → doing → done |
+| `Ctrl/Cmd+Shift+Enter` | Toggle checkbox on the row/selected range (creates `[ ]` if absent) |
 | `Shift+↑/↓` or `Shift+click` | Select a contiguous range of rows for bulk operations |
 | `Tab` / `Shift+Tab` over a range | Bulk indent / outdent selected rows |
 | `Alt+Shift+↑/↓` over a range | Bulk move selected rows |
-| Drag the `⠿` handle | Move a row or selected range before / after / inside another row |
+| Drag the grip handle | Move a row or selected range before / after / inside another row |
 | Click a date/time/reminder pill | Edit it in the date/time dialog |
 | `Ctrl/Cmd+]` / `Ctrl/Cmd+[` | Open the focused row as its own page / go up one page |
 | `$...$` / `\(...\)` | Inline TeX math (rendered with MathJax on blur) |
@@ -125,12 +125,12 @@ cargo test
 | `Ctrl/Cmd+C / X / V` | Native with selected text; empty selection copies/cuts subtree; paste inserts subtree or multi-line tree |
 | `Ctrl/Cmd+F` | Search the open outline (Enter jumps, Esc closes) |
 | `Ctrl/Cmd+Shift+F` | Search across all outlines (Enter opens the selected hit) |
-| `#tag` | Inline tag; search with `tag:name` (status words `#todo` / `#doing` / `#done` stay status tokens) |
+| `#tag` | Inline tag; search with `tag:name` |
 | `((nodeId\|alias))` | Inline mirror link to another row in the open outline; click to jump, missing targets render as missing |
 | Topbar **History** | View local checkpoints, preview and restore one (restore is a new undoable version) |
 | `F1` | Shortcut help |
 
-> 💡 Click a triangle to collapse/expand; click a bullet to open that node as its own page. Inline markdown, math, and semantic highlighting are presentational over plain text — the focused row always shows the source; no formatted-span CRDT is stored. Reminder chips fire an in-app toast while the app is open; markdown links open through the validated external opener.
+> 💡 Click a triangle to collapse/expand; click a bullet to open that node as its own page. Inline markdown, math, checkboxes, and semantic highlighting are presentational over plain text — the focused row always shows the source; no formatted-span CRDT is stored. Write `[ ] task` / `[x] done` at the start of a row or press `Ctrl/Cmd+Shift+Enter` to toggle a checkbox. Reminder chips fire an in-app toast while the app is open; markdown links open through the validated external opener.
 >
 > 📥 Import Markdown or OPML from the topbar **Import…** menu: choose *Markdown/OPML as new outline* or *Append to open outline*. Files are capped at 5 MB / 100k nodes / depth 200.
 
@@ -202,8 +202,8 @@ pnpm mcp:build                                  # dist-mcp/au-outline-mcp(.exe) 
 ./dist-mcp/au-outline-mcp.exe --data-dir "$APPDATA/com.auoutline.app" --read-only
 ```
 
-- 🔍 **Reads**: `list_outlines`, paginated `get_outline` (subtree/depth/byte caps + version frontier), `get_node` (tags/backlinks), `search_outlines` (`tag:`, `status:`, `has:reminder`, `due:`), `export_outline` (Markdown/OPML/JSON).
-- ✍️ **Opt-in writes**: `create_outline`, `rename_outline`/`set_outline_title`, `delete_outline` (moves to local `trash/`, never deletes R2), `append_markdown`/`paste_outline`, `add_node`, `set_node_text`, `set_node_status`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `apply_edits` (batch/dryRun/idempotencyKey/expectedVersion), `list_history`, `restore_checkpoint`.
+- 🔍 **Reads**: `list_outlines`, paginated `get_outline` (subtree/depth/byte caps + version frontier), `get_node` (tags/backlinks), `search_outlines` (`tag:`, `has:reminder`, `due:`), `export_outline` (Markdown/OPML/JSON).
+- ✍️ **Opt-in writes**: `create_outline`, `rename_outline`/`set_outline_title`, `delete_outline` (moves to local `trash/`, never deletes R2), `append_markdown`/`paste_outline`, `add_node`, `set_node_text`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `apply_edits` (batch/dryRun/idempotencyKey/expectedVersion), `list_history`, `restore_checkpoint`.
 - 🔐 **Concurrency/safety**: per-outline `outline.lock` (app vs sidecar, stale recovery by dead PID/30 s lease), authenticated `127.0.0.1` app bridge (`mcp-bridge.json`, token, version handshake), expectedVersion conflicts (`version_conflict` with current frontier), idempotency cache, automatic pre-write checkpoint, 200-edit/1 MiB/64 KiB limits, metadata-only rotating `mcp.log`, resource-update notifications for subscribed `outline://` URIs.
 - 📄 **Resources**: `outline://{outlineId}` and `outline://{outlineId}/node/{nodeId}` (Markdown snapshots).
 - 🧩 **Settings → MCP server**: sidecar path, copyable configs for OpenAI Codex, Claude Code, Antigravity, Pi and Oh My Pi (omp), `Allow MCP writes` toggle (persisted as `mcpAllowWrites` in `settings.json`), bridge status/path and Stop/Start bridge. See [`docs/mcp.md`](docs/mcp.md) for the compatibility matrix, write semantics, limits and measured latency.
@@ -240,8 +240,8 @@ sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), 
 
 | Suite | Coverage |
 |---|---|
-| 🧪 `pnpm test` | **248 Vitest tests** (33 files) across model, row cache, CRDT convergence, persistence, history, cross-outline search, tags/refs, sync engine/crypto/background/OAuth, Worker handler (D1 tokens + OAuth + CORS + delete), highlighting, markdown/rich-text, TeX parsing, MathJax SVG/sanitization, node page routing, importers, reminders/scheduler, MCP storage/service/protocol/config/stdio (33 tests), and MCP operations/writer (locks, bridge, idempotency, dry-run, audit, trash, restore) |
-| 🎭 `pnpm e2e` | **57 Playwright tests** (run serially because sync tests share one local fake-R2 server; full Chromium channel for reliable downloads): editing/keymap, node pages/breadcrumbs/deep links, MathJax inline/display rendering, multi-outline workflows, persistence/reload, search, cross-outline search, mirrors/backlinks/tags, history restore, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, structured status, bulk selection, drag-and-drop, Markdown/OPML import, token editor, reminder toast, E2E encryption lock/unlock/recovery, OAuth sign-in/revoke, background all-outline sync, hidden-outline restore and delete-everywhere, full-screen Settings sections + MCP write opt-in toggle |
+| 🧪 `pnpm test` | **252 Vitest tests** (34 files) across model, row cache, CRDT convergence, persistence, history, cross-outline search, tags/refs, sync engine/crypto/background/OAuth, Worker handler (D1 tokens + OAuth + CORS + delete), highlighting, markdown/rich-text, checkbox parsing/import-export, TeX parsing, MathJax SVG/sanitization, node page routing, importers, reminders/scheduler, MCP storage/service/protocol/config/stdio (33 tests), and MCP operations/writer (locks, bridge, idempotency, dry-run, audit, trash, restore) |
+| 🎭 `pnpm e2e` | **58 Playwright tests** (run serially because sync tests share one local fake-R2 server; full Chromium channel for reliable downloads): editing/keymap, checkboxes (click/shortcut/undo/reload), node pages/breadcrumbs/deep links, MathJax inline/display rendering, multi-outline workflows, persistence/reload, search, cross-outline search, mirrors/backlinks/tags, history restore, IME composition, sync convergence/deletion, URL validation, narrow layout, semantic highlighting, inline markdown/rich text, bulk selection, drag-and-drop, Markdown/OPML import, token editor, reminder toast, E2E encryption lock/unlock/recovery, OAuth sign-in/revoke, background all-outline sync, hidden-outline restore and delete-everywhere, full-screen Settings sections + MCP write opt-in toggle, theme persistence |
 | 📊 `pnpm bench` | Gates on 100k-node outlines: load **≤ 1.5 s**, flatten **≤ 300 ms**, collapse **≤ 5 ms**, search **≤ 100 ms**, RSS **≤ 500 MB**; `pnpm bench:10k` runs the same gates in CI |
 | 🔌 `pnpm mcp:bench` | 100k MCP sidecar gates: first page ≤ 500 ms, second page ≤ 500 ms, warm search ≤ 100 ms (initialize/list recorded) |
 | 🦀 Rust tests | **10 tests**: framed logs + shared MCP fixture parity, path validation, URL/method validation, keychain roundtrip and settings/sync state |
@@ -250,9 +250,9 @@ sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), 
 
 ## 🏁 Status and limits
 
-- v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance, **M8** sync/security/release (external deployment pending), **M9** MCP reads, **M10** MCP writes and **v0.1.2** node pages/MathJax/full-screen settings are implemented. Details in [`docs/plan.md`](docs/plan.md):
+- v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance, **M8** sync/security/release (external deployment pending), **M9** MCP reads, **M10** MCP writes, **v0.1.2** node pages/MathJax/full-screen settings and the post-v0.1.2 ruled-page UI redesign with Markdown checkboxes are implemented. Details in [`docs/plan.md`](docs/plan.md):
 
-- 🚀 **M8 Sync, security & release** — **implemented, external deployment pending**: Worker multi-user OAuth/D1 tokens, E2E encryption, background all-outline sync, remote delete/restore; GitHub Actions CI is green and releases `v0.1.0`/`v0.1.1`/`v0.1.2` publish unsigned Windows x64/ARM64 and Linux x64 installers. `v0.1.2` adds node pages, MathJax math, optional status placeholders, full-screen Settings and Windows installer sidecar shutdown hooks. Remaining: real Cloudflare deployment, signed installers, cross-platform native validation.
+- 🚀 **M8 Sync, security & release** — **implemented, external deployment pending**: Worker multi-user OAuth/D1 tokens, E2E encryption, background all-outline sync, remote delete/restore; GitHub Actions CI is green and releases `v0.1.0`/`v0.1.1`/`v0.1.2` publish unsigned Windows x64/ARM64 and Linux x64 installers. `v0.1.2` adds node pages, MathJax math, full-screen Settings and Windows installer sidecar shutdown hooks; checkboxes and the ruled-page redesign are in the working tree after v0.1.2. Remaining: real Cloudflare deployment, signed installers, cross-platform native validation.
 - 🔌 **M9 Local MCP server (read-only)** — **done**: standalone stdio MCP sidecar (`src/mcp/`, self-contained Bun-compiled exe), tools/resources/structured errors/limits, config CLI + Settings panel, `docs/mcp.md`; verified with MCP Inspector, Claude Code 2.1.332 and Pi 1.11.0, 100k latency gates pass. Codex/Antigravity not installed; omp config docs checked but non-interactive smoke did not load MCP entries.
 - ✍️ **M10 MCP writes, live bridge & distribution** — **done**: opt-in write tools with expectedVersion/conflict/idempotency/dryRun/checkpoints, per-outline lock + authenticated `127.0.0.1` app bridge, trash (never R2 delete), metadata-only audit log, resource notifications, sidecar packaged via Tauri `externalBin`, Settings path/write toggle/bridge controls. Native release smoke verified live bridge write → UI → undo and closed-app standalone write → relaunch; MCP Inspector + Claude Code/Pi smokes from M9 carry forward; Codex/Antigravity not installed and omp interactive session not smoke-tested.
 

@@ -47,9 +47,9 @@ All read tools are annotated `readOnlyHint: true`, `destructiveHint: false`, `id
 | Tool | Inputs | Result |
 |---|---|---|
 | `list_outlines` | none | `{ outlines: [{ id, title, updatedAt, nodeCount, localOnly }] }` in index order. `nodeCount` is `null` if unreadable; `localOnly` means no `sync.json` exists. |
-| `get_outline` | `outlineId`; optional `rootId`, `limit` (200 default, 1000 max), `cursor`, `maxDepth` (0–200), `maxBytes` (16 KiB–1 MiB, default 256 KiB) | Rows in expanded document order (UI collapse/zoom ignored): `{ id, parentId, depth, rank, text, status }`, `version` frontier, `nextCursor`, `hasMore`, `totalRows`, `outline` summary and `warnings`. `textTruncated` marks rows cut at 16k chars. Cursors bind outline + root + maxDepth. |
-| `get_node` | `outlineId`, `nodeId` | `{ outlineId, version, node: { id, parentId, depth, rank, text, status, tags, ancestors, children, backlinks }, warnings? }`. |
-| `search_outlines` | `query`; optional `limit` (50 default, 200 max), `cursor`, `maxBytes` | Global search semantics: plain text + `tag:`, `status:todo|doing|done|none`, `has:reminder`, `due:today|tomorrow|week|overdue`. Hits include outline title, breadcrumb, match index/length. Cache refreshes when outline file stats change. |
+| `get_outline` | `outlineId`; optional `rootId`, `limit` (200 default, 1000 max), `cursor`, `maxDepth` (0–200), `maxBytes` (16 KiB–1 MiB, default 256 KiB) | Rows in expanded document order (UI collapse/zoom ignored): `{ id, parentId, depth, rank, text }`, `version` frontier, `nextCursor`, `hasMore`, `totalRows`, `outline` summary and `warnings`. `textTruncated` marks rows cut at 16k chars. Cursors bind outline + root + maxDepth. |
+| `get_node` | `outlineId`, `nodeId` | `{ outlineId, version, node: { id, parentId, depth, rank, text, tags, ancestors, children, backlinks }, warnings? }`. |
+| `search_outlines` | `query`; optional `limit` (50 default, 200 max), `cursor`, `maxBytes` | Global search semantics: plain text + `tag:`, `has:reminder`, `due:today|tomorrow|week|overdue`. Hits include outline title, breadcrumb, match index/length. Cache refreshes when outline file stats change. |
 | `export_outline` | `outlineId`, `format: markdown|opml|json` | `{ outlineId, format, title, bytes, content }` (5 MB cap, same JSON shape as desktop export). |
 
 Read results that support writes include a `version` frontier (peer counter map) used for `expectedVersion`.
@@ -67,11 +67,10 @@ Every write returns `{ outlineId, tool, version, changedNodeIds, createdNodeIds,
 | `paste_outline` | `outlineId`, `text`, `parentId?`, `afterId?`, `expectedVersion?` | Alias accepting `text` as Markdown/plain list. |
 | `add_node` | `outlineId`, `text`, `parentId?`, `afterId?`, `expectedVersion?` | Insert one node. |
 | `set_node_text` | `outlineId`, `nodeId`, `text`, `expectedVersion?` | Minimal Loro splice. Max 64 KiB text/row. |
-| `set_node_status` | `outlineId`, `nodeId`, `status: todo|doing|done|null`, `expectedVersion?` | Structured status update. |
 | `move_node` | `outlineId`, `nodeId`, `targetId`, `position: before|after|inside`, `expectedVersion?` | Cycle rejection (`invalid_move`). |
 | `indent_node` / `outdent_node` | `outlineId`, `nodeId`, `expectedVersion?` | Single-node structural move. |
 | `delete_node` | `outlineId`, `nodeId`, `expectedVersion?` | Tombstones node + descendants (undoable; recoverable via history checkpoint). |
-| `apply_edits` | `outlineId`, `edits`, `dryRun?`, `expectedVersion?`, `idempotencyKey?` | Ordered batch in one undo step. Edit ops: `add_node`, `set_node_text`, `set_node_status`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `append_markdown`, `rename_outline`. Max 200 edits / 1 MiB batch text. `dryRun: true` returns predicted `changedNodeIds`/`createdNodeIds`/`nodeCount` and writes nothing (no lock, checkpoint, audit or idempotency file). `idempotencyKey` caches the result in `mcp-idempotency.json`; a retry returns the cached result with `idempotent: true`. |
+| `apply_edits` | `outlineId`, `edits`, `dryRun?`, `expectedVersion?`, `idempotencyKey?` | Ordered batch in one undo step. Edit ops: `add_node`, `set_node_text`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `append_markdown`, `rename_outline`. Max 200 edits / 1 MiB batch text. `dryRun: true` returns predicted `changedNodeIds`/`createdNodeIds`/`nodeCount` and writes nothing (no lock, checkpoint, audit or idempotency file). `idempotencyKey` caches the result in `mcp-idempotency.json`; a retry returns the cached result with `idempotent: true`. |
 | `list_history` | `outlineId` | List local history checkpoints (`id`, `timestamp`, `label`, `frontiers`). Read-only; works even when writes are disabled. |
 | `restore_checkpoint` | `outlineId`, `checkpointId`, `expectedVersion?` | Restore a checkpoint as a new undoable version, returns changed ids. |
 

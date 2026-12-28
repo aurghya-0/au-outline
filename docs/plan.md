@@ -47,6 +47,8 @@ the blob format reserves room for it; no app name beyond the repo name.
 | Settings | Full-screen sectioned view (`Sync`, `Encryption`, `MCP server`, `Maintenance`) with left nav; only the active panel is mounted/scrollable; Back/Esc and focus trap preserve prior behavior | Avoids an endlessly scrolling modal; each task has its own focused screen; responsive horizontal nav on narrow windows | Stacked scrolling modal, multiple modal pages |
 | Windows installer lifecycle | NSIS `installerHooks` (`NSIS_HOOK_PREINSTALL`/`PREUNINSTALL`) and WiX fragment custom action (`KillMcpSidecar` before `InstallValidate`) stop `au-outline-mcp.exe` before replacing/removing files | MCP clients can keep the stdio sidecar alive independently of the desktop app, locking the exe; killing it makes updates/uninstalls reliable | Renaming locked binaries, requiring clients to close MCP sessions manually |
 | Math rendering | MathJax 3 (`mathjax-full` source modules, `liteAdaptor`, TeX→SVG, `html` package excluded + SVG sanitization), lazy dynamic import and cache | Self-contained offline SVG under the Tauri CSP with no network/font fetch; lazy chunk keeps startup unaffected | KaTeX/remote CDN (user asked MathJax; offline requirement) |
+| Task checkboxes | Leading Markdown `[ ]` / `[x]` markers in node text render as square checkboxes on idle rows and page titles; click or `Ctrl/Cmd+Shift+Enter` toggles by minimal text splice (prefixes `[ ]` when absent); checked rows are muted/struck | User rejected the tri-state todo status cycle as visually noisy; text markers keep CRDT sync, undo, history, search, import/export and MCP text tools; no extra map/schema; old snapshots retain the ignored legacy `status` map (no silent data loss) | Boolean CRDT map + new MCP mutation (status cycle already existed and was removed) |
+| Visual direction | "Reference-setting ruled page": unbleached bone paper, iron-black ink, one vermilion rubric accent, serif prose rows/titles (system Sitka/Charter stack) with system-sans chrome, hairline left rail, bracket focus marks, authored SVG icons, square checkboxes; see `PRODUCT.md` and `DESIGN.md` | Writing-first identity for an Operate-mode tool; the rail and focus brackets are the signature move; both light and dark palettes derive from the desk scene | Default neutral Workflowy-like chrome, color-handled dashboard look |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, wrangler | Standard | — |
 | Export dialog | `tauri-plugin-dialog` save dialog + `write_text_file`; browser fallback uses a Blob download | Native save path with filters; same button works in Playwright | Hard-coded Downloads path |
 | Styling | Plain CSS with custom properties, light/dark | No runtime cost | CSS-in-JS |
@@ -521,8 +523,8 @@ Arrow keys, Home/End, word/line selection inside the textarea remain native.
 
 ### Inline semantic highlighting (M5, v1.1)
 
-Highlight recognised tokens inside row text: dates, times, `todo` / `doing` / `done`
-status, and reminders. Purely presentational — the text stays plain, nothing new is
+Highlight recognised tokens inside row text: dates, times and reminders.
+Purely presentational — the text stays plain, nothing new is
 stored in the Loro doc or on disk, and spans are derived from the row text on render
 so concurrent edits and undo need no special handling. No new dependency.
 
@@ -531,8 +533,7 @@ left-to-right longest match; matches inside URLs/email addresses are skipped):
 
 | Kind | Recognised | Look |
 |---|---|---|
-| Status | `#todo`, `#doing`, `#done`; also a standalone `todo` / `doing` / `done` at the start of a row | colour-coded pill: neutral / amber / green |
-| Date | `today`, `tomorrow`, `yesterday`, weekday names, `YYYY-MM-DD`, `Dec 27` / `27 Dec` | date pill |
+| Date | `today`, `tomorrow`, `yesterday`, weekday names, `YYYY-MM-DD`, `Dec 27` / `27 Dec` | date mark |
 | Time | `H:MM`/`HH:MM` (24 h, hour 0–23, minute 00–59), `h(:mm)am` / `h(:mm)pm` (hour 1–12), optional range `14:00-15:30` / `9am-5pm` | time pill |
 | Reminder | `!` directly before a date and/or time token: `!tomorrow 9am`, `!2026-12-28 14:00`, `!today`, `!9am`, `!14:00-15:30` | reminder pill wrapping the date/time |
 
@@ -543,7 +544,7 @@ Design constraints:
   invalid calendar dates rejected including leap-year rules (`2026-02-30`, `2025-02-29`,
   `2100-02-29`), no NLP / fuzzy parsing; URLs and emails are excluded.
 - Rendered for non-focused rows as `<span class="tok-date">…` / `tok-time` /
-  `tok-reminder` / `tok-status tok-todo|doing|done` children of `.row-text`; memoised
+  `tok-reminder` children of `.row-text`; memoised
   per row text (`useMemo`), visible rows only — 100k hidden rows are never tokenized,
   so bench gates and store notifications are unaffected (measured **0.008 ms** per
   typical row, budget ≤ 0.5 ms per visible row).
@@ -561,13 +562,13 @@ Design constraints:
 Implemented in M6 (below): notification delivery / scheduling, click-to-edit
 date/time tokens, recurring daily/weekly rules with finite `xN`, locale-aware
 month/weekday names via `Intl` (English fallback; relative words stay English),
-structured status/reminder search queries, and simple rich text via inline Markdown.
+reminder/tag search queries, Markdown checkboxes, and simple rich text via inline Markdown.
 Focused-row highlight backdrop remains deferred: no real OS IME matrix was run.
 
 ## Repo layout
 
 ```
-README.md, AGENTS.md, docs/plan.md
+README.md, AGENTS.md, PRODUCT.md, DESIGN.md, docs/plan.md
 .github/workflows/ci.yml   web: typecheck, vitest, build, Playwright; rust: fmt, clippy, tests
 .github/workflows/release.yml  tag/manual release: verify versions, build sidecars + installers, publish assets
 index.html, package.json, tsconfig.json, vite.config.ts, playwright.config.ts
@@ -589,14 +590,14 @@ src/
   history.ts(+test)        local frontier checkpoints, bounded history file, forkAt preview, revertTo restore helper
   model/tags.ts(+test), model/refs.ts(+test) inline #tag and ((nodeId|alias)) node-reference parsers
   startup.ts               deduplicated startup stage marks
-  model/                   types(+TodoStatus), id, ranks, diff, state(+status mirror), flatten(+flags), clipboard(+OPML), highlight(+test), dateNames, markdown(+test), richText(+test), importers(+test), reminders(+test), tests
+  model/                   types, id, ranks, diff, state, flatten(+flags), clipboard(+OPML), checkbox(+test), highlight(+test), dateNames, markdown(+test), richText(+test), importers(+test), reminders(+test), tests
   store/
-    outlineStore.ts        LoroDoc + OutlineState mirror + versioned subscriptions + row cache + mutations + revealNode/textHandles + status map + bulk/grouped ops + dropNodes
+    outlineStore.ts        LoroDoc + OutlineState mirror + versioned subscriptions + row cache + mutations + revealNode/textHandles + checkbox toggles + bulk/grouped ops + dropNodes
     outlineStore.test.ts   editing semantics, ranks, undo, persistence round-trip, reveal, text notifications
     rowCache.test.ts       incremental rows vs fresh flatten (random ops), notification split
     convergence.test.ts    two-replica random-op convergence, concurrent text/moves
   search/
-    search.ts(+test)       OutlineSearch: background-warmed text cache, substring search + status:/has:reminder/due:/tag: structured filters
+    search.ts(+test)       OutlineSearch: background-warmed text cache, substring search + has:reminder/due:/tag: structured filters
     globalSearch.ts(+test) GlobalSearchIndex: lazy cross-outline index, live-outline incremental refresh, breadcrumbs, shared filters
   sync/
     blob.ts(+test)         AUO1 framing/unframing, sha256 hex, utf8 helpers
@@ -613,11 +614,12 @@ src/
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
     Sidebar.tsx            outline list, new/select/delete
-    OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/token clicks, multi-row selection, drag-drop, status buttons, reminder scan, empty state
+    OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/token clicks, checkbox toggles, multi-row selection, drag-drop, reminder scan, empty state
     NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering, page-level keyboard shortcuts
     MathJax.tsx            lazy inline/display MathJax SVG component
     RichText.tsx           inline markdown + semantic highlight + math renderer, safe links, editable token pills
-    StatusButton.tsx       structured status cycle control
+    TaskCheckbox.tsx       square Markdown checkbox control
+    Icon.tsx               authored 16px stroke SVG icon set
     TokenEditor.tsx        date/time/reminder click-to-edit dialog
     RowEditor.tsx          focused textarea buffer, IME, caret, auto-grow
     Settings.tsx           full-screen sectioned settings (Sync, Encryption, MCP server, Maintenance), focus trap/restore
@@ -633,7 +635,7 @@ tests/e2e/polish.spec.ts   search/jump/highlight, F1 help and focus trap, error 
 tests/e2e/workflows.spec.ts    multi-outline reload/delete/switch/search/paste/move, multi-device sync
 tests/e2e/interactions.spec.ts editing edge cases, rapid switches, multiline, zoom deletion, subtree paste
 tests/e2e/guardrails.spec.ts   invalid sync URL, synced-outline deletion, narrow layout, title+switch
-tests/e2e/m6.spec.ts       inline markdown/rich text + raw focus, structured status/search, multi-row bulk ops, drag-drop, Markdown/OPML import, token editor, reminder toast
+tests/e2e/m6.spec.ts       inline markdown/rich text + raw focus, checkbox tasks/undo/reload/bulk, multi-row bulk ops, drag-drop, Markdown/OPML import, token editor, reminder toast
 tests/e2e/math.spec.ts     inline/display MathJax rendering on blurred rows, raw focused TeX
 tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlinks/tags, history preview/restore
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
@@ -659,12 +661,12 @@ tests/e2e/mcp.spec.ts      Settings MCP panel snippets + write opt-in toggle E2E
 | M3 Sync | **Done.** Cloudflare Worker (`sync-worker/`: bearer auth with constant-time digest compare, user-prefix scoping, list/get/put with ETag/304, validation, 20 MB cap; wrangler config, not deployed); `src/sync/` blob envelope + HTTP transport (Rust `sync_http` reqwest, browser fetch fallback) + `OutlineSyncEngine` (2 s auto-push, pull on start/open/20 s/focus/manual, shards + content-addressed snapshot compaction 512/2 MB, ETag/index seq caching, per-chunk frontier persistence, backoff retry, corrupt-state error, pending count, status callback) + outline discovery; Rust keychain (`keyring`), `settings.json`, `sync.json`; Settings modal + topbar Sync now + footer status; `scripts/sync-test-server.ts` local Worker HTTP harness | **Evidence:** 110 vitest pass (12 files; 21 sync/blob/transport + 6 Worker tests, 100k bench gates still pass). Fake-store tests cover two replicas offline → converge, concurrent text merge, new device from snapshot (no covered shard fetch), snapshot-over-local-pending merge, compaction threshold/sha256 tamper fail then recover, older snapshot pointer replay, missing middle shard resume + no refetch, 304 quiet sync, network failure mid-push (index write) retries same seq without data loss, auto-push debounce, offline auto-retry backoff, in-flight edit pending, corrupt state rejection, discovery, status callback. Playwright 7 passed incl. two browser profiles against HTTP Worker handler + shared fake R2 converging both ways, discovery, title propagation, reload/settings/token checks. Real Tauri release smoke (CDP-driven, Windows): Rust `sync_http` + keychain worked end to end against the local Worker server; settings.json has no token, sync.json + framed shard uploaded under u/default/o/{id}/dev/{device}/1.bin, row persisted across force-quit/relaunch, token read back from keychain, warm `outline_ready` +416 ms. **Not done:** real Cloudflare deploy/R2 bucket (needs account + deploy), multi-instance Tauri convergence (covered by two browser profiles), remote outline deletion |
 | M4 Polish | **Done.** `OutlineSearch` (background-warmed text cache in chunks from bulk Loro text handles, substring scan, reveals/jumps to collapsed/zoomed-out targets) + Ctrl/Cmd+F search bar/filtered virtualized results with highlights, count, ArrowUp/ArrowDown/Enter/Esc; F1/? shortcut help modal; error toasts for storage/sync/load/export errors; single-instance and window-state Tauri plugins; a11y pass (modal focus trap + restore, focus rings, labels/live regions, contrast palette fixes); `RowEditor` composition-end commit fix | **Evidence:** 116 vitest pass (13 files; new search suite, store reveal/text-event tests, bench search gate). Playwright 12 passed: existing flows + search (collapsed descendant match, depth/highlight, Enter jump expands ancestors and sets caret; Arrow selection; no-match/Esc focus restore), F1/? modal Tab trap/Esc/focus restore, sync-failure toast without blocking editing, CDP IME composition for 日本/你好/한글 committed + persisted across reload, accessible names/dialog focus trap. Bench PASS both fixtures: search 20.9/15.6 ms ≤ 100 ms, warm 823/733 ms, RSS 402.7/416.5 MB (≤ 500); load/flatten/collapse/edit gates still pass. Release exe: second launch exits 0 with one process left (single-instance), moved/resized window 760×520 @120,140 closed cleanly → `.window-state.json` → relaunch restored exact rect; warm `interactive` +377 ms / `outline_ready` +406 ms. **Not done:** real Cloudflare deploy remains manual; real OS IME UI matrix and Linux/macOS plugin runtime for single-instance/window-state not exercised here (composition events tested in Chromium/WebView2; plugins are Rust/cross-platform crates but only run on Windows locally) |
 | Hardening (post-M4 E2E) | **Done.** Real-usage E2E pass across multiple outlines, sync and native Tauri found/fixed: in-flight append VV capture, immediate close/reload flush (row commit + index + session + Tauri close interception), transition view hiding/stale-open cleanup, hidden remote ids on local delete, empty-state/title/empty-row Enter behavior, paste into empty row, view state keyed by outline, URL validation, narrow topbar wrap, serialized index writes | **Evidence:** 118 Vitest + 34 Playwright (`workers: 1` shared fake-R2 server) + bench PASS (load ~918–948 ms, flatten 95–108 ms, search 15–17 ms, RSS ≤471 MB) + 7 cargo tests; native Tauri probes: immediate close persisted uncommitted text/titles/rows, two-outline sync + keychain token across relaunch, rapid title/rows intact; test keychain token removed, app data restored |
-| M5 Inline highlighting (v1.1) | **Done.** Pure `tokenize(text)` for status (`#todo`/`#doing`/`#done`, leading todo/doing/done), dates (relative, weekdays, ISO with leap validation, month-day), times (24h/12h/ranges), reminders (`!` + date/time), URL/email exclusion, deterministic longest-match spans; non-focused `.row-text` renders memoised spans, focused textarea stays plain; light/dark token palettes (contrast 6.37–9.67:1) | **Evidence:** `pnpm typecheck`; `pnpm test` 125 pass (14 files, incl. 7 highlight tests); `pnpm e2e` 35 pass (polish spec verifies span classes/text, computed pill style, non-overlapping rows, focused textarea remains plain, focusing swaps highlighted row); `pnpm bench` PASS (load 915/934 ms, search 16.1/15.7 ms, RSS 454/413 MB); tokenizer cost 0.008 ms/row measured locally |
-| M6 Editing & content (v1.1) | **Done.** Multi-row Shift+click/Shift+Arrow selection + bulk indent/outdent/move/collapse/status/copy/delete with grouped undo; HTML5 drag-drop before/after/inside with cycle guard, reorder and auto-scroll; simple rich text via inline Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, safe `[text](url)` for http/https/mailto) composed with semantic highlights on non-focused rows, raw textarea while focused; Markdown headings/lists + OPML import (Tauri dialog or browser input) as new outline or append at root; structured todo status in separate `status` Loro map with button/shortcut; reminder date/time resolution + local scheduler + in-app/Web notification toast, click-to-edit token dialog, daily/weekly recurrence with finite `xN`, locale-aware months/weekdays via `Intl`, structured search `status:`/`has:reminder`/`due:` | **Evidence:** `pnpm typecheck`; `pnpm test` 156 pass (19 files; incl. markdown/richText/importers/reminders/scheduler/locale/status/bulk store tests); `pnpm e2e` 43 pass (8 new M6 tests: markdown render/semantic composition/safe links, status cycle+undo+reload+search, bulk selection undo, shift-click bulk status, drag-drop+undo, Markdown/OPML import+invalid toast, token editor replacement, fake-clock reminder toast); `pnpm bench` PASS (narrow 925 ms load / 118 ms flatten / 16.9 ms search / 462 MB; wide 977 ms / 122 ms / 17.6 ms / 417 MB); rich-text parse 0.015 ms/row; cargo fmt/clippy/test 9 pass; focused-row backdrop deferred (no real OS IME matrix) |
-| M7 Organization, search & data maintenance | **Done.** Lazy rebuildable `GlobalSearchIndex` with live-outline incremental text updates + cross-outline search modal (outline title, breadcrumb, depth, match focus/open); inline `#tag` parsing with reserved status words excluded and `tag:` filter in local/global search; inline node mirrors `((id|alias))` with missing-target rendering, backlinks panel and tag chips; local frontier-checkpoint history (`history.json`, 50-cap, `forkAt` preview, `revertTo` undoable restore); local tombstone GC via Settings maintenance; Worker `DELETE` API + gated remote shard/snapshot pruning via Settings maintenance; Worker split evaluated and not needed (measured budgets green); `pnpm bench:10k` wired into CI | **Evidence:** `pnpm typecheck`; `pnpm test` 168 pass (22 files, including global search/live refresh, tags/refs, history preview/restore/cap, tombstone convergence, mirror/tag CRDT convergence, Worker DELETE, sync prune blocked/allowed); `pnpm e2e` 46 pass (m7 global search/open focus, mirror/backlinks/tags, history preview/restore); `pnpm bench` PASS (narrow 1182.7 ms load / 25.1 ms search / 384.5 MB; wide 1209.1 ms / 26.4 ms / 360.4 MB); `pnpm bench:10k` PASS (127–128 ms load / 2.3–2.5 ms search); cargo fmt/clippy/test 9 pass; cross-outline index first load measured ~233 ms for two 10k outlines, warm no-hit 20k scan 1.8 ms |
+| M5 Inline highlighting (v1.1) | **Done.** Pure `tokenize(text)` for dates (relative, weekdays, ISO with leap validation, month-day), times (24h/12h/ranges), reminders (`!` + date/time), URL/email exclusion, deterministic longest-match spans; non-focused `.row-text` renders memoised spans, focused textarea stays plain; light/dark token palettes (contrast 6.37–9.67:1). Status tokens (`#todo`/`doing`/`done`) were removed with the structured status cycle; `#todo` is now an ordinary tag. | **Evidence:** `pnpm typecheck`; `pnpm test` 125 pass (14 files, incl. 7 highlight tests); `pnpm e2e` 35 pass (polish spec verifies span classes/text, computed pill style, non-overlapping rows, focused textarea remains plain, focusing swaps highlighted row); `pnpm bench` PASS (load 915/934 ms, search 16.1/15.7 ms, RSS 454/413 MB); tokenizer cost 0.008 ms/row measured locally |
+| M6 Editing & content (v1.1) | **Done.** Multi-row Shift+click/Shift+Arrow selection + bulk indent/outdent/move/collapse/copy/delete and checkbox toggling with grouped undo; HTML5 drag-drop before/after/inside with cycle guard, reorder and auto-scroll; simple rich text via inline Markdown (`**bold**`, `*italic*`, `~~strike~~`, `` `code` ``, safe `[text](url)` for http/https/mailto) composed with semantic highlights on non-focused rows, raw textarea while focused; Markdown headings/lists + OPML import (Tauri dialog or browser input) as new outline or append at root; Markdown checkboxes (`[ ]`/`[x]`) rendered/clickable with shortcut (replaced the earlier tri-state structured status cycle at user request); reminder date/time resolution + local scheduler + in-app/Web notification toast, click-to-edit token dialog, daily/weekly recurrence with finite `xN`, locale-aware months/weekdays via `Intl`, structured search `has:reminder`/`due:`/`tag:` | **Evidence:** `pnpm typecheck`; `pnpm test` 156 pass (19 files; incl. markdown/richText/importers/reminders/scheduler/locale/checkbox/bulk store tests); `pnpm e2e` 43 pass (8 new M6 tests: markdown render/semantic composition/safe links, checkbox click/shortcut/undo/reload, bulk selection undo, shift-click checkbox range, drag-drop+undo, Markdown/OPML import+invalid toast, token editor replacement, fake-clock reminder toast); `pnpm bench` PASS (narrow 925 ms load / 118 ms flatten / 16.9 ms search / 462 MB; wide 977 ms / 122 ms / 17.6 ms / 417 MB); rich-text parse 0.015 ms/row; cargo fmt/clippy/test 9 pass; focused-row backdrop deferred (no real OS IME matrix) |
+| M7 Organization, search & data maintenance | **Done.** Lazy rebuildable `GlobalSearchIndex` with live-outline incremental text updates + cross-outline search modal (outline title, breadcrumb, depth, match focus/open); inline `#tag` parsing and `tag:` filter in local/global search; inline node mirrors `((id|alias))` with missing-target rendering, backlinks panel and tag chips; local frontier-checkpoint history (`history.json`, 50-cap, `forkAt` preview, `revertTo` undoable restore); local tombstone GC via Settings maintenance; Worker `DELETE` API + gated remote shard/snapshot pruning via Settings maintenance; Worker split evaluated and not needed (measured budgets green); `pnpm bench:10k` wired into CI | **Evidence:** `pnpm typecheck`; `pnpm test` 168 pass (22 files, including global search/live refresh, tags/refs, history preview/restore/cap, tombstone convergence, mirror/tag CRDT convergence, Worker DELETE, sync prune blocked/allowed); `pnpm e2e` 46 pass (m7 global search/open focus, mirror/backlinks/tags, history preview/restore); `pnpm bench` PASS (narrow 1182.7 ms load / 25.1 ms search / 384.5 MB; wide 1209.1 ms / 26.4 ms / 360.4 MB); `pnpm bench:10k` PASS (127–128 ms load / 2.3–2.5 ms search); cargo fmt/clippy/test 9 pass; cross-outline index first load measured ~233 ms for two 10k outlines, warm no-hit 20k scan 1.8 ms |
 | M8 Sync, security & release | **Implemented; deployment pending.** Deploy real Cloudflare Worker/R2 bucket + `AUTH_TOKEN`/`USER_ID`; multi-user OAuth + D1 token table + revocation; E2E encryption (XChaCha20-Poly1305 payloads, Argon2id key derivation, reserved blob flag, unlock/setup UI); remote outline delete/list versioning + un-hide UI for `hiddenRemoteIds`; background push/pull for all outlines; Worker CORS for a future browser client; platform validation (Windows/macOS build, Linux best-effort keychain/plugins), native IME/clipboard matrix, native Tauri E2E automation; bundled Windows/macOS installers; execute CI workflow | Real Worker smoke from two devices; OAuth/revocation + encrypted two-device sync tests; remote delete/unhide tests; green CI (Windows native + compile checks); installers produced and documented; plan/README updated |
 | M9 Local MCP server (read-only) | **Done.** Standalone stdio MCP sidecar (`src/mcp/`, official TypeScript MCP SDK + zod) reusing model/store/search and the app-data snapshot/log layout; `FsOutlineStorage` validates ids/symlinks/caps, parses CRC-framed logs, tolerant torn tail, never reads settings/tokens, no writes; read-only tools (`list_outlines`, `get_outline` paginated/subtree/depth/byte caps, `get_node` tags/backlinks, `search_outlines` filters/pagination/cache invalidation, `export_outline` markdown/OPML/JSON) with structured errors and cancellation check; `outline://{id}` and `outline://{id}/node/{nodeId}` Markdown resources/templates; config generator + CLI (`config <codex\|claude\|antigravity\|pi\|omp>`) and Settings copyable MCP panel; `pnpm mcp:build` bundles with esbuild + `loro-crdt/base64` then Bun compile (Node SEA not needed; 147 MB Windows exe); `docs/mcp.md` client matrix | **Evidence:** 215 Vitest tests (28 files; 33 new MCP tests + Rust parity test on shared log fixture); 51 Playwright tests; real built exe via MCP Inspector CLI (tools/list, get_outline, resources/list, resources/read) and stdio SDK client; Claude Code 2.1.332 `mcp list` Connected and Pi 1.11.0 `mcp list` connected 5 tools in isolated temp configs; Codex/Antigravity not installed (config/docs checked); omp 19.8.15 config docs checked, non-interactive render-system smoke did not load MCP entries; 100k benchmark: initialize 237.2 ms, list 603.5 ms, first page 266.0 ms, second page 16.1 ms, warm search 9.7 ms (gates pass); read-only mtime/content assertions pass; no TCP/HTTP server or network imports |
-| M10 MCP writes, live bridge & distribution | **Done.** Opt-in write tools (`create_outline`, `rename_outline`/`set_outline_title`, `delete_outline` → local trash, `append_markdown`/`paste_outline`, `add_node`, `set_node_text`, `set_node_status`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `apply_edits` dryRun/idempotency/expectedVersion, `list_history`, `restore_checkpoint`); shared browser-safe `operations.ts`; per-outline `outline.lock` (app/sidecar, dead-PID/30 s lease recovery) + authenticated `127.0.0.1` Rust bridge (`mcp-bridge.json`, random token, version handshake, event→frontend live-store edits); standalone writer with atomic compaction/index/trash, pre-write checkpoint (first write per session, 50 cap), idempotency cache, metadata-only rotating `mcp.log`; resource update notifications; writes off by default (`settings.json` `mcpAllowWrites`, Settings toggle), `--read-only`; sidecar shipped via Tauri `externalBin` (`src-tauri/binaries`), Settings sidecar path/bridge status/controls; docs + README updated | **Evidence:** 24 new M10 Vitest tests (operations, writer lock/bridge/idempotency/dry-run/audit/trash/restore, MCP server tool annotations/conflicts/notifications); full suite 239 tests; native release smoke: app bridge file+lock, sidecar bridge write appeared in UI and UI undo removed it, killed-app standalone write loaded on relaunch, dead app lock recovered, audit 37.5 ms first bridge write; standalone write benchmark 29.3 ms avg (16.3–182.7) `set_node_text`, 10.9 ms avg `create_outline`; `pnpm tauri build --no-bundle` produced release app + `au-outline-mcp.exe` sidecar; full `pnpm tauri build` produced MSI (79.96 MiB) and NSIS (56.08 MiB) installers containing the sidecar via `externalBin` (required alternate TEMP dir on this host due Tauri bundler WinAPI NUL error with default TEMP) |
+| M10 MCP writes, live bridge & distribution | **Done.** Opt-in write tools (`create_outline`, `rename_outline`/`set_outline_title`, `delete_outline` → local trash, `append_markdown`/`paste_outline`, `add_node`, `set_node_text`, `move_node`, `indent_node`, `outdent_node`, `delete_node`, `apply_edits` dryRun/idempotency/expectedVersion, `list_history`, `restore_checkpoint`); shared browser-safe `operations.ts`; per-outline `outline.lock` (app/sidecar, dead-PID/30 s lease recovery) + authenticated `127.0.0.1` Rust bridge (`mcp-bridge.json`, random token, version handshake, event→frontend live-store edits); standalone writer with atomic compaction/index/trash, pre-write checkpoint (first write per session, 50 cap), idempotency cache, metadata-only rotating `mcp.log`; resource update notifications; writes off by default (`settings.json` `mcpAllowWrites`, Settings toggle), `--read-only`; sidecar shipped via Tauri `externalBin` (`src-tauri/binaries`), Settings sidecar path/bridge status/controls; docs + README updated | **Evidence:** 24 new M10 Vitest tests (operations, writer lock/bridge/idempotency/dry-run/audit/trash/restore, MCP server tool annotations/conflicts/notifications); full suite 239 tests; native release smoke: app bridge file+lock, sidecar bridge write appeared in UI and UI undo removed it, killed-app standalone write loaded on relaunch, dead app lock recovered, audit 37.5 ms first bridge write; standalone write benchmark 29.3 ms avg (16.3–182.7) `set_node_text`, 10.9 ms avg `create_outline`; `pnpm tauri build --no-bundle` produced release app + `au-outline-mcp.exe` sidecar; full `pnpm tauri build` produced MSI (79.96 MiB) and NSIS (56.08 MiB) installers containing the sidecar via `externalBin` (required alternate TEMP dir on this host due Tauri bundler WinAPI NUL error with default TEMP) |
 
 ### Planned milestone details
 
@@ -675,7 +677,7 @@ stays a plain textarea; rendering work stays on non-focused visible rows).
 M6 is implemented; see the milestone row for verification evidence. Design choices
 recorded during implementation: rich text is plain Markdown source rendered as
 styled runs (no formatted-span CRDT); selection is one contiguous visible range;
-structured todo status is a separate root map with missing map entries meaning none;
+task checkboxes are leading `[ ]` / `[x]` Markdown markers in node text (the earlier tri-state structured status map was removed at user request);
 reminders fire while the app is open (60 s due grace window, in-app toast plus Web
 Notification when permission is already granted); recurrence is stateless from the
 start token with optional finite `xN`; import is capped at 5 MB / 100k nodes / depth
@@ -693,7 +695,7 @@ start token with optional finite `xN`; import is capped at 5 MB / 100k nodes / d
   rows in the same pure-tokenizer style as M5 semantic highlights; markdown markers
   are hidden in the rendered row, while the focused textarea always shows raw source
   and text stays plain in Loro (no formatted span CRDT). Parse markdown first, then
-  run semantic tokenization on plain formatted runs (dates/statuses/reminders still
+  run semantic tokenization on plain formatted runs (dates/reminders still
   highlight inside bold/italic/strike/link text) and suppress semantic tokens inside
   inline code; resolve nested/overlapping syntax deterministically. Escape all React
   text (no raw HTML injection); links become anchors only for `http:`, `https:` and
@@ -703,19 +705,22 @@ start token with optional finite `xN`; import is capped at 5 MB / 100k nodes / d
 - **Markdown/OPML import**: file picker via Tauri dialog, parser for Markdown lists /
   headings and OPML 2.0 outlines, size/depth/cycle guards, errors as toasts, import as
   new outline or append at root; round-trip tests against existing exporters.
-- **Structured todo/checkbox status**: optional `status` root map (`nodeId -> "todo" |
-  "doing" | "done"`; missing = none) so older clients never drop it; checkbox/status
-  control + keyboard shortcut, undoable; text `#todo` tokens remain presentational
-  and are not silently auto-linked.
+- **Markdown checkboxes**: a leading `[ ]` / `[x]` marker renders as a square
+  checkbox on idle rows and node page titles; click or `Ctrl/Cmd+Shift+Enter` toggles
+  it by rewriting only the marker (or prefixes `[ ]` when absent) in one undoable
+  text splice; checked rows are muted/struck; Markdown task-list import/export
+  round-trips; keyboard range toggles use one grouped undo. Replaces the earlier
+  tri-state structured `status` map, status-cycle button, `status:` search filters,
+  semantic status tokens and MCP `set_node_status` tool (removed as visually noisy).
 - **Highlight followups**: resolve date/time/reminder tokens to local due times using
   the default timezone and locale-aware month/weekday names (`Intl`); local reminder
   scheduling with in-app toast + Web Notification API when permission is available;
   click-to-edit date/time/reminder pills via a small date/time dialog; recurring
   rules (`daily` / `weekly`, optional finite `xN`) computed from the start token;
-  structured search queries (`status:`, `has:reminder`, `due:`). Focused-row backdrop
+  structured search queries (`tag:`, `has:reminder`, `due:`). Focused-row backdrop
   stays deferred unless a real OS IME matrix is run and passes.
 
-Acceptance: selection/drag-drop/import/status/reminder tests (unit + Playwright);
+Acceptance: selection/drag-drop/import/checkbox/reminder tests (unit + Playwright);
 markdown + semantic highlight composition tests, XSS/link-safety and escaping tests;
 `pnpm bench` 100k gates + startup unchanged (visible-only render cost measured);
 focused textarea stays raw; IME matrix (Japanese/Chinese/Korean + composition)
@@ -733,8 +738,8 @@ Goal: find and organize across outlines and keep local/R2 data bounded.
   search warming if measurements require it; explicit structured-clone protocol,
   main-thread fallback, failure recovery, and startup/bench gates preserved.
 - **Organization**: mirrors (references to nodes, alias rendering), tags parsed from
-  inline `#tag` tokens with reserved status words excluded, backlinks panel/index,
-  tag/status/date filters; define CRDT-safe reference fields and tombstone behavior
+  inline `#tag` tokens, backlinks panel/index,
+  tag/date filters; define CRDT-safe reference fields and tombstone behavior
   before coding; tests for concurrent edits/moves/deletes and cycles.
 - **Change history**: per-node/document version checkpoints or Loro version browser
   with read-only history view and restore (as a new undoable commit); tests for
@@ -753,8 +758,8 @@ M7 implementation decisions:
   outlines load from persisted snapshots/logs on first use and are cached until
   invalidated. Results show outline title, breadcrumb and depth; selecting a hit opens
   the outline and reveals/focuses the node at the match. Tags come from inline
-  `#tag` tokens (reserved status words excluded); search accepts `tag:<name>` alongside
-  the existing `status:`, `has:reminder`, `due:` filters.
+  `#tag` tokens; search accepts `tag:<name>` alongside
+  the existing `has:reminder`, `due:` filters.
 - **Node mirrors/backlinks** use plain inline text references `((nodeId|alias))`, so
   references are CRDT-safe, survive concurrent moves/text merges, and deleted targets
   render as missing links without creating cycles. Backlinks are derived from live
@@ -863,6 +868,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   - `v0.1.0` — M10 MCP reads/writes foundation and first Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage artifacts with `SHA256SUMS.txt`.
   - `v0.1.1` — light/dark theme switch (persisted `theme` setting, OS color-scheme default) plus CI/E2E stabilization; same asset matrix.
   - `v0.1.2` (tag `v0.1.2`, commit `9f8b47f7`) — node pages with hash routes/deep links/browser back and editable breadcrumb/title headers, MathJax inline/display rendering, optional status placeholders revealed on row hover/focus, full-screen sectioned Settings (Sync, Encryption, MCP server, Maintenance), and Windows installer sidecar shutdown hooks; same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.1.2`). The hooks (`src-tauri/windows/hooks.nsh` for NSIS preinstall/preuninstall and `src-tauri/windows/kill-sidecar.wxs` WiX custom action/component ref) stop a running `au-outline-mcp.exe` before file replacement/uninstall; local MSI table inspection confirmed `KillMcpSidecar` in `CustomAction`/`InstallExecuteSequence`, and both installer bundles compile.
+  - Post-v0.1.2 working tree (unreleased) — replaced the structured todo-status cycle (`status` map, button, shortcut, `status:` filter, semantic status tokens, MCP `set_node_status`) with Markdown `[ ]`/`[x]` checkboxes; redesigned the UI around the reference-setting ruled-page world (bone/ink/vermilion tokens, serif prose, hairline rail, focus brackets, authored SVG icons, square checkboxes); added `PRODUCT.md` and `DESIGN.md`.
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -898,12 +904,12 @@ outline semantics or exposing network access.
   makes no network calls; it only reads local outline files.
 - **Read-only tools** (all bounded and side-effect free):
   - `list_outlines` — id, title, updatedAt, node count, local-only marker.
-  - `get_outline` — tree rows with node id/parent/depth/rank/text/status; cursor
+  - `get_outline` — tree rows with node id/parent/depth/rank/text; cursor
     pagination (`limit` default 200, max 1000) and optional subtree root; max depth and
     response-byte caps; collapsed/zoom state is desktop UI state and not applied.
-  - `get_node` — text, status, ancestors, direct children, tags and same-outline
+  - `get_node` — text, ancestors, direct children, tags and same-outline
     backlinks; missing ids return a structured `node_not_found`.
-  - `search_outlines` — reuse global search semantics (`tag:`, `status:`,
+  - `search_outlines` — reuse global search semantics (`tag:`,
     `has:reminder`, `due:`) with outline title, breadcrumb, match index/length, result
     cap and cursor; warm caches stay per-sidecar-process.
   - `export_outline` — Markdown, OPML or JSON string with the same byte cap as import.
@@ -975,7 +981,7 @@ the app.
   - `create_outline(title, markdown?)`, `rename_outline` / `set_outline_title`,
     `delete_outline` (moves to a recoverable local trash/checkpoint, never deletes R2
     objects), `append_markdown` / `paste_outline` under root or a target node.
-  - `add_node`, `set_node_text`, `set_node_status`, `move_node` (before/after/inside
+  - `add_node`, `set_node_text`, `move_node` (before/after/inside
     with cycle rejection), `indent_node`, `outdent_node`, `delete_node` (Loro
     tombstone, recoverable via history/trash).
   - `apply_edits` — ordered batch of the above in one Loro commit/undo step, with
@@ -1094,8 +1100,8 @@ MCP server is local stdio only.
   edits/new nodes/deletes/undo after warming, searches before warm completes,
   substring matches; store `revealNode` expands ancestors/leaves unrelated zoom and
   text-change subscriber notifications.
-- **Highlighting (Vitest, `src/model/highlight.test.ts`)** — table-driven statuses, relative/weekday/ISO/month dates (+ invalid/leap), 24h/12h/time ranges, reminders (date/time combinations, invalid, spacing), overlap order, URL/email exclusions; tokenizer cost ~0.008 ms/row measured locally.
-- **M6 additions (Vitest, 19 files / 156 tests)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), status map + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), structured search filters, locale-aware highlight names.
+- **Highlighting (Vitest, `src/model/highlight.test.ts`)** — table-driven relative/weekday/ISO/month dates (+ invalid/leap), 24h/12h/time ranges, reminders (date/time combinations, invalid, spacing), overlap order, URL/email exclusions, and todo words remaining plain; tokenizer cost ~0.008 ms/row measured locally.
+- **M6 additions (Vitest, 19 files / 156 tests; current full suite 252 tests / 34 files)** — markdown parser (markers, nesting, safe URL allowlist, HTML literal), rich-text composition (semantic inside emphasis/link, suppressed inside code), checkbox parse/toggle + Markdown task-list round-trip, importers (Markdown headings/lists + multiline round-trip, OPML round-trip/entities/self-closing, malformed/limits), reminders (locale dates, times/ranges, recurrence, next occurrence, editor resolution), scheduler (due grace/fired keys/next scan), checkbox toggles + bulk store ops (indent/outdent/move/drop/collapse/delete undo grouping, snapshots), reminder/tag search filters, locale-aware highlight names.
 - **M7 additions (Vitest, 22 files / 167 tests)** — cross-outline lazy index/rebuild/live refresh/tag+reminder filters; #tag and node-ref parsers; history checkpoints (preview, undoable restore, dedupe/cap/corrupt); store tombstone GC + cross-replica convergence; Worker DELETE; sync prune blocked when a device frontier is ahead and allowed when covered; mirror/tag/backlink markup in markdown/rich text.
 - **M8 additions (Vitest, 25 files / 182 tests)** — sync crypto (XChaCha20-Poly1305, tamper/wrong-key, legacy pass-through, passphrase re-wrap, recovery import, encrypted two-device sync + encrypted snapshot hash); Worker D1 tokens/scoping/revoke/admin, GitHub OAuth device flow with fake provider, bad OAuth state, unconfigured OAuth, optional CORS, delete-outline; OAuth client helpers; BackgroundSync push/pull/title update, per-outline error isolation, persistence, locked-endpoint skip; remote delete helper.
 - **M8 E2E (Playwright, 4 new tests)** — two-device encrypted setup/lock/unlock/reload/recovery decrypt; GitHub OAuth sign-in/token storage/revoke; background sync of an idle outline + title update on second device; hidden remote restore and delete-everywhere. Existing sync/guardrails tests updated for auto-updated discovered titles.
@@ -1117,7 +1123,7 @@ MCP server is local stdio only.
   round-trips; inline/display TeX parsing, currency/escaped-dollar handling and semantic
   suppression inside math; MathJax TeX-to-SVG conversion and unsafe output stripping;
   children-only page flatten and store row-cache patches (collapse/insert/remove).
-- **E2E (Playwright vs Vite, 57 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
+- **E2E (Playwright vs Vite, 58 tests, `workers: 1`)** — browser fallback (`localStorage` storage):
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
   copy/cut/paste; zoom in/out levels; reload persistence, sidebar switch/delete,
@@ -1141,9 +1147,9 @@ MCP server is local stdio only.
   URL validation, narrow 480 px layout, title-then-switch persistence, and semantic
   highlight spans on non-focused rows while editing. M6 spec adds: inline markdown
   rich rendering + raw focused textarea + semantic composition + unsafe-link
-  literal + HTML literal; structured status button/shortcut/undo/reload/search;
+  literal + HTML literal; checkbox click/shortcut/undo/reload/completed-style persistence;
   multi-row selection bulk indent/outdent/move/copy/delete undo; shift-click range
-  status; drag-and-drop inside + undo; Markdown new-outline and OPML append imports
+  checkbox toggle; drag-and-drop inside + undo; Markdown new-outline and OPML append imports
   + invalid import toast; reminder token editor replacement; fake-clock reminder
   toast. M7 spec adds: cross-outline search with outline title/breadcrumb/match focus;
   mirror rendering/to-target jump/backlinks/tag chip/tag search/missing mirror;

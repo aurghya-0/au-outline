@@ -148,10 +148,10 @@ describe("MCP writer opt-in and safety", () => {
       }),
     ).rejects.toMatchObject({ code: "invalid_move" });
     await expect(
-      f.writer.execute("set_node_status", {
+      f.writer.execute("set_node_text", {
         outlineId: "work",
         nodeId: "missing",
-        status: "todo",
+        text: "x",
       }),
     ).rejects.toMatchObject({ code: "node_not_found" });
     await expect(
@@ -191,11 +191,6 @@ describe("MCP standalone writes", () => {
       text: "Tail edited",
     });
     expect(addedText.version).toBeTruthy();
-    await f.writer.execute("set_node_status", {
-      outlineId: id,
-      nodeId: addedId,
-      status: "doing",
-    });
     const appended = await f.writer.execute("append_markdown", {
       outlineId: id,
       markdown: "- Appended\n  - Nested",

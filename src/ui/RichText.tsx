@@ -20,12 +20,14 @@ export interface MirrorTarget {
 
 interface RichTextProps {
   text: string;
+  /** Offset of `text` within the stored node text (e.g. after a checkbox prefix). */
+  sourceOffset?: number;
   onTokenClick?: (token: RichTokenClick) => void;
   onMirrorClick?: (id: string) => void;
   resolveMirror?: (id: string) => MirrorTarget | null;
 }
 
-export function RichText({ text, onTokenClick, onMirrorClick, resolveMirror }: RichTextProps) {
+export function RichText({ text, sourceOffset = 0, onTokenClick, onMirrorClick, resolveMirror }: RichTextProps) {
   const segments = useMemo(() => parseRichText(text), [text]);
   return (
     <>
@@ -59,8 +61,8 @@ export function RichText({ text, onTokenClick, onMirrorClick, resolveMirror }: R
           const kind = seg.semanticKind;
           const token = {
             kind,
-            start: seg.sourceStart,
-            end: seg.sourceStart + seg.text.length,
+            start: sourceOffset + seg.sourceStart,
+            end: sourceOffset + seg.sourceStart + seg.text.length,
             text: seg.text,
           };
           node = onTokenClick ? (

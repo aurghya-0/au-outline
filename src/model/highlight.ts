@@ -6,18 +6,17 @@
 import { getDateNameTables } from "./dateNames";
 import type { DateNameTables } from "./dateNames";
 
-export type HighlightKind = "status" | "date" | "time" | "reminder";
+export type HighlightKind = "date" | "time" | "reminder";
 
 export interface TokenizeOptions {
   locale?: string;
 }
-export type StatusValue = "todo" | "doing" | "done";
 
 export interface TokenSpan {
   start: number;
   end: number;
   kind: HighlightKind;
-  /** CSS classes: tok-date, tok-time, tok-reminder, or tok-status tok-todo/doing/done. */
+  /** CSS classes: tok-date, tok-time or tok-reminder. */
   className: string;
 }
 
@@ -31,8 +30,6 @@ const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
 
 const RELATIVE_RE = /(?:today|tomorrow|yesterday)/iy;
 const ISO_DATE_RE = /(\d{4})-(\d{2})-(\d{2})/y;
-const HASH_STATUS_RE = /#(todo|doing|done)/iy;
-const START_STATUS_RE = /(todo|doing|done)/iy;
 const TIME12_RE = /(\d{1,2})(?::(\d{2}))?(am|pm)/iy;
 const TIME24_RE = /(\d{1,2}):(\d{2})/y;
 const RANGE_SEP_RE = /[ \t]*-[ \t]*/y;
@@ -64,18 +61,8 @@ function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
 }
 
-function makeSpan(
-  start: number,
-  end: number,
-  kind: HighlightKind,
-  status?: StatusValue,
-): TokenSpan {
-  return {
-    start,
-    end,
-    kind,
-    className: kind === "status" ? `tok-status tok-${status!}` : `tok-${kind}`,
-  };
+function makeSpan(start: number, end: number, kind: HighlightKind): TokenSpan {
+  return { start, end, kind, className: `tok-${kind}` };
 }
 
 function excludedRanges(text: string): Array<[number, number]> {
@@ -210,7 +197,6 @@ function matchReminderAt(text: string, pos: number, tables: DateNameTables): End
 interface Candidate {
   end: number;
   kind: HighlightKind;
-  status?: StatusValue;
 }
 
 export function tokenize(text: string, options: TokenizeOptions = {}): TokenSpan[] {
@@ -218,10 +204,6 @@ export function tokenize(text: string, options: TokenizeOptions = {}): TokenSpan
   const tables = getDateNameTables(options.locale);
   const excluded = excludedRanges(text);
   const spans: TokenSpan[] = [];
-  let leadingEnd = 0;
-  while (leadingEnd < text.length && (text[leadingEnd] === " " || text[leadingEnd] === "\t")) {
-    leadingEnd++;
-  }
   let i = 0;
   let exIndex = 0;
   while (i < text.length) {
@@ -240,31 +222,9 @@ export function tokenize(text: string, options: TokenizeOptions = {}): TokenSpan
         const reminder = matchReminderAt(text, i, tables);
         if (reminder) candidates.push({ end: reminder.end, kind: "reminder" });
       }
-    } else if (ch === "#") {
-      if (text[i - 1] !== "#" && hasLeftBoundary(text, i)) {
-        HASH_STATUS_RE.lastIndex = i;
-        const m = HASH_STATUS_RE.exec(text);
-        if (m && hasRightBoundary(text, i + m[0].length)) {
-          candidates.push({
-            end: i + m[0].length,
-            kind: "status",
-            status: m[1]!.toLowerCase() as StatusValue,
-          });
-        }
-      }
-    } else if (i === leadingEnd) {
-      START_STATUS_RE.lastIndex = i;
-      const m = START_STATUS_RE.exec(text);
-      if (m && hasRightBoundary(text, i + m[0].length)) {
-        candidates.push({
-          end: i + m[0].length,
-          kind: "status",
-          status: m[1]!.toLowerCase() as StatusValue,
-        });
-      }
     }
 
-    if (ch !== "!" && ch !== "#" && ch !== " " && ch !== "\t") {
+    if (ch !== "!" && ch !== " " && ch !== "\t") {
       if (/\p{L}/u.test(ch)) {
         const date = matchDateAt(text, i, tables);
         if (date) candidates.push({ end: date.end, kind: "date" });
@@ -281,7 +241,7 @@ export function tokenize(text: string, options: TokenizeOptions = {}): TokenSpan
       if (!best || candidate.end > best.end) best = candidate;
     }
     if (best && !inExcluded(excluded, i, best.end)) {
-      spans.push(makeSpan(i, best.end, best.kind, best.status));
+      spans.push(makeSpan(i, best.end, best.kind));
       i = best.end;
     } else {
       i++;

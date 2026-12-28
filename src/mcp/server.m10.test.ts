@@ -72,7 +72,6 @@ describe("MCP M10 write tools", () => {
         "append_markdown",
         "add_node",
         "set_node_text",
-        "set_node_status",
         "move_node",
         "delete_node",
         "apply_edits",

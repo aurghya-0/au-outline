@@ -31,7 +31,6 @@ async function demoFixture(): Promise<{ dataDir: string; projectId: string; chil
   let childId = "";
   const store = await writeOutlineWithLogUpdates(dataDir, "demo", "Demo", (s) => {
     projectId = s.insertNode({ parentId: null, text: "Project #demo !today" })!;
-    s.setStatus(projectId, "todo");
     childId = s.insertNode({ parentId: projectId, text: "Child **bold**" })!;
     s.insertNode({ parentId: null, text: "((" + projectId + "))" });
   }, []);
@@ -137,7 +136,7 @@ describe("MCP protocol and read-only tools", () => {
         arguments: { outlineId: "demo", limit: 1 },
       });
       expect(page1.structuredContent).toMatchObject({
-        rows: [{ id: projectId, text: "Project #demo !today", status: "todo" }],
+        rows: [{ id: projectId, text: "Project #demo !today" }],
         hasMore: true,
       });
       const cursor = page1.structuredContent?.nextCursor;
@@ -352,5 +351,5 @@ describe("MCP client config generation", () => {
     const bad = spawnSync(process.execPath, [...argsBase, "config", "unknown"], { encoding: "utf8" });
     expect(bad.status).toBe(2);
     expect(bad.stderr).toContain("Unknown MCP client");
-  });
+  }, 20_000);
 });

@@ -15,21 +15,11 @@ function texts(text: string): string[] {
 }
 
 describe("inline semantic highlighting", () => {
-  it("recognises hash and leading statuses with word boundaries", () => {
-    expect(tokens("#todo buy milk")).toEqual([
-      { text: "#todo", kind: "status", className: "tok-status tok-todo" },
-    ]);
-    expect(texts("#Doing thing #DONE")).toEqual(["#Doing", "#DONE"]);
-    expect(tokens("#Doing thing #DONE")).toEqual([
-      { text: "#Doing", kind: "status", className: "tok-status tok-doing" },
-      { text: "#DONE", kind: "status", className: "tok-status tok-done" },
-    ]);
-    expect(tokens("todo first")).toEqual([
-      { text: "todo", kind: "status", className: "tok-status tok-todo" },
-    ]);
-    expect(tokens("  \tdone thing")).toEqual([
-      { text: "done", kind: "status", className: "tok-status tok-done" },
-    ]);
+  it("does not treat todo words or hashes as semantic tokens", () => {
+    expect(tokens("#todo buy milk")).toEqual([]);
+    expect(tokens("#Doing thing #DONE")).toEqual([]);
+    expect(tokens("todo first")).toEqual([]);
+    expect(tokens("  \tdone thing")).toEqual([]);
     expect(texts("not a todo")).toEqual([]);
     expect(texts("todolist doingish #todoish")).toEqual([]);
     expect(texts("foo#todo ##done")).toEqual([]);
@@ -121,13 +111,11 @@ describe("inline semantic highlighting", () => {
         t.kind,
       ]),
     ).toEqual([
-      ["todo", "status"],
       ["Monday", "date"],
       ["Dec 27", "date"],
       ["14:00-15:30", "time"],
       ["!tomorrow 9am", "reminder"],
       ["2026-12-28", "date"],
-      ["#done", "status"],
     ]);
   });
 
@@ -135,10 +123,7 @@ describe("inline semantic highlighting", () => {
     expect(texts("https://example.com/today?at=14:00#todo")).toEqual([]);
     expect(texts("www.example.com/2026-12-28/tomorrow")).toEqual([]);
     expect(texts("todo@example.com today@example.com")).toEqual([]);
-    expect(texts("todo visit https://example.com/today then tomorrow")).toEqual([
-      "todo",
-      "tomorrow",
-    ]);
+    expect(texts("todo visit https://example.com/today then tomorrow")).toEqual(["tomorrow"]);
     expect(texts("see (https://example.com/Dec%2027) Dec 27")).toEqual(["Dec 27"]);
   });
 
@@ -161,7 +146,7 @@ describe("inline semantic highlighting", () => {
   it("returns spans in ascending non-overlapping order", () => {
     const text = "do #todo 2026-12-28 09:30 !Dec 27 9am 2025-02-29 #done";
     const spans = tokenize(text);
-    expect(spans.map((s) => s.kind)).toEqual(["status", "date", "time", "reminder", "status"]);
+    expect(spans.map((s) => s.kind)).toEqual(["date", "time", "reminder"]);
     for (let i = 1; i < spans.length; i++) {
       expect(spans[i]!.start).toBeGreaterThanOrEqual(spans[i - 1]!.end);
     }

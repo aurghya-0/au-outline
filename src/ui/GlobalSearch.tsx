@@ -133,7 +133,7 @@ export function GlobalSearch({ index, onSelect, onClose }: GlobalSearchProps) {
           className="search-input"
           type="text"
           aria-label="Search all outlines input"
-          placeholder="Search all outlines… (tag:work status:todo)"
+          placeholder="Search all outlines… (tag:work has:reminder)"
           spellCheck={false}
           autoComplete="off"
           value={query}

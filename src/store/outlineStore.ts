@@ -7,9 +7,9 @@ import { flattenRows, previousExpandedRow } from "../model/flatten";
 import type { FlattenFlags } from "../model/flatten";
 import { newId } from "../model/id";
 import { compareSiblings, MAX_RANK_LENGTH, rankBetween, ranksBetween } from "../model/ranks";
+import { toggleCheckboxText } from "../model/checkbox";
 import { OutlineState } from "../model/state";
-import { parseTodoStatus } from "../model/types";
-import type { NodeId, NodeState, Row, TodoStatus } from "../model/types";
+import type { NodeId, NodeState, Row } from "../model/types";
 
 export interface InsertNodeOptions {
   parentId: NodeId | null;
@@ -53,7 +53,6 @@ export class OutlineStore {
   readonly state = new OutlineState();
   readonly #nodes: LoroMap;
   readonly #texts: LoroMap;
-  readonly #status: LoroMap;
   readonly #meta: LoroMap;
   readonly #undo: UndoManager;
   readonly #listeners = new Set<() => void>();
@@ -75,12 +74,9 @@ export class OutlineStore {
     this.doc = doc;
     this.#nodes = doc.getMap("nodes");
     this.#texts = doc.getMap("text");
-    this.#status = doc.getMap("status");
     this.#meta = doc.getMap("meta");
     const initial = this.#nodes.getShallowValue();
     for (const id in initial) this.state.applyNode(id, initial[id]);
-    const initialStatus = this.#status.getShallowValue();
-    for (const id in initialStatus) this.state.applyStatus(id, initialStatus[id]);
     this.#undo = new UndoManager(doc, { mergeInterval: 0, maxUndoSteps: 500 });
     this.#unsubscribe = doc.subscribe((batch) => this.#onEvents(batch));
   }
@@ -116,47 +112,19 @@ export class OutlineStore {
     return typeof t === "string" ? t : "";
   }
 
-  statusOf(id: NodeId): TodoStatus | null {
-    return this.state.isLive(id) ? (this.state.status.get(id) ?? null) : null;
-  }
-
-  setStatus(id: NodeId, status: TodoStatus | null): boolean {
+  /** Toggle a row's leading Markdown checkbox, adding an unchecked one if absent. */
+  toggleCheckbox(id: NodeId): boolean {
     if (!this.state.isLive(id)) return false;
-    if (status !== null && parseTodoStatus(status) === null) return false;
-    const current = this.state.status.get(id) ?? null;
-    if (current === status) return false;
-    if (status === null) this.#status.delete(id);
-    else this.#status.set(id, status);
-    this.#commit();
-    return true;
+    return this.setText(id, toggleCheckboxText(this.getText(id)).text);
   }
 
-  /** none → todo → doing → done → none */
-  cycleStatus(id: NodeId): TodoStatus | null {
-    const current = this.statusOf(id);
-    const next: TodoStatus | null =
-      current === null ? "todo" : current === "todo" ? "doing" : current === "doing" ? "done" : null;
-    return this.setStatus(id, next) ? next : current;
-  }
-
-  /** Advance every selected root to the next status in one undo step. */
-  cycleStatusMany(ids: readonly NodeId[]): boolean {
+  /** Toggle checkboxes on every selected root as one undo step. */
+  toggleCheckboxMany(ids: readonly NodeId[]): boolean {
     const roots = this.selectedRoots(ids);
     if (roots.length === 0) return false;
     return this.#grouped(() => {
       let changed = false;
-      for (const id of roots) {
-        const current = this.statusOf(id);
-        const next: TodoStatus | null =
-          current === null
-            ? "todo"
-            : current === "todo"
-              ? "doing"
-              : current === "doing"
-                ? "done"
-                : null;
-        if (this.setStatus(id, next)) changed = true;
-      }
+      for (const id of roots) if (this.toggleCheckbox(id)) changed = true;
       return changed;
     });
   }
@@ -884,7 +852,7 @@ export class OutlineStore {
   }
 
   /**
-   * Remove tombstone records and their text/status entries as one committed map
+   * Remove tombstone records and their text entries as one committed map
    * deletion. Call only after history retention is accepted or sync frontiers
    * include the deletions; old history checkpoints may still restore old state.
    */
@@ -897,7 +865,6 @@ export class OutlineStore {
     for (const id of ids) {
       this.#nodes.delete(id);
       this.#texts.delete(id);
-      this.#status.delete(id);
     }
     this.doc.commit();
     return ids.length;
@@ -947,12 +914,6 @@ export class OutlineStore {
           touched.add(id);
         }
         structural = true;
-        changed = true;
-      } else if (e.diff.type === "map" && e.target === this.#status.id) {
-        for (const id in e.diff.updated) {
-          this.state.applyStatus(id, e.diff.updated[id]);
-          touched.add(id);
-        }
         changed = true;
       } else {
         if (e.diff.type === "text") {

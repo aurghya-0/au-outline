@@ -3,7 +3,7 @@ import { flattenRows } from "../model/flatten";
 import { hasTag } from "../model/tags";
 import { isOverdue, nextOccurrence, parseReminders, sameLocalDay } from "../model/reminders";
 import type { Reminder } from "../model/reminders";
-import type { NodeId, TodoStatus } from "../model/types";
+import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 
 export interface SearchHit {
@@ -21,11 +21,9 @@ export interface SearchOptions {
   locale?: string;
 }
 
-export type StatusFilter = TodoStatus | "none";
 export type DueFilter = "today" | "tomorrow" | "week" | "overdue";
 
 export interface ParsedQuery {
-  status: StatusFilter | null;
   hasReminder: boolean;
   due: DueFilter | null;
   tag: string | null;
@@ -35,7 +33,6 @@ export interface ParsedQuery {
 export function parseQuery(raw: string): ParsedQuery {
   const words = raw.trim().split(/\s+/).filter(Boolean);
   const out: ParsedQuery = {
-    status: null,
     hasReminder: false,
     due: null,
     tag: null,
@@ -44,13 +41,7 @@ export function parseQuery(raw: string): ParsedQuery {
   const text: string[] = [];
   for (const word of words) {
     const lower = word.toLowerCase();
-    if (lower.startsWith("status:")) {
-      const value = lower.slice(7);
-      if (value === "todo" || value === "doing" || value === "done" || value === "none") {
-        out.status = value;
-        continue;
-      }
-    } else if (lower === "has:reminder") {
+    if (lower === "has:reminder") {
       out.hasReminder = true;
       continue;
     } else if (lower.startsWith("due:")) {
@@ -239,13 +230,7 @@ export class OutlineSearch {
 
   search(query: string): SearchHit[] {
     const parsed = parseQuery(query);
-    if (
-      parsed.needle.length === 0 &&
-      !parsed.status &&
-      !parsed.hasReminder &&
-      !parsed.due &&
-      !parsed.tag
-    ) {
+    if (parsed.needle.length === 0 && !parsed.hasReminder && !parsed.due && !parsed.tag) {
       return [];
     }
     if (!this.#ready) this.warmSync();
@@ -253,10 +238,6 @@ export class OutlineSearch {
     const now = this.#now();
     const hits: SearchHit[] = [];
     for (const row of rows) {
-      if (parsed.status !== null) {
-        const status = this.#store.statusOf(row.id);
-        if ((parsed.status === "none" ? null : parsed.status) !== status) continue;
-      }
       const text = this.#texts.get(row.id) ?? "";
       if (parsed.tag !== null && !hasTag(text, parsed.tag)) continue;
       if (parsed.hasReminder || parsed.due !== null) {

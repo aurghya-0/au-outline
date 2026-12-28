@@ -1,7 +1,7 @@
 import { flattenRows } from "../model/flatten";
 import { parseReminders } from "../model/reminders";
 import { hasTag } from "../model/tags";
-import type { NodeId, TodoStatus } from "../model/types";
+import type { NodeId } from "../model/types";
 import type { OutlineIndexEntry } from "../persistence";
 import { openStore } from "../persistence";
 import type { OutlineStorage } from "../persistence";
@@ -31,7 +31,6 @@ interface IndexNode {
   parentId: NodeId | null;
   depth: number;
   text: string;
-  status: TodoStatus | null;
 }
 
 interface OutlineDoc {
@@ -54,7 +53,6 @@ function extractDoc(store: OutlineStore, outlineId: string, title: string): Outl
       parentId: node ? node.parentId : null,
       depth: row.depth,
       text: handle ? handle.toString() : "",
-      status: store.state.status.get(row.id) ?? null,
     });
     order.push(row.id);
   }
@@ -82,9 +80,6 @@ function matchesQuery(
   now: Date,
   locale: string | undefined,
 ): { matchIndex: number } | null {
-  if (parsed.status !== null && (parsed.status === "none" ? null : parsed.status) !== node.status) {
-    return null;
-  }
   const text = node.text;
   if (parsed.tag !== null && !hasTag(text, parsed.tag)) return null;
   if (parsed.hasReminder || parsed.due !== null) {
@@ -209,7 +204,6 @@ export class GlobalSearchIndex {
         parentId: stateNode ? stateNode.parentId : null,
         depth: row.depth,
         text,
-        status: live.store.state.status.get(row.id) ?? null,
       });
       order.push(row.id);
     }
@@ -256,13 +250,7 @@ export class GlobalSearchIndex {
 
   async search(query: string, options: GlobalSearchOptions = {}): Promise<GlobalSearchHit[]> {
     const parsed = parseQuery(query);
-    if (
-      parsed.needle.length === 0 &&
-      !parsed.status &&
-      !parsed.hasReminder &&
-      !parsed.due &&
-      !parsed.tag
-    ) {
+    if (parsed.needle.length === 0 && !parsed.hasReminder && !parsed.due && !parsed.tag) {
       return [];
     }
     const entries = this.#entries();

@@ -63,32 +63,27 @@ describe("OutlineSearch", () => {
     store.close();
   });
 
-  it("supports structured status, reminder and due filters with text", () => {
+  it("supports reminder, due, tag and text filters", () => {
     const store = OutlineStore.create();
     const now = new Date(2026, 11, 27, 10, 0, 0);
-    const todo = store.insertNode({ parentId: null, text: "Call mom !tomorrow 9am" })!;
-    const done = store.insertNode({ parentId: null, text: "Done thing" })!;
+    const call = store.insertNode({ parentId: null, text: "Call mom !tomorrow 9am" })!;
+    store.insertNode({ parentId: null, text: "Done thing" });
     const overdue = store.insertNode({ parentId: null, text: "Late !2026-12-26 9am" })!;
     const weekly = store.insertNode({ parentId: null, text: "Standup !today 9am weekly x2" })!;
     const today = store.insertNode({ parentId: null, text: "Later !today 14:00" })!;
-    const plain = store.insertNode({ parentId: null, text: "Plain item" })!;
-    store.setStatus(todo, "todo");
-    store.setStatus(done, "done");
+    store.insertNode({ parentId: null, text: "Plain item" });
     const search = new OutlineSearch(store, { now: () => now, locale: "en-US" });
     search.warmSync();
-    expect(search.search("status:todo").map((h) => h.id)).toEqual([todo]);
-    expect(search.search("status:done").map((h) => h.id)).toEqual([done]);
-    expect(search.search("status:none").map((h) => h.id)).toEqual([overdue, weekly, today, plain]);
-    expect(search.search("has:reminder").map((h) => h.id)).toEqual([todo, overdue, weekly, today]);
+    expect(search.search("has:reminder").map((h) => h.id)).toEqual([call, overdue, weekly, today]);
     expect(search.search("due:overdue").map((h) => h.id)).toEqual([overdue]);
-    expect(search.search("status:todo has:reminder due:tomorrow").map((h) => h.id)).toEqual([todo]);
+    expect(search.search("has:reminder due:tomorrow").map((h) => h.id)).toEqual([call]);
     expect(search.search("due:today").map((h) => h.id)).toEqual([today]);
-    expect(search.search("due:week").map((h) => h.id)).toEqual([todo, weekly, today]);
-    expect(search.search("status:todo Call").map((h) => h.id)).toEqual([todo]);
-    const callHit = search.search("status:todo Call")[0]!;
+    expect(search.search("due:week").map((h) => h.id)).toEqual([call, weekly, today]);
+    expect(search.search("due:tomorrow Call").map((h) => h.id)).toEqual([call]);
+    const callHit = search.search("due:tomorrow Call")[0]!;
     expect(callHit.matchIndex).toBe(0);
     expect(callHit.matchLength).toBe(4);
-    const filterHit = search.search("status:done")[0]!;
+    const filterHit = search.search("has:reminder")[0]!;
     expect(filterHit.matchIndex).toBe(-1);
     expect(filterHit.matchLength).toBe(0);
     expect(search.search("status:wat")).toEqual([]);

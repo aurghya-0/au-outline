@@ -67,6 +67,7 @@ import { normalizeSyncUrl } from "./sync/transport";
 import { openExternalUrl } from "./openUrl";
 import { GlobalSearch } from "./ui/GlobalSearch";
 import { HistoryModal } from "./ui/HistoryModal";
+import { Icon } from "./ui/Icon";
 import { OutlineView } from "./ui/OutlineView";
 import type { OutlineRevealTarget } from "./ui/OutlineView";
 import { Settings } from "./ui/Settings";
@@ -1472,104 +1473,118 @@ export default function App() {
         {session ? (
           <>
             <header className="topbar">
-              <input
-                className="title-input"
-                aria-label="Outline title"
-                value={title}
-                spellCheck={false}
-                onChange={(e) => rename(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                    focusRef.current?.();
-                  }
-                }}
-                onBlur={() => {
-                  const idx = indexRef.current;
-                  if (idx) void writeIndexNow(idx);
-                  flushLocal();
-                }}
-              />
-              <button
-                type="button"
-                className="topbar-button"
-                aria-label="Search all outlines"
-                onClick={() => setAllSearchOpen(true)}
-              >
-                Search all
-              </button>
-              <button
-                type="button"
-                className="topbar-button"
-                onClick={() => void openHistory()}
-              >
-                History
-              </button>
-              <select
-                className="export-select"
-                aria-label="Export outline"
-                value=""
-                onChange={(e) => {
-                  const value = e.target.value as ExportFormat | "";
-                  e.target.value = "";
-                  if (value) void doExport(value);
-                }}
-              >
-                <option value="">Export…</option>
-                <option value="markdown">Markdown</option>
-                <option value="opml">OPML</option>
-                <option value="json">JSON</option>
-              </select>
-              <select
-                className="export-select"
-                aria-label="Import outline"
-                value=""
-                onChange={(e) => {
-                  const value = e.target.value as "new" | "append" | "";
-                  e.target.value = "";
-                  if (value) void triggerImport(value);
-                }}
-              >
-                <option value="">Import…</option>
-                <option value="new">Markdown/OPML as new outline</option>
-                <option value="append">Append to open outline</option>
-              </select>
-              <button
-                type="button"
-                className="topbar-button"
-                disabled={!syncConfigured || syncStatus?.phase === "syncing"}
-                onClick={() => void manualSyncNow()}
-              >
-                Sync now
-              </button>
-              <button
-                type="button"
-                className="topbar-button"
-                disabled={!settings}
-                aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-                title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-                onClick={() => void toggleTheme()}
-              >
-                {theme === "dark" ? "☀ Light" : "☾ Dark"}
-              </button>
-              <button
-                type="button"
-                className="topbar-button"
-                disabled={!settings}
-                onClick={() => setSettingsOpen(true)}
-              >
-                Settings
-              </button>
-              <button
-                type="button"
-                className="topbar-button"
-                aria-label="Keyboard shortcuts"
-                title="Keyboard shortcuts (F1)"
-                onClick={() => setHelpOpen(true)}
-              >
-                ?
-              </button>
+              <div className="topbar-title">
+                <input
+                  className="title-input"
+                  aria-label="Outline title"
+                  value={title}
+                  spellCheck={false}
+                  onChange={(e) => rename(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                      focusRef.current?.();
+                    }
+                  }}
+                  onBlur={() => {
+                    const idx = indexRef.current;
+                    if (idx) void writeIndexNow(idx);
+                    flushLocal();
+                  }}
+                />
+              </div>
+              <div className="topbar-actions">
+                <button
+                  type="button"
+                  className="topbar-button"
+                  aria-label="Search all outlines"
+                  onClick={() => setAllSearchOpen(true)}
+                >
+                  <Icon name="search" />
+                  Search all
+                </button>
+                <button
+                  type="button"
+                  className="topbar-button"
+                  onClick={() => void openHistory()}
+                >
+                  <Icon name="history" />
+                  History
+                </button>
+                <span className="select-field">
+                  <select
+                    className="export-select"
+                    aria-label="Export outline"
+                    value=""
+                    onChange={(e) => {
+                      const value = e.target.value as ExportFormat | "";
+                      e.target.value = "";
+                      if (value) void doExport(value);
+                    }}
+                  >
+                    <option value="">Export…</option>
+                    <option value="markdown">Markdown</option>
+                    <option value="opml">OPML</option>
+                    <option value="json">JSON</option>
+                  </select>
+                  <Icon name="chevronDown" size={12} />
+                </span>
+                <span className="select-field">
+                  <select
+                    className="export-select"
+                    aria-label="Import outline"
+                    value=""
+                    onChange={(e) => {
+                      const value = e.target.value as "new" | "append" | "";
+                      e.target.value = "";
+                      if (value) void triggerImport(value);
+                    }}
+                  >
+                    <option value="">Import…</option>
+                    <option value="new">Markdown/OPML as new outline</option>
+                    <option value="append">Append to open outline</option>
+                  </select>
+                  <Icon name="chevronDown" size={12} />
+                </span>
+                <button
+                  type="button"
+                  className="topbar-button"
+                  disabled={!syncConfigured || syncStatus?.phase === "syncing"}
+                  onClick={() => void manualSyncNow()}
+                >
+                  <Icon name="sync" />
+                  Sync now
+                </button>
+                <button
+                  type="button"
+                  className="topbar-button"
+                  disabled={!settings}
+                  aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                  title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                  onClick={() => void toggleTheme()}
+                >
+                  <Icon name={theme === "dark" ? "sun" : "moon"} />
+                </button>
+                <button
+                  type="button"
+                  className="topbar-button"
+                  disabled={!settings}
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Icon name="settings" />
+                  Settings
+                </button>
+                <button
+                  type="button"
+                  className="topbar-button icon-only"
+                  aria-label="Keyboard shortcuts"
+                  title="Keyboard shortcuts (F1)"
+                  onClick={() => setHelpOpen(true)}
+                >
+                  <Icon name="help" />
+                </button>
+              </div>
             </header>
               <input
                 ref={importInputRef}

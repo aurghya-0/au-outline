@@ -23,18 +23,18 @@ test("theme switch overrides a dark system preference and persists", async ({ pa
   await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
-    .toBe("rgb(246, 246, 244)");
+    .toBe("rgb(244, 240, 230)");
 
   await page.reload();
   await page.getByLabel("Outline title").waitFor();
   await expect(html).toHaveAttribute("data-theme", "light");
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
-    .toBe("rgb(246, 246, 244)");
+    .toBe("rgb(244, 240, 230)");
 
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(html).toHaveAttribute("data-theme", "dark");
   await expect
     .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor))
-    .toBe("rgb(25, 26, 28)");
+    .toBe("rgb(23, 22, 20)");
 });

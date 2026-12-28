@@ -24,7 +24,6 @@ describe("MCP write operations", () => {
     const added = applyEdit(store, { op: "add_node", parentId: null, text: "Root" });
     const root = added.createdNodeIds[0]!;
     expect(applyEdit(store, { op: "set_node_text", nodeId: root, text: "Renamed" }).changedNodeIds).toEqual([root]);
-    expect(applyEdit(store, { op: "set_node_status", nodeId: root, status: "doing" }).changedNodeIds).toEqual([root]);
     const child = applyEdit(store, { op: "add_node", parentId: root, text: "Child" }).createdNodeIds[0]!;
     const sibling = applyEdit(store, { op: "add_node", parentId: null, text: "Top sibling" }).createdNodeIds[0]!;
     const top = applyEdit(store, { op: "add_node", parentId: null, text: "Indent target" }).createdNodeIds[0]!;
@@ -32,7 +31,6 @@ describe("MCP write operations", () => {
     expect(applyEdit(store, { op: "outdent_node", nodeId: top }).changedNodeIds).toEqual([top]);
     expect(applyEdit(store, { op: "move_node", nodeId: child, targetId: top, position: "before" }).changedNodeIds).toContain(child);
     expect(store.getText(root)).toBe("Renamed");
-    expect(store.statusOf(root)).toBe("doing");
     expect(store.getText(child)).toBe("Child");
     expect(store.state.nodes.get(sibling)!.parentId).toBeNull();
     store.close();
@@ -47,7 +45,7 @@ describe("MCP write operations", () => {
     ).toThrowError(WriteError);
     expect(store.state.nodes.get(root)!.parentId).toBeNull();
     try {
-      applyEdit(store, { op: "set_node_status", nodeId: "missing", status: "todo" });
+      applyEdit(store, { op: "set_node_text", nodeId: "missing", text: "x" });
       throw new Error("expected missing node error");
     } catch (error) {
       expect(error).toBeInstanceOf(WriteError);
@@ -122,10 +120,10 @@ describe("MCP write operations", () => {
     const store = fresh();
     const edit = editForTool("add_node", { parentId: null, text: "Node" });
     const result = applyEdit(store, edit);
-    expect(editForTool("set_node_status", { nodeId: result.createdNodeIds[0], status: null })).toEqual({
-      op: "set_node_status",
+    expect(editForTool("set_node_text", { nodeId: result.createdNodeIds[0], text: "Node" })).toEqual({
+      op: "set_node_text",
       nodeId: result.createdNodeIds[0],
-      status: null,
+      text: "Node",
     });
     const before = OutlineStore.load(store.save());
     applyEdit(store, { op: "set_node_text", nodeId: result.createdNodeIds[0]!, text: "Changed" });

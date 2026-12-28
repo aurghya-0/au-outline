@@ -2,7 +2,7 @@ import { buildClipboardNodes, toMarkdown, toOpml } from "../model/clipboard";
 import { flattenRows } from "../model/flatten";
 import { referencesNode } from "../model/refs";
 import { parseTags } from "../model/tags";
-import type { NodeId, TodoStatus } from "../model/types";
+import type { NodeId } from "../model/types";
 import { readIndex } from "../persistence";
 import type { OutlineIndexEntry, OutlineStorage } from "../persistence";
 import { openStore } from "../persistence";
@@ -47,7 +47,6 @@ export interface OutlineRow {
   depth: number;
   rank: string;
   text: string;
-  status: TodoStatus | null;
   textTruncated?: true;
 }
 
@@ -56,7 +55,6 @@ interface ViewRow {
   parentId: NodeId | null;
   depth: number;
   rank: string;
-  status: TodoStatus | null;
   hasChildren: boolean;
 }
 
@@ -283,7 +281,6 @@ export class OutlineService {
         parentId: node ? node.parentId : null,
         depth: row.depth,
         rank: node ? node.rank : "",
-        status: cached.store.state.status.get(row.id) ?? null,
         hasChildren: row.hasChildren,
       };
       outRows.push(viewRow);
@@ -404,7 +401,6 @@ export class OutlineService {
         depth: candidate.depth,
         rank: candidate.rank,
         text: fullText,
-        status: candidate.status,
       };
       let clipped = clipRowText(fullText, maxChars);
       if (clipped.truncated) textTruncated = true;
@@ -420,7 +416,6 @@ export class OutlineService {
           depth: candidate.depth,
           rank: candidate.rank,
           text: clipped.text,
-          status: candidate.status,
           ...(clipped.truncated ? { textTruncated: true as const } : {}),
         };
         rowBytes = byteLength(row) + 1;
@@ -490,7 +485,6 @@ export class OutlineService {
         id,
         rank: childRow?.rank ?? "",
         text: clipText(this.#text(cached, id), MAX_SUMMARY_TEXT_CHARS),
-        status: cached.store.state.status.get(id) ?? null,
       };
     });
     if (childIds.length > children.length) warnings.push(`children list limited to ${children.length}`);
@@ -520,7 +514,6 @@ export class OutlineService {
         depth: row.depth,
         rank: row.rank,
         text: clipped.text,
-        status: row.status,
         tags,
         ancestors,
         children,
