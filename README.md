@@ -249,7 +249,7 @@ sync-worker/             Cloudflare Worker API (R2 + D1 tokens + GitHub OAuth), 
 
 ## 🏁 Status and limits
 
-- v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance, **M8** sync/security/release (external deployment pending), **M9** MCP reads, **M10** MCP writes and **v0.1.1** node pages/MathJax/settings are implemented. Details in [`docs/plan.md`](docs/plan.md):
+- v1 milestones **M0–M4**, the post-M4 hardening pass, **M5** inline highlighting, **M6** editing/content, **M7** organization/search/data maintenance, **M8** sync/security/release (external deployment pending), **M9** MCP reads, **M10** MCP writes and **v0.1.2** node pages/MathJax/full-screen settings are implemented. Details in [`docs/plan.md`](docs/plan.md):
 
 - 🚀 **M8 Sync, security & release** — **implemented, external deployment pending**: Worker multi-user OAuth/D1 tokens, E2E encryption, background all-outline sync, remote delete/restore; GitHub Actions CI is green and releases v0.1.0/v0.1.1 published unsigned Windows x64/ARM64 and Linux x64 installers. Remaining: real Cloudflare deployment, signed installers, cross-platform native validation.
 - 🔌 **M9 Local MCP server (read-only)** — **done**: standalone stdio MCP sidecar (`src/mcp/`, self-contained Bun-compiled exe), tools/resources/structured errors/limits, config CLI + Settings panel, `docs/mcp.md`; verified with MCP Inspector, Claude Code 2.1.332 and Pi 1.11.0, 100k latency gates pass. Codex/Antigravity not installed; omp config docs checked but non-interactive smoke did not load MCP entries.

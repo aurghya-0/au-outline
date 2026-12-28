@@ -160,7 +160,7 @@ function browserFallback(cmd: string, args: Record<string, unknown>): unknown {
         port: 0,
         path: "",
         url: "",
-        version: "0.1.1",
+        version: "0.1.2",
       };
     case "index_read":
       return localStorage.getItem(INDEX_KEY);
