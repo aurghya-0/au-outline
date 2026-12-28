@@ -347,8 +347,7 @@ body {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 22px 20px 16px;
+  padding: 18px 20px 14px;
 }
 
 .sidebar-emblem {
@@ -364,16 +363,6 @@ body {
   position: absolute;
   inset: 3px;
   background: var(--accent);
-}
-
-.sidebar h1 {
-  margin: 0;
-  font-family: var(--font-prose);
-  font-size: 21px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  color: var(--fg);
 }
 
 .new-outline {
@@ -2349,8 +2338,7 @@ kbd {
   }
 
   .sidebar-masthead {
-    gap: 7px;
-    padding: 16px 12px 12px;
+    padding: 14px 12px 10px;
   }
 
   .sidebar-emblem {
@@ -2360,10 +2348,6 @@ kbd {
 
   .sidebar-emblem::after {
     inset: 2px;
-  }
-
-  .sidebar h1 {
-    font-size: 16px;
   }
 
   .new-outline {
