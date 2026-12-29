@@ -34,6 +34,21 @@ The app host reconnects automatically with exponential backoff (1 s → 30 s, 20
 | `DELETE /api/mcp` | MCP auth + `Mcp-Session-Id` | Close the MCP session (notifies the app host). |
 | `GET /api/mcp` | — | `405` — server-initiated SSE streams are not enabled; clients use POST request/response. |
 
+### OAuth (Gemini CLI and similar)
+
+`/api/mcp` also accepts OAuth 2.1 access tokens (authorization code + PKCE S256). Unauthenticated requests get `401` with `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/mcp"`, so MCP clients discover everything automatically. The issuer is `AU_OUTLINE_PUBLIC_URL` (or the request origin).
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /.well-known/oauth-protected-resource[/api/mcp]` | RFC 9728 metadata (`resource`, `authorization_servers`). |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata (also served at `/.well-known/openid-configuration`). |
+| `GET/POST /api/oauth/authorize` | Server-rendered consent page. Uses the web session cookie when present (CSRF-protected), otherwise asks for username/password (login rate limits apply). Requires `code_challenge_method=S256`; the redirect URI must match a registered one (loopback `http://localhost` / `127.0.0.1` ports may vary). |
+| `POST /api/oauth/token` | `authorization_code` and `refresh_token` grants; client auth via `client_secret_basic`/`client_secret_post` (or none for public dynamically registered clients). Codes are single-use (10 min); access tokens are `aum_…` tokens valid for 1 h; refresh tokens rotate (30 d) and replaying a used one revokes the grant. |
+| `POST /api/oauth/register` | RFC 7591 dynamic client registration (rate-limited; `https`, loopback `http` or custom-scheme redirect URIs). |
+| `GET/POST /api/mcp/oauth-clients`, `DELETE /api/mcp/oauth-clients/:id` | Per-account OAuth clients (session or device auth). Creation returns a one-time `secret` (`aos_…`, stored hashed); such clients can only be authorized by their owner. Revoking a client revokes its tokens. |
+
+Gemini CLI: create an OAuth client in **Settings → MCP server → OAuth clients**, then use the generated `settings.json` entry (`httpUrl` + `oauth.clientId/clientSecret`), and run `/mcp auth au-outline`. Password changes and client revocation invalidate OAuth tokens.
+
 Protocol notes:
 
 - Supports the MCP `initialize` handshake, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list`, `resources/read`, `ping`, notifications and session close via the official TypeScript MCP SDK running in the app host. JSON-RPC batches are rejected with `400`.
@@ -107,6 +122,7 @@ Settings → **MCP server** generates the endpoint, setup command and config sni
 |---|---|---|
 | OpenAI Codex | `~/.codex/config.toml` — `[mcp_servers.au-outline]` with `url` + `http_headers` | `codex mcp add au-outline --url <url> --header "Authorization: Bearer aum_…"` |
 | Claude Code | `~/.claude.json` or `.mcp.json` — `mcpServers.au-outline` | `claude mcp add --transport http --scope user au-outline <url> --header "Authorization: Bearer aum_…"` |
+| Gemini CLI | `~/.gemini/settings.json` — `mcpServers.au-outline` with `httpUrl` + `oauth` (`clientId`, `clientSecret`, `scopes: ["mcp"]`) | `gemini mcp add --transport http au-outline <url>`, then `/mcp auth au-outline` |
 | Google Antigravity | `~/.gemini/config/mcp_config.json` or `.agents/mcp_config.json` | `agy mcp add --transport http au-outline <url>` (add the header in raw config) |
 | Pi | `~/.pi/agent/mcp.json` or `.pi/mcp.json` | `pi mcp add --transport http au-outline <url>` (add the header in config) |
 | Oh My Pi (omp) | `~/.omp/agent/mcp.json`, `.omp/mcp.json` | `/mcp add --transport http au-outline <url> --header "Authorization: Bearer aum_…"` |
@@ -116,7 +132,7 @@ The server gateway and app-host protocol are covered by Go Postgres integration 
 ## Limits / follow-ups
 
 - The online MCP server requires an app (desktop, Android or web) signed in to sync and running; it does not operate on E2E ciphertext server-side while all apps are closed.
-- GET SSE streams, resource-update push notifications, OAuth discovery, and fine-grained per-outline scopes are not implemented; tokens are account-scoped and mutations are globally opt-in via the app setting.
+- GET SSE streams, resource-update push notifications and fine-grained per-outline scopes are not implemented; OAuth uses a single `mcp` scope, tokens are account-scoped and mutations are globally opt-in via the app setting. OAuth endpoints don't send CORS headers (browser-based clients are unsupported); the OAuth flow's Go Postgres integration tests (`oauth_test.go`) and the Settings UI have not been run in every environment.
 - Client configs for Codex/Antigravity/Pi/omp use HTTP transport + headers; exact CLI flags vary by client version — the JSON/TOML snippet is authoritative.
 - `idempotencyKey` caching is in-memory in the app host (not persisted across app restarts).
 - No arbitrary filesystem/terminal tools or agent-triggered sync/deploy control.
