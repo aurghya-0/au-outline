@@ -1455,6 +1455,7 @@ export function Settings({
                       aria-label="OAuth client name"
                       placeholder="Gemini CLI"
                       value={oauthClientName}
+                      onChange={(e) => setOauthClientName(e.target.value)}
                       disabled={mcpTokensBusy || !mcpBaseUrl}
                     />
                   </label>
