@@ -176,6 +176,12 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request, ip string) error 
 		return a.routeOAuth(w, r, seg, ip)
 	case "public":
 		return a.routePublic(w, r, seg)
+	case "people":
+		auth, err := a.requireAuth(r)
+		if err != nil {
+			return err
+		}
+		return a.routePeople(w, r, seg, auth)
 	case "devices":
 		auth, err := a.requireSession(r)
 		if err != nil {

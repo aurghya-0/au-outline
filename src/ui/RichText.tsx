@@ -1,9 +1,45 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import type { HighlightKind } from "../model/highlight";
- import { parseRichText } from "../model/richText";
- import { openExternalUrl } from "../openUrl";
- import { MathJax } from "./MathJax";
+import { parseRichText } from "../model/richText";
+import { openExternalUrl } from "../openUrl";
+import { usePeopleUi } from "../people/context";
+import { MathJax } from "./MathJax";
+
+const noopSubscribe = () => () => {};
+const zeroRevision = () => 0;
+
+function MentionChip({ personId, fallbackName }: { personId: string; fallbackName: string }) {
+  const people = usePeopleUi();
+  const manager = people?.manager ?? null;
+  useSyncExternalStore(
+    manager ? manager.subscribe : noopSubscribe,
+    manager ? manager.getRevision : zeroRevision,
+  );
+  const person = manager?.getPerson(personId) ?? null;
+  const name = person?.name ?? fallbackName;
+  const label = `@${name}`;
+  if (!people) return <span className="mention-ref is-static">{label}</span>;
+  return (
+    <button
+      type="button"
+      className={`mention-ref${person ? "" : " is-unlinked"}`}
+      data-mention-id={personId}
+      title={person ? `Open profile: ${name}` : name}
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        people.onOpenMention(personId, fallbackName);
+      }}
+    >
+      {label}
+    </button>
+  );
+}
 
 export interface RichTokenClick {
   kind: HighlightKind;
@@ -36,6 +72,8 @@ export function RichText({ text, sourceOffset = 0, onTokenClick, onMirrorClick, 
         let node: ReactNode = seg.text;
         if (seg.math != null) {
           node = <MathJax source={seg.math} display={seg.mathDisplay === true} raw={seg.text} />;
+        } else if (seg.mentionId) {
+          node = <MentionChip personId={seg.mentionId} fallbackName={seg.mentionName ?? seg.text.slice(1)} />;
         } else if (seg.mirrorId) {
           const id = seg.mirrorId;
           const resolved = resolveMirror?.(id) ?? null;

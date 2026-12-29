@@ -259,6 +259,24 @@ export async function loginWithPassword(
   return LoginSchema.parse(body).user;
 }
 
+/** Resolve the signed-in account for a desktop device token (for account-scoped local data). */
+export async function fetchCurrentUserWithToken(
+  baseUrl: string,
+  token: string,
+): Promise<AuthUser | null> {
+  const base = normalizeSyncUrl(baseUrl);
+  if (!base) throw new Error("sync server URL is empty");
+  const res = await defaultSyncHttp({
+    method: "GET",
+    url: `${base}/api/auth/me`,
+    token,
+  });
+  const body = decodeJsonBytes(res.body);
+  if (res.status === 401) return null;
+  if (res.status < 200 || res.status >= 300) throw statusErrorFrom(res.status, body, "check session");
+  return MeSchema.parse(body).user;
+}
+
 export async function logoutAccount(baseUrl: string): Promise<void> {
   const { res, body } = await request(baseUrl, "/api/auth/logout", { method: "POST" });
   if (!res.ok) throw statusError(res, body, "sign out");

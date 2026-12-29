@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { initCrdt } from "./crdt";
 import { invoke, isMobileApp, isTauri } from "./ipc";
 import { buildPublicShareSnapshot } from "./publicShare";
+import { PeopleUiContext } from "./people/context";
+import { PeopleManager } from "./people/manager";
 import { readHistory, recordHistoryFrontiers, frontiersOfStore } from "./history";
 import {
   applyEdits,
@@ -15,7 +17,7 @@ import {
 } from "./mcp/operations";
 import { WriteError } from "./mcp/codes";
 import { OutlineStore } from "./store/outlineStore";
-import { buildClipboardNodes, toOpml } from "./model/clipboard";
+import { buildClipboardNodes, stripMentionLinks, toOpml } from "./model/clipboard";
 import { newId } from "./model/id";
 import { detectImportFormat, MAX_IMPORT_BYTES, parseImport } from "./model/importers";
 import {
@@ -63,6 +65,7 @@ import {
   createDevice as createServerDevice,
   deleteAccount as deleteServerAccount,
   fetchCurrentUser,
+  fetchCurrentUserWithToken,
   listDevices as listServerDevices,
   listSessions as listServerSessions,
   loginDeviceWithPassword,
@@ -102,6 +105,8 @@ import { Icon } from "./ui/Icon";
 import { OutlineView } from "./ui/OutlineView";
 import type { OutlineRevealTarget } from "./ui/OutlineView";
 import { NodeShareDialog } from "./ui/NodeShareDialog";
+import { PeopleDirectory } from "./ui/PeopleDirectory";
+import { PersonProfileCard } from "./ui/PersonProfileCard";
 import { Settings } from "./ui/Settings";
 import { ShareDialog } from "./ui/ShareDialog";
 import { ShortcutHelp } from "./ui/ShortcutHelp";
@@ -187,6 +192,20 @@ export default function App() {
   const [shareDialog, setShareDialog] = useState<ShareDialogState | null>(null);
   const [nodeShareDialog, setNodeShareDialog] = useState<NodeShareDialogState | null>(null);
   const [publicShareVersion, setPublicShareVersion] = useState(0);
+  const [peopleManager, setPeopleManager] = useState<PeopleManager | null>(null);
+  const [peopleOpen, setPeopleOpen] = useState<{ personId?: string; newName?: string } | null>(null);
+  const [mentionProfile, setMentionProfile] = useState<{ personId: string; fallbackName: string } | null>(null);
+  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
+  const peopleUiValue = useMemo(
+    () => ({
+      manager: peopleManager,
+      onOpenMention: (personId: string, fallbackName: string) =>
+        setMentionProfile({ personId, fallbackName }),
+      onOpenPeopleDirectory: (personId?: string, newName?: string) =>
+        setPeopleOpen({ personId, newName }),
+    }),
+    [peopleManager],
+  );
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [allSearchOpen, setAllSearchOpen] = useState(false);
@@ -253,6 +272,9 @@ export default function App() {
   const webLockRef = useRef<{ id: string; lease: OutlineLease } | null>(null);
   const syncKeyRef = useRef<Uint8Array | null>(null);
   const engineRef = useRef<OutlineSyncEngine | null>(null);
+  const peopleManagerRef = useRef<PeopleManager | null>(null);
+  const peopleLifecycleRef = useRef<Promise<void>>(Promise.resolve());
+  const desktopMoreRef = useRef<HTMLDivElement | null>(null);
   const liveRef = useRef<LiveSession | null>(null);
   const backgroundSyncRef = useRef<BackgroundSync | null>(null);
   const openingIdRef = useRef<string | null>(null);
@@ -291,6 +313,18 @@ export default function App() {
     }
     if (nodeShareDialog) {
       setNodeShareDialog(null);
+      return true;
+    }
+    if (mentionProfile) {
+      setMentionProfile(null);
+      return true;
+    }
+    if (peopleOpen) {
+      setPeopleOpen(null);
+      return true;
+    }
+    if (desktopMoreOpen) {
+      setDesktopMoreOpen(false);
       return true;
     }
     if (shareDialog) {
@@ -452,7 +486,10 @@ export default function App() {
         if (error.message.toLowerCase().includes("locked")) return;
         pushToast(`Sync: ${error.message}`);
       },
-      onSynced: (id) => getGlobalSearch().invalidate(id),
+      onSynced: (id) => {
+        getGlobalSearch().invalidate(id);
+        void peopleManagerRef.current?.processQueue();
+      },
       onRemoteDelete: (id) => handleRemoteDeleteRef.current([id]),
     });
     backgroundSyncRef.current = manager;
@@ -473,7 +510,161 @@ export default function App() {
     void flushIndexNow();
     void sessionRef.current?.flush();
     void engineRef.current?.pushNow();
+    void peopleManagerRef.current?.flushLocal();
   }, [flushIndexNow]);
+
+  const peopleSyncAuth = isTauri ? tokenPresent : webAuth === "authenticated" && webUser !== null;
+  const peopleScope = !isTauri
+    ? webUser
+      ? `web:${window.location.origin}:${webUser.id}`
+      : ""
+    : settings
+      ? tokenPresent
+        ? `desktop:${settings.syncUrl}:${settings.syncUserId ?? settings.syncUsername ?? "device"}`
+        : "local"
+      : "";
+
+  useEffect(() => {
+    if (!peopleScope || !settings) return;
+    let cancelled = false;
+    let owned: PeopleManager | null = null;
+    const previousLifecycle = peopleLifecycleRef.current;
+    const run = async (): Promise<void> => {
+      await previousLifecycle;
+      if (cancelled) return;
+      if (!isTauri) {
+        const user = webUserRef.current;
+        if (user) await ensureWebStorageOwner(user.id);
+      }
+      if (cancelled) return;
+      const currentSettings = settingsRef.current ?? settings;
+      let api: SyncApi | null = null;
+      let syncUnavailable: string | undefined;
+      if (currentSettings.syncUrl && peopleSyncAuth) {
+        if (currentSettings.encryption && !syncKeyRef.current) {
+          syncUnavailable = "Sync locked — unlock encryption in Settings to sync people";
+        } else {
+          try {
+            api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
+          } catch (error) {
+            syncUnavailable = error instanceof Error ? error.message : String(error);
+          }
+        }
+      }
+      try {
+        const manager = await PeopleManager.open({
+          storage: storageRef.current,
+          scope: peopleScope,
+          deviceId: currentSettings.deviceId,
+          api,
+          syncUnavailable,
+          getOutlines: () => indexRef.current?.outlines ?? [],
+          getActiveContext: () => {
+            const current = sessionRef.current;
+            if (!current) return null;
+            return {
+              id: current.id,
+              store: current.store,
+              commit: () => commitRef.current?.(),
+              flush: () => current.flush(),
+            };
+          },
+          getBackgroundSync: () => backgroundSyncRef.current,
+          canProcessQueue: () => indexRef.current !== null,
+          onOutlineUpdated: (outlineId) => {
+            getGlobalSearch().invalidate(outlineId);
+          },
+          onError: (message) => pushToast(message),
+        });
+        if (cancelled) {
+          await manager.dispose();
+          return;
+        }
+        owned = manager;
+        peopleManagerRef.current = manager;
+        setPeopleManager(manager);
+        void manager.processQueue();
+      } catch (error) {
+        if (!cancelled) {
+          pushToast(`People directory failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    };
+    peopleLifecycleRef.current = previousLifecycle.then(run).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (owned) {
+        const toDispose = owned;
+        owned = null;
+        if (peopleManagerRef.current === toDispose) {
+          peopleManagerRef.current = null;
+          setPeopleManager((current) => (current === toDispose ? null : current));
+        }
+        peopleLifecycleRef.current = peopleLifecycleRef.current
+          .then(() => toDispose.dispose())
+          .catch(() => {});
+      }
+    };
+  }, [
+    peopleScope,
+    peopleSyncAuth,
+    settings?.syncUrl,
+    settings?.deviceId,
+    settings?.syncUserId,
+    settings?.syncUsername,
+    Boolean(settings?.encryption),
+    encryptionUnlocked,
+    webUser,
+    webAuth,
+    tokenPresent,
+  ]);
+
+  useEffect(() => {
+    if (!peopleManager || !index) return;
+    if (peopleManager.queueItems().length > 0) void peopleManager.processQueue();
+  }, [index, peopleManager]);
+
+  useEffect(() => {
+    if (!isTauri || !tokenPresent || !settings?.syncUrl || settings.syncUserId) return;
+    const token = tokenRef.current;
+    if (!token) return;
+    let cancelled = false;
+    void fetchCurrentUserWithToken(settings.syncUrl, token)
+      .then(async (user) => {
+        if (cancelled || !user) return;
+        const current = settingsRef.current;
+        if (!current || current.syncUserId === user.id) return;
+        const next: AppSettings = {
+          ...current,
+          syncUserId: user.id,
+          syncUsername: user.username,
+        };
+        settingsRef.current = next;
+        setSettings(next);
+        await saveSettings(next).catch(() => {});
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isTauri, settings?.syncUrl, settings?.syncUserId, tokenPresent]);
+
+  useEffect(() => {
+    if (!desktopMoreOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (!desktopMoreRef.current?.contains(target)) setDesktopMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDesktopMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [desktopMoreOpen]);
 
   const reportMergeConflict = useCallback(async () => {
     const cur = sessionRef.current;
@@ -944,6 +1135,7 @@ export default function App() {
       setEncryptionUnlocked(false);
       await closeCurrent();
       if (clearLocal) {
+        await peopleManagerRef.current?.flushLocal().catch(() => {});
         await clearWebStorage().catch(() => {});
         settingsRef.current = null;
         setSettings(null);
@@ -1146,6 +1338,7 @@ export default function App() {
     const onUnload = () => {
       flushLocal();
       sessionRef.current?.journalPending();
+      void peopleManagerRef.current?.flushLocal();
       releaseWebLock();
     };
     const onHide = () => {
@@ -1158,11 +1351,15 @@ export default function App() {
     };
     const onFocus = () => {
       void engineRef.current?.syncNow();
+      void peopleManagerRef.current?.syncNow();
+      void peopleManagerRef.current?.processQueue();
       void backgroundSyncRef.current?.syncAllNow();
       void discoverOutlines();
     };
     const onOnline = () => {
       void engineRef.current?.syncNow();
+      void peopleManagerRef.current?.syncNow();
+      void peopleManagerRef.current?.processQueue();
       void backgroundSyncRef.current?.syncAllNow();
       void discoverOutlines();
     };
@@ -1222,7 +1419,11 @@ export default function App() {
           closing = true;
           commitRef.current?.();
           try {
-            await Promise.all([flushIndexNow(), sessionRef.current?.flush()]);
+            await Promise.all([
+            flushIndexNow(),
+            sessionRef.current?.flush(),
+            peopleManagerRef.current?.flushLocal(),
+          ]);
           } finally {
             if (!disposed) await win.destroy().catch(() => {});
           }
@@ -1645,7 +1846,6 @@ export default function App() {
         if (trimmedToken.length > 0) {
           await writeSyncToken(trimmedToken);
           tokenRef.current = trimmedToken;
-          setTokenPresent(true);
         } else if (!tokenRef.current) {
           throw new Error("enter a device token");
         }
@@ -1653,11 +1853,22 @@ export default function App() {
       const next: AppSettings = { ...current, syncUrl: trimmedUrl };
       if (isTauri && tokenInput.trim().length > 0) {
         delete next.syncUsername;
+        delete next.syncUserId;
         delete next.syncDeviceName;
+        try {
+          const user = await fetchCurrentUserWithToken(trimmedUrl, tokenInput.trim());
+          if (user) {
+            next.syncUserId = user.id;
+            next.syncUsername = user.username;
+          }
+        } catch {
+          // Offline token update: keep the token; identity is resolved on next login.
+        }
       }
       await saveSettings(next);
       settingsRef.current = next;
       setSettings(next);
+      if (isTauri && tokenInput.trim().length > 0) setTokenPresent(true);
       await refreshSync();
       if (hasSyncAuth()) await discoverOutlines();
     },
@@ -2306,6 +2517,7 @@ export default function App() {
         ...current,
         syncUrl: serverUrl,
         syncUsername: result.user.username,
+        syncUserId: result.user.id,
         syncDeviceName: result.device.name,
       };
       await saveSettings(next);
@@ -2325,6 +2537,17 @@ export default function App() {
       const serverUrl = normalizeSyncUrl(urlInput || current?.syncUrl || "");
       const token = tokenRef.current;
       stopSync();
+      const people = peopleManagerRef.current;
+      if (people) {
+        await people.flushLocal().catch(() => {});
+        const timeout = Promise.withResolvers<void>();
+        const timer = setTimeout(timeout.resolve, 1500);
+        try {
+          await Promise.race([people.syncNow().catch(() => {}), timeout.promise]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       if (serverUrl && token) await logoutDevice(serverUrl, token).catch(() => {});
       await deleteSyncToken().catch(() => {});
       tokenRef.current = null;
@@ -2332,6 +2555,7 @@ export default function App() {
       if (current) {
         const next: AppSettings = { ...current };
         delete next.syncUsername;
+        delete next.syncUserId;
         delete next.syncDeviceName;
         await saveSettings(next);
         settingsRef.current = next;
@@ -2366,8 +2590,10 @@ export default function App() {
   const manualSyncNow = useCallback(async () => {
     const engine = engineRef.current;
     if (engine) await engine.syncNow();
+    await peopleManagerRef.current?.syncNow();
     await backgroundSyncRef.current?.syncAllNow();
     await discoverOutlines();
+    void peopleManagerRef.current?.processQueue();
   }, [discoverOutlines]);
 
   const handleReminder = useCallback(
@@ -2507,12 +2733,12 @@ export default function App() {
       contents = toOpml(nodes, outlineTitle);
       ext = "opml";
       label = "OPML";
-    } else {
-      contents = JSON.stringify(
-        { kind: "au-outline/export", version: 1, title: outlineTitle, nodes },
-        null,
-        2,
-      );
+      } else {
+        contents = JSON.stringify(
+          { kind: "au-outline/export", version: 1, title: outlineTitle, nodes: stripMentionLinks(nodes) },
+          null,
+          2,
+        );
       ext = "json";
       label = "JSON";
     }
@@ -2650,6 +2876,27 @@ export default function App() {
         />
       )}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
+      {peopleOpen && (
+        <PeopleDirectory
+          manager={peopleManager}
+          initialPersonId={peopleOpen.personId}
+          initialNewName={peopleOpen.newName}
+          onClose={() => setPeopleOpen(null)}
+        />
+      )}
+      {mentionProfile && (
+        <PersonProfileCard
+          manager={peopleManager}
+          personId={mentionProfile.personId}
+          fallbackName={mentionProfile.fallbackName}
+          onEdit={() => {
+            const personId = mentionProfile.personId;
+            setMentionProfile(null);
+            setPeopleOpen({ personId });
+          }}
+          onClose={() => setMentionProfile(null)}
+        />
+      )}
       {nodeShareDialog && (
         <NodeShareDialog
           api={nodeShareDialog.api}
@@ -2684,6 +2931,7 @@ export default function App() {
 
   if (!isTauri || isMobileApp) {
     return (
+      <PeopleUiContext.Provider value={peopleUiValue}>
       <WebShell
         index={index}
         session={session}
@@ -2710,6 +2958,7 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenHelp={() => setHelpOpen(true)}
+        onOpenPeople={() => setPeopleOpen({})}
         onShare={() => void openShare()}
         onShareNode={activeRole === "owner" ? (nodeId) => void openNodeShare(nodeId) : undefined}
         readOnly={activeReadOnly}
@@ -2724,10 +2973,12 @@ export default function App() {
       >
         {overlays}
       </WebShell>
+      </PeopleUiContext.Provider>
     );
   }
 
   return (
+    <PeopleUiContext.Provider value={peopleUiValue}>
     <div className="app">
       <Sidebar
         index={index}
@@ -2854,6 +3105,34 @@ export default function App() {
                   <Icon name="settings" />
                   Settings
                 </button>
+                <div className="topbar-more-wrap" ref={desktopMoreRef}>
+                  <button
+                    type="button"
+                    className="topbar-button icon-only"
+                    aria-label="More actions"
+                    aria-haspopup="true"
+                    aria-expanded={desktopMoreOpen}
+                    title="More actions"
+                    onClick={() => setDesktopMoreOpen((open) => !open)}
+                  >
+                    <Icon name="more" />
+                  </button>
+                  {desktopMoreOpen && (
+                    <div className="topbar-more-menu" role="menu" aria-label="More actions">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setDesktopMoreOpen(false);
+                          setPeopleOpen({});
+                        }}
+                      >
+                        <Icon name="users" size={15} />
+                        <span>People</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   className="topbar-button icon-only"
@@ -2916,5 +3195,6 @@ export default function App() {
       </footer>
       {overlays}
     </div>
+    </PeopleUiContext.Provider>
   );
 }

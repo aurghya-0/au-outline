@@ -33,6 +33,13 @@ export interface PublicShareInfo {
   updatedAt: number;
 }
 
+export interface PeopleDocInfo {
+  id: string;
+  cursor: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface RemoteUpdate {
   cursor: number;
   sha256: string;
@@ -87,6 +94,14 @@ export interface SyncApi {
   listPublicShares(outlineId: string): Promise<PublicShareInfo[]>;
   putPublicShare(outlineId: string, nodeId: string, payload: Uint8Array): Promise<PublicShareInfo>;
   deletePublicShare(outlineId: string, nodeId: string): Promise<void>;
+  /** Account-scoped singleton people document; never an outline or membership resource. */
+  ensurePeople(): Promise<PeopleDocInfo>;
+  putPeopleUpdate(deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult>;
+  getPeopleChanges(since: number, limit?: number): Promise<ChangesPage>;
+  getPeopleUpdate(cursor: number, expectedSha256: string): Promise<Uint8Array | null>;
+  getPeopleSnapshot(expectedSha256: string): Promise<Uint8Array | null>;
+  putPeopleSnapshot(coversCursor: number, bytes: Uint8Array): Promise<PutResult>;
+  waitForPeopleChanges?(since: number, timeoutMs: number): Promise<WaitResult>;
 }
 
 export interface SyncHttpRequest {
@@ -217,6 +232,13 @@ const PublicShareSchema = z.object({
 });
 const PublicShareListSchema = z.object({ shares: z.array(PublicShareSchema) });
 const PublicShareResultSchema = z.object({ share: PublicShareSchema });
+const PeopleDocSchema = z.object({
+  id: z.string(),
+  cursor: z.number().int().nonnegative(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+const PeopleEnsureSchema = z.object({ people: PeopleDocSchema });
 const UpdateSchema = z.object({
   cursor: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -448,6 +470,64 @@ export function createHttpSyncApi(
         `/api/outlines/${encode(outlineId)}/public-shares/${encode(nodeId)}`,
       );
       assertOk(res, "revoke public share");
+    },
+
+    async ensurePeople() {
+      const res = await request("POST", "/api/people/ensure");
+      assertOk(res, "open people directory");
+      return PeopleEnsureSchema.parse(decodeJson(res.body)).people;
+    },
+
+    async putPeopleUpdate(deviceId, seq, payload) {
+      const res = await request(
+        "PUT",
+        `/api/people/updates/${encode(deviceId)}/${seq}`,
+        { body: payload, contentType: "application/octet-stream" },
+      );
+      assertOk(res, "upload people update");
+      return PutSchema.parse(decodeJson(res.body));
+    },
+
+    async getPeopleChanges(since, limit = 200) {
+      const res = await request("GET", `/api/people/changes?since=${since}&limit=${limit}`);
+      assertOk(res, "fetch people changes");
+      return ChangesSchema.parse(decodeJson(res.body));
+    },
+
+    async getPeopleUpdate(cursor, expectedSha256) {
+      return fetchVerified(
+        `/api/people/updates/${cursor}`,
+        expectedSha256,
+        "download people update",
+      );
+    },
+
+    async getPeopleSnapshot(expectedSha256) {
+      return fetchVerified(
+        "/api/people/snapshot",
+        expectedSha256,
+        "download people snapshot",
+      );
+    },
+
+    async putPeopleSnapshot(coversCursor, payload) {
+      const res = await request(
+        "PUT",
+        `/api/people/snapshot?coversCursor=${coversCursor}`,
+        { body: payload, contentType: "application/octet-stream" },
+      );
+      assertOk(res, "upload people snapshot");
+      return PutSchema.parse(decodeJson(res.body));
+    },
+
+    async waitForPeopleChanges(since, timeoutMs) {
+      const res = await request(
+        "GET",
+        `/api/people/wait?since=${since}&timeout=${Math.max(0, Math.floor(timeoutMs))}`,
+      );
+      if (res.status === 204) return { cursor: since, deletedAt: null, changed: false };
+      assertOk(res, "wait for people changes");
+      return WaitSchema.parse(decodeJson(res.body));
     },
   };
 }

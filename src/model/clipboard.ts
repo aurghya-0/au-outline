@@ -1,3 +1,4 @@
+import { mentionsToPlainText } from "./mentionText";
 import type { OutlineState } from "./state";
 import type { NodeId } from "./types";
 
@@ -16,6 +17,15 @@ export interface SubtreePayload {
 }
 
 export type GetText = (id: NodeId) => string;
+
+/** Export copy with mention tokens reduced to readable `@Name` unlinked text. */
+export function stripMentionLinks(nodes: readonly ClipboardNode[]): ClipboardNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    text: mentionsToPlainText(node.text),
+    children: stripMentionLinks(node.children),
+  }));
+}
 
 /** Build clipboard nodes for the given roots (cycle-safe, skips deleted nodes). */
 export function buildClipboardNodes(
@@ -130,7 +140,7 @@ export function toMarkdown(nodes: readonly ClipboardNode[]): string {
   const walk = (list: readonly ClipboardNode[], depth: number): void => {
     const indent = "  ".repeat(depth);
     for (const n of list) {
-      const lines = n.text.split("\n");
+      const lines = mentionsToPlainText(n.text).split("\n");
       out.push(`${indent}- ${lines[0]}`);
       for (let i = 1; i < lines.length; i++) out.push(`${indent}  ${lines[i]}`);
       walk(n.children, depth + 1);
@@ -145,7 +155,7 @@ export function toPlainText(nodes: readonly ClipboardNode[]): string {
   const out: string[] = [];
   const walk = (list: readonly ClipboardNode[], depth: number): void => {
     for (const n of list) {
-      out.push("\t".repeat(depth) + n.text);
+      out.push("\t".repeat(depth) + mentionsToPlainText(n.text));
       walk(n.children, depth + 1);
     }
   };
@@ -175,7 +185,7 @@ export function toOpml(nodes: readonly ClipboardNode[], title: string): string {
   ];
   const walk = (list: readonly ClipboardNode[], indent: string): void => {
     for (const n of list) {
-      const text = `text="${xmlAttr(n.text)}"`;
+      const text = `text="${xmlAttr(mentionsToPlainText(n.text))}"`;
       if (n.children.length === 0) {
         lines.push(`${indent}<outline ${text}/>`);
       } else {

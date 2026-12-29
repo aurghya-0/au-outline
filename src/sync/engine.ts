@@ -1,8 +1,8 @@
 import { VersionVector } from "loro-crdt";
-import type { OutlineStore } from "../store/outlineStore";
+import type { LoroDoc } from "loro-crdt";
 import { frameBlob, unframeBlob } from "./blob";
 import { SyncApiError } from "./transport";
-import type { RemoteOutline, RemoteUpdate, SyncApi, WaitResult } from "./transport";
+import type { ChangesPage, PutResult, RemoteOutline, RemoteUpdate, SyncApi, WaitResult } from "./transport";
 
 export interface SyncStateStore {
   read(): Promise<string | null>;
@@ -90,11 +90,25 @@ export interface SyncStatus {
   error?: string;
 }
 
+/** Minimal CRDT document surface shared by outlines and the account people doc. */
+export interface SyncDocument {
+  readonly doc: LoroDoc;
+  subscribe(fn: () => void): () => void;
+  versionVector(): VersionVector;
+  hasChangesSince(from: VersionVector): boolean;
+  exportUpdate(from?: VersionVector): Uint8Array;
+  importUpdate(bytes: Uint8Array): void;
+  importUpdates(updates: readonly Uint8Array[]): void;
+  save(): Uint8Array;
+}
+
 export interface SyncEngineOptions {
   outlineId: string;
   deviceId: string;
-  store: OutlineStore;
+  store: SyncDocument;
   api: SyncApi;
+  /** Use the owner-only account people document endpoints instead of outline endpoints. */
+  people?: boolean;
   stateStore: SyncStateStore;
   /** Debounce for auto-push after local edits. */
   pushDebounceMs?: number;
@@ -149,6 +163,7 @@ async function fetchUpdateBatch(
   api: SyncApi,
   outlineId: string,
   updates: readonly RemoteUpdate[],
+  people: boolean,
 ): Promise<UpdateBatchResult> {
   const results: Array<Uint8Array | undefined> = new Array(updates.length);
   let next = 0;
@@ -161,7 +176,9 @@ async function fetchUpdateBatch(
         if (index >= updates.length) return;
         const update = updates[index]!;
         try {
-          const raw = await api.getUpdate(outlineId, update.cursor, update.sha256);
+          const raw = people
+            ? await api.getPeopleUpdate(update.cursor, update.sha256)
+            : await api.getUpdate(outlineId, update.cursor, update.sha256);
           if (raw === null) throw new Error(`missing sync update ${update.cursor}`);
           results[index] = raw;
         } catch (error) {
@@ -181,8 +198,9 @@ async function fetchUpdateBatch(
  */
 export class OutlineSyncEngine {
   readonly outlineId: string;
-  readonly #store: OutlineStore;
+  readonly #store: SyncDocument;
   readonly #api: SyncApi;
+  readonly #people: boolean;
   readonly #stateStore: SyncStateStore;
   readonly #pushDebounceMs: number;
   readonly #pullIntervalMs: number;
@@ -222,6 +240,7 @@ export class OutlineSyncEngine {
     this.outlineId = opts.outlineId;
     this.#store = opts.store;
     this.#api = opts.api;
+    this.#people = opts.people === true;
     this.#stateStore = opts.stateStore;
     this.#pushDebounceMs = opts.pushDebounceMs ?? 2000;
     this.#pullIntervalMs = opts.pullIntervalMs ?? 20_000;
@@ -320,18 +339,22 @@ export class OutlineSyncEngine {
     return this.#store.hasChangesSince(vvFromRecord(this.#state.lastPushedVV));
   }
 
+  #waitSupported(): boolean {
+    return this.#people
+      ? typeof this.#api.waitForPeopleChanges === "function"
+      : typeof this.#api.waitForChanges === "function";
+  }
+
   #startWatcher(): void {
-    if (this.#watching || this.#waitTimeoutMs <= 0 || !this.#api.waitForChanges) return;
+    if (this.#watching || this.#waitTimeoutMs <= 0 || !this.#waitSupported()) return;
     this.#watching = true;
     void (async () => {
       while (!this.#disposed && !this.#remoteDeleted && this.#state !== null) {
         const state = this.#state;
         try {
-          const result: WaitResult = await this.#api.waitForChanges!(
-            this.outlineId,
-            state.cursor,
-            this.#waitTimeoutMs,
-          );
+          const pending = this.#waitForChanges(state.cursor, this.#waitTimeoutMs);
+          if (!pending) return;
+          const result: WaitResult = await pending;
           if (this.#disposed) return;
           if (this.#waitError) {
             this.#waitError = undefined;
@@ -370,6 +393,41 @@ export class OutlineSyncEngine {
   }
 
   // ---- internals -----------------------------------------------------------
+
+  #waitForChanges = (since: number, timeoutMs: number): Promise<WaitResult> | null => {
+    if (this.#people) {
+      return this.#api.waitForPeopleChanges
+        ? this.#api.waitForPeopleChanges(since, timeoutMs)
+        : null;
+    }
+    return this.#api.waitForChanges
+      ? this.#api.waitForChanges(this.outlineId, since, timeoutMs)
+      : null;
+  };
+
+  #putUpdate(deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult> {
+    return this.#people
+      ? this.#api.putPeopleUpdate(deviceId, seq, bytes)
+      : this.#api.putUpdate(this.outlineId, deviceId, seq, bytes);
+  }
+
+  #getChanges(since: number, limit: number): Promise<ChangesPage> {
+    return this.#people
+      ? this.#api.getPeopleChanges(since, limit)
+      : this.#api.getChanges(this.outlineId, since, limit);
+  }
+
+  #getSnapshot(expectedSha256: string): Promise<Uint8Array | null> {
+    return this.#people
+      ? this.#api.getPeopleSnapshot(expectedSha256)
+      : this.#api.getSnapshot(this.outlineId, expectedSha256);
+  }
+
+  #putSnapshot(coversCursor: number, bytes: Uint8Array): Promise<PutResult> {
+    return this.#people
+      ? this.#api.putPeopleSnapshot(coversCursor, bytes)
+      : this.#api.putSnapshot(this.outlineId, coversCursor, bytes);
+  }
 
   #stateOrThrow(): SyncState {
     if (this.#state === null) throw new Error("sync engine is not started");
@@ -477,7 +535,7 @@ export class OutlineSyncEngine {
     const blob = frameBlob(available);
     let result;
     try {
-      result = await this.#api.putUpdate(this.outlineId, state.deviceId, seq, blob);
+      result = await this.#putUpdate(state.deviceId, seq, blob);
     } catch (error) {
       if (error instanceof SyncApiError && error.status === 410) {
         this.#markRemoteDeleted();
@@ -519,7 +577,7 @@ export class OutlineSyncEngine {
     // client has applied from the server; own local updates beyond that are still on
     // the server as updates and are re-applied idempotently after a snapshot boot.
     try {
-      await this.#api.putSnapshot(this.outlineId, state.cursor, snapshot);
+      await this.#putSnapshot(state.cursor, snapshot);
     } catch (error) {
       if (error instanceof SyncApiError && error.status === 410) {
         this.#markRemoteDeleted();
@@ -574,7 +632,7 @@ export class OutlineSyncEngine {
     for (let pageCount = 0; pageCount < 10_000; pageCount++) {
       let page;
       try {
-        page = await this.#api.getChanges(this.outlineId, state.cursor, 200);
+        page = await this.#getChanges(state.cursor, 200);
       } catch (error) {
         if (error instanceof SyncApiError) {
           if (error.status === 410) {
@@ -592,7 +650,7 @@ export class OutlineSyncEngine {
 
       if (page.snapshot && page.snapshot.cursor > state.cursor) {
         conflictNotified = await this.#notifyConflict(conflictNotified, mergeRisk);
-        const raw = await this.#api.getSnapshot(this.outlineId, page.snapshot.sha256);
+        const raw = await this.#getSnapshot(page.snapshot.sha256);
         if (raw === null) throw new Error(`snapshot download failed: ${page.snapshot.sha256}`);
         await this.#importRemote(raw);
         state.cursor = page.snapshot.cursor;
@@ -622,7 +680,7 @@ export class OutlineSyncEngine {
         if (hasForeign) {
           conflictNotified = await this.#notifyConflict(conflictNotified, mergeRisk);
         }
-        const fetched = await fetchUpdateBatch(this.#api, this.outlineId, chunk);
+        const fetched = await fetchUpdateBatch(this.#api, this.outlineId, chunk, this.#people);
         // Apply the contiguous downloaded prefix even if a later fetch failed, so a
         // mid-page network error still keeps progress up to the failed cursor.
         const ready: Uint8Array[] = [];

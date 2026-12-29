@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { OutlineStore } from "../store/outlineStore";
+import { PeopleStore } from "../store/peopleStore";
 import { frameBlob, unframeBlob } from "./blob";
 import {
   changePassphrase,
@@ -134,6 +135,77 @@ describe("sync encryption", () => {
     const decrypted = decryptBlob(outline.snapshot!.bytes, key);
     expect(unframeBlob(decrypted).length).toBeGreaterThan(0);
 
+    wrong.dispose();
+    wrongStore.close();
+    a.dispose();
+    b.dispose();
+    aStore.close();
+    bStore.close();
+  });
+
+  it("encrypts the people document and decrypts it on another device", async () => {
+    const raw = new MemorySyncApi();
+    const key = createEncryption("people vault", FAST_KDF).key;
+    const aStore = PeopleStore.create();
+    const bStore = PeopleStore.create();
+    const a = new OutlineSyncEngine({
+      outlineId: "people",
+      people: true,
+      deviceId: "dev-a",
+      store: aStore,
+      api: wrapEncryptedApi(raw, key),
+      stateStore: new State(),
+      pushDebounceMs: 5000,
+      pullIntervalMs: 0,
+      retryBaseMs: 0,
+      retryMaxMs: 0,
+      snapshotUpdates: 1,
+    });
+    const b = new OutlineSyncEngine({
+      outlineId: "people",
+      people: true,
+      deviceId: "dev-b",
+      store: bStore,
+      api: wrapEncryptedApi(raw, key),
+      stateStore: new State(),
+      pushDebounceMs: 5000,
+      pullIntervalMs: 0,
+      retryBaseMs: 0,
+      retryMaxMs: 0,
+    });
+    await a.start();
+    await b.start();
+    aStore.createPerson({ name: "Alice", email: "alice@example.com", phone: "+1 555 0100" }, "dev-a");
+    await a.syncNow();
+    await b.syncNow();
+    expect(bStore.listPeople()).toMatchObject([
+      { name: "Alice", email: "alice@example.com", phone: "+1 555 0100" },
+    ]);
+    for (const update of raw.peopleRecord.updates) {
+      expect(new TextDecoder().decode(update.bytes)).not.toContain("Alice");
+      expect(new TextDecoder().decode(update.bytes)).not.toContain("alice@example.com");
+      expect(update.bytes[4]).toBe(0x01);
+    }
+    expect(raw.peopleRecord.snapshot).not.toBeNull();
+    expect(new TextDecoder().decode(raw.peopleRecord.snapshot!.bytes)).not.toContain("alice@example.com");
+    const wrongKey = createEncryption("wrong vault", FAST_KDF).key;
+    const wrongStore = PeopleStore.empty();
+    const wrong = new OutlineSyncEngine({
+      outlineId: "people",
+      people: true,
+      deviceId: "dev-c",
+      store: wrongStore,
+      api: wrapEncryptedApi(raw, wrongKey),
+      stateStore: new State(),
+      pushDebounceMs: 5000,
+      pullIntervalMs: 0,
+      retryBaseMs: 0,
+      retryMaxMs: 0,
+    });
+    await wrong.start();
+    await wrong.syncNow();
+    expect(wrong.status().phase).toBe("offline");
+    expect(wrongStore.listPeople()).toEqual([]);
     wrong.dispose();
     wrongStore.close();
     a.dispose();

@@ -5,6 +5,7 @@ import type {
   DeleteResult,
   LiveTicket,
   OutlineMember,
+  PeopleDocInfo,
   PublicShareInfo,
   PutResult,
   RemoteOutline,
@@ -44,6 +45,7 @@ export interface ApiCall {
 /** In-memory implementation of the cursor sync API for engine unit tests. */
 export class MemorySyncApi implements SyncApi {
   outlines = new Map<string, OutlineRecord>();
+  peopleRecord: OutlineRecord = { cursor: 0, deletedAt: null, updates: [], snapshot: null };
   calls: ApiCall[] = [];
   failPutUpdate: ((outlineId: string, deviceId: string, seq: number) => Error | null) | null = null;
   failPutSnapshot: ((outlineId: string) => Error | null) | null = null;
@@ -223,6 +225,125 @@ export class MemorySyncApi implements SyncApi {
   async deletePublicShare(outlineId: string, nodeId: string): Promise<void> {
     this.calls.push({ method: "deletePublicShare", outlineId, detail: nodeId });
     this.publicShares.get(outlineId)?.delete(nodeId);
+  }
+
+  async ensurePeople(): Promise<PeopleDocInfo> {
+    this.calls.push({ method: "ensurePeople", outlineId: "people" });
+    return { id: "people", cursor: this.peopleRecord.cursor, createdAt: 0, updatedAt: 0 };
+  }
+
+  async putPeopleUpdate(deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult> {
+    this.calls.push({ method: "putPeopleUpdate", outlineId: "people", detail: `${deviceId}/${seq}` });
+    const failure = this.failPutUpdate?.("people", deviceId, seq);
+    if (failure) throw failure;
+    const sha256 = await sha256Hex(bytes);
+    const existing = this.peopleRecord.updates.find((u) => u.deviceId === deviceId && u.seq === seq);
+    if (existing) {
+      if (existing.sha256 !== sha256) throw new SyncApiError(409, "sequence conflict");
+      return { cursor: existing.cursor, sha256, size: bytes.length };
+    }
+    const cursor = this.peopleRecord.cursor + 1;
+    this.peopleRecord.cursor = cursor;
+    this.peopleRecord.updates.push({ cursor, deviceId, seq, sha256, bytes: new Uint8Array(bytes) });
+    this.#notifyWaiters("people");
+    return { cursor, sha256, size: bytes.length };
+  }
+
+  async getPeopleChanges(since: number, limit = 200): Promise<ChangesPage> {
+    this.calls.push({ method: "getPeopleChanges", outlineId: "people", detail: `since=${since}` });
+    const failure = this.failGetChanges?.("people");
+    if (failure) throw failure;
+    const record = this.peopleRecord;
+    if (since > record.cursor) throw new SyncApiError(409, "cursor ahead of server");
+    const snap = record.snapshot;
+    const includeSnapshot = snap !== null && snap.cursor > since;
+    const base = includeSnapshot ? snap.cursor : since;
+    const page = record.updates
+      .filter((update) => update.cursor > base)
+      .sort((a, b) => a.cursor - b.cursor)
+      .slice(0, limit);
+    const updates: RemoteUpdate[] = page.map((u) => ({
+      cursor: u.cursor,
+      sha256: u.sha256,
+      size: u.bytes.length,
+    }));
+    const snapshot: RemoteSnapshot | null = includeSnapshot
+      ? { cursor: snap.cursor, sha256: snap.sha256, size: snap.bytes.length }
+      : null;
+    const nextCursor = updates.length > 0 ? updates[updates.length - 1]!.cursor : base;
+    return { cursor: record.cursor, snapshot, updates, nextCursor };
+  }
+
+  async getPeopleUpdate(cursor: number, expectedSha256: string): Promise<Uint8Array | null> {
+    this.calls.push({ method: "getPeopleUpdate", outlineId: "people", detail: String(cursor) });
+    const failure = this.failGetUpdate?.("people", cursor);
+    if (failure) throw failure;
+    const update = this.peopleRecord.updates.find((u) => u.cursor === cursor);
+    if (!update) return null;
+    if (update.sha256 !== expectedSha256) throw new Error("update hash mismatch");
+    if ((await sha256Hex(update.bytes)) !== expectedSha256) throw new Error("update hash mismatch");
+    return new Uint8Array(update.bytes);
+  }
+
+  async getPeopleSnapshot(expectedSha256: string): Promise<Uint8Array | null> {
+    this.calls.push({ method: "getPeopleSnapshot", outlineId: "people" });
+    const snapshot = this.peopleRecord.snapshot;
+    if (!snapshot) return null;
+    if ((await sha256Hex(snapshot.bytes)) !== expectedSha256) {
+      throw new Error("snapshot hash mismatch");
+    }
+    return new Uint8Array(snapshot.bytes);
+  }
+
+  async putPeopleSnapshot(coversCursor: number, bytes: Uint8Array): Promise<PutResult> {
+    this.calls.push({ method: "putPeopleSnapshot", outlineId: "people", detail: `covers=${coversCursor}` });
+    const failure = this.failPutSnapshot?.("people");
+    if (failure) throw failure;
+    if (coversCursor > this.peopleRecord.cursor) {
+      throw new SyncApiError(400, "coversCursor exceeds server cursor");
+    }
+    const sha256 = await sha256Hex(bytes);
+    const existing = this.peopleRecord.snapshot;
+    if (existing && existing.cursor >= coversCursor) {
+      return {
+        cursor: existing.cursor,
+        sha256: existing.sha256,
+        size: existing.bytes.length,
+      };
+    }
+    this.peopleRecord.snapshot = { cursor: coversCursor, sha256, bytes: new Uint8Array(bytes) };
+    this.peopleRecord.updates = this.peopleRecord.updates.filter((u) => u.cursor > coversCursor);
+    return { cursor: coversCursor, sha256, size: bytes.length };
+  }
+
+  async waitForPeopleChanges(since: number, timeoutMs: number): Promise<WaitResult> {
+    this.calls.push({ method: "waitForPeopleChanges", outlineId: "people", detail: `since=${since}` });
+    if (this.peopleRecord.cursor > since) {
+      return { cursor: this.peopleRecord.cursor, deletedAt: null, changed: true };
+    }
+    const { promise, resolve } = Promise.withResolvers<WaitResult>();
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      const set = this.#waiters.get("people");
+      if (set) {
+        set.delete(check);
+        if (set.size === 0) this.#waiters.delete("people");
+      }
+      const cursor = this.peopleRecord.cursor;
+      resolve({ cursor, deletedAt: null, changed: cursor > since });
+    };
+    const check = () => finish();
+    const timer = setTimeout(finish, Math.max(0, timeoutMs));
+    let set = this.#waiters.get("people");
+    if (!set) {
+      set = new Set();
+      this.#waiters.set("people", set);
+    }
+    set.add(check);
+    return promise;
   }
 
   async deleteOutline(outlineId: string): Promise<DeleteResult> {

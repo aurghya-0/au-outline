@@ -277,6 +277,34 @@ CREATE TABLE IF NOT EXISTS outline_public_shares (
 );
 CREATE INDEX IF NOT EXISTS outline_public_shares_outline_idx ON outline_public_shares (outline_id);`,
 	},
+	{
+		Version: 8,
+		SQL: `
+CREATE TABLE IF NOT EXISTS people_documents (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  cursor BIGINT NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS people_updates (
+  user_id TEXT NOT NULL REFERENCES people_documents(user_id) ON DELETE CASCADE,
+  cursor BIGINT NOT NULL,
+  device_id TEXT NOT NULL,
+  client_seq BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, cursor),
+  UNIQUE (user_id, device_id, client_seq)
+);
+CREATE TABLE IF NOT EXISTS people_snapshots (
+  user_id TEXT PRIMARY KEY REFERENCES people_documents(user_id) ON DELETE CASCADE,
+  cursor BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  created_at BIGINT NOT NULL
+);`,
+	},
 }
 
 const migrationLock = 8675309

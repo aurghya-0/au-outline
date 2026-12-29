@@ -59,6 +59,7 @@ beyond the repo name.
 | Hierarchy banking line | SVG overlay inside the outline canvas connects the focused row's bullet upward through rendered ancestors to its top-level root ancestor with a 1px accent stair-step line; recomputed on focus, virtualizer range, scroll and resize; hidden during search/drag | Makes the focused row's place in a deep hierarchy obvious without changing indentation or adding breadcrumbs to the writing surface; keeps DOM rows untouched and pointer-events off | CSS-only indent guides that vanish on row backgrounds, permanent rail lines on every row, breadcrumb duplication |
 | Row controls / banking motion | Drag handles bank in from the left on hover/focus, controls get paper-well hover/active backing, collapse chevrons rotate 90°, and dragged rows lift/bank (translate + subtle rotate + shadow); reduced-motion collapses transitions | Makes drag/collapse affordances legible without adding chrome; the tilt/lift communicates dragged state and row controls feel physically attached to the ruled page | Static icon swap, text buttons, always-visible handle clutter |
 | Inline tags | `#tag` tokens are parsed alongside rich text, rendered as clickable accent-wash chip buttons on idle rows and page titles (never inside code/math/URL fragments), and clicking filters search with `tag:<name>`; focused rows keep raw source | Makes the existing tag parser/filter/tag-chip bar discoverable and actionable on the writing surface; keeps plain text as the CRDT source; `#today` stays a tag instead of a date | Separate tag CRDT map, tag-editing widget per row, suppressing tags inside Markdown |
+| People directory + mentions | One owner-only account-scoped Loro document (`people` mergeable maps per random `p_…` id + permanent `tombstones`) synced via separate `/api/people` resources; mentions encoded in outline text as `@[Escaped Name](au-person:p_…)` (opaque id + display fallback); durable local `(person, outline)` propagation queue for renames/deletes with minimal CRDT splices; People opened from the More menus, never the sidebar; E2E wrapper reused when enabled | Keeps private contact fields out of shared outlines/MCP/URLs while letting collaborators see a readable fallback; Loro field maps merge independent offline edits and tombstones stop stale resurrection; opaque ids cannot fetch profiles without account auth; server row per user id makes singleton discovery atomic | Hidden regular outline, embedding email/phone in mention text, per-outline profile copies, JSON blob LWW replacement, sidebar directory |
 | Theme palettes | One neutral paper/ink token base per mode (light #f6f6f7/#ffffff/#111114, dark #0e0f12/#17181d/#f4f5f7) plus vibrant accent families (`red` default #e11d2e/#ff4d5a, `blue` #1d5bff both modes, `purple` #7c3aed/#a855f7, monochrome `grey`) selected via `data-palette` + `data-theme` (8 combinations); persisted as `palette`; switchable from sidebar footer and Settings → Appearance; primary text ≥17:1, muted ≥7.1:1, accent button contrast ≥4.7:1 | User asked to remove warm/tinted backgrounds, set blue to #1d5bff, and make red/purple vibrant; neutral base keeps reading surfaces calm while accents stay saturated | Full palette tinting (paper/ink/rules per family), CSS filters |
 | Sidebar redesign | "Index ledger": no masthead icon or program wordmark, ink-filled New outline button, Index header with zero-padded count, numbered outline entries in prose face, selected paper band + accent-tinted ring, hover/focus delete control, bottom palette footer with split light/dark swatches; responsive 164px compact mode | Replaces the plain wordmark/underline/list with a legible index that matches the ruled-page world and puts the new palette control where outlines live; user asked to remove the sidebar program name and top icon | Keeping old square-detent list, moving outline list into a modal |
 | Visual direction | "Reference-setting ruled page": paper, ink and one rubric accent in four tonal families (blue/grey/red/purple, each light/dark), serif prose rows/titles (system Sitka/Charter stack) with system-sans chrome, index-ledger sidebar, hairline left rail, bracket focus marks, authored SVG icons, square checkboxes; see `PRODUCT.md` and `DESIGN.md` | Writing-first identity for an Operate-mode tool; the rail, focus brackets and numbered sidebar index are the signature moves; all palettes derive from the desk scene | Default neutral Workflowy-like chrome, color-handled dashboard look |
@@ -94,7 +95,21 @@ flowchart LR
   WSync <-->|"same-origin fetch<br/>HttpOnly session cookie"| API
 ```
 
-Only the open outline is in memory. The first-party server validates auth and orders
+People document (one per account, never an outline):
+
+```
+people     root map:  personId → mergeable map { name (JSON {value, opId, deviceId, previous, updatedAt}), email, phone, designation, relation, notes, createdAt, updatedAt }
+tombstones root map:  personId → JSON { name, deletedAt, opId, deviceId }   (permanent suppression)
+meta       root map:  version → 1
+```
+
+Mention source in `text` is `@[escaped display name](au-person:p_<random>)`; contact
+fields live only in the private people document. The Markdown parser emits mention
+segments only outside code/math/link labels, and plain exports reduce them to
+`@Display Name`. The local queue is stored per account alongside local people state
+and retries under `BackgroundSync.runExclusive`; it is never uploaded.
+
+The open outline and the active account people document are in memory. The first-party server validates auth and orders
 opaque update/snapshot frames per outline; the outline hierarchy stays inside the
 client-side Loro document and is never queried in Postgres (or a document DB). The old
 Cloudflare Worker + R2 path from v0.1.x was removed at the v0.2.0 cutover.
@@ -689,6 +704,31 @@ when E2E is enabled).
   node pages expose `Public link` / `NodeShareDialog` (create, copy, revoke). Public
   share blobs are referenced by the orphan sweep, counted in owner quota, cleaned on
   update/revoke/delete, and blocked for end-to-end encrypted outlines.
+- **People directory and mentions (implemented):** migration v8 adds
+  `people_documents(user_id PK, cursor, created_at, updated_at)`,
+  `people_updates(user_id, cursor, device_id, client_seq, sha256, size, created_at)`
+  and `people_snapshots(user_id PK, cursor, sha256, size, created_at)`. All
+  `/api/people/*` routes require authentication and scope by `user_id`; they are never
+  resolved through `outlines`/`outline_members`, `/api/outlines`, public links or MCP.
+  Endpoints: `POST /api/people/ensure` (atomic `INSERT … ON CONFLICT DO NOTHING`),
+  `GET /api/people/changes`, `PUT /api/people/updates/:device/:seq`,
+  `GET /api/people/updates/:cursor`, `GET/PUT /api/people/snapshot`, and
+  `GET /api/people/wait`, matching outline cursor/device-idempotence/snapshot/retry
+  semantics. People blobs count toward account quota, are included in
+  `BlobReferencedByAny`/account-deletion cleanup, and are encrypted by
+  `wrapEncryptedApi` when E2E encryption is unlocked. Local persistence reuses
+  `OutlineStorage` under `people-<scope-hash>` (and `people-local` for desktop-only
+  use); a local-only directory moves into the first account scope on sign-in, while
+  other accounts use separate keys. The sync engine (`OutlineSyncEngine` with
+  `people: true`) merges independent offline Loro updates; `PeopleManager` owns the
+  people store/session/engine, the durable queue, blocked/failed status, and
+  encryption-locked/local-only reporting. `PeopleDirectory`, `MentionPicker`,
+  `PersonProfileCard` and `MentionChip` provide the searchable directory, create/edit
+  (with confirmed delete), accessible `@` picker in rows and node titles, profile card
+  (only the saved display name when unknown), and mention chips in read-only views.
+  Plain exports strip mention links; normal search matches displayed names. Privacy
+  note: server operators can read plaintext profile fields when E2E is off, and local
+  desktop/IndexedDB storage is not encrypted at rest.
 - **Platform adapter:** one `Platform` boundary for storage, settings/secrets, dialogs
   and sync HTTP. Tauri keeps existing implementations; web uses IndexedDB, browser
   fetch, `<input type=file>`/Blob downloads (File System Access API optional where
@@ -1011,6 +1051,13 @@ src/
   openUrl.ts               safe http/https/mailto opener (Tauri open_url or window.open)
   routing.ts(+test)         hash routes for outline and node pages (#/outline/{id}/node/{nodeId})
   publicShare.ts(+test)     node subtree share snapshots, validation, `/share/:token` path/URL helpers
+  model/mentions.ts(+test)  opaque person ids, escaped `@[Name](au-person:id)` encode/parse
+  model/people.ts           person/profile validation, name-state and tombstone parsing
+  model/mentionText.ts(+test) mention-aware plain export and search matching
+  store/peopleStore.ts(+test) account people Loro document, field merges, tombstones, undo/snapshots
+  people/persistence.ts     people local scope ids, onboarding, append/compact PeopleSession
+  people/queue.ts           durable mention propagation queue items and minimal Loro rewrites
+  people/manager.ts(+test)  people sync engine lifecycle, CRUD, queue processing/status/error handling
   mathjax.ts, mathjaxEngine.ts(+test) lazy MathJax TeX-to-SVG renderer, cache and sanitization
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
@@ -1023,6 +1070,9 @@ src/
     NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering/tags/status chips, page-level shortcuts, Public link action
     NodeShareDialog.tsx    owner public-link dialog: create/copy/revoke node snapshot links with focus trap
     PublicSharePage.tsx    unauthenticated `/share/:token` read-only subtree page (rich text, status chips, read-only checkboxes)
+    PeopleDirectory.tsx    searchable private directory, create/edit/delete profile, sync badge, mention-update queue UI
+    MentionPicker.tsx      accessible `@` search/create listbox hook and option list for rows/titles
+    PersonProfileCard.tsx  mention click profile card (or saved display name only)
     MathJax.tsx            lazy inline/display MathJax SVG component
     RichText.tsx           inline markdown + clickable #tag chips + semantic highlight + math renderer, safe links, editable token pills
     TaskCheckbox.tsx       square Markdown checkbox control
@@ -1051,7 +1101,7 @@ tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlin
  tests/e2e/views.spec.ts      kanban progress-only filter/drag/open, tasks status filter/toggle/open, mobile view fit
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts disposable Docker Postgres + Go sync server harness (`__reset`/`__dump` for E2E)
-sync-server/               Go API + CLI (`cmd/au-outline-sync`, `internal/{auth,blobs,config,ratelimit,server,store}`), embedded Postgres migrations, filesystem blobs, open signup/account APIs, cursor sync, public node share endpoints, hardening + tests
+sync-server/               Go API + CLI (`cmd/au-outline-sync`, `internal/{auth,blobs,config,ratelimit,server,store}`), embedded Postgres migrations, filesystem blobs, open signup/account APIs, cursor sync, public node share and owner-only people document endpoints, hardening + tests
  Dockerfile, .dockerignore, compose.yaml, .env.example, deploy/deploy.sh, deploy/Caddyfile   web + sync-server + Postgres + prebuilt-binary/systemd or Docker VPS + Caddy
 src/mcp/                   online MCP host/session (`onlineHost.ts`), server API client (`onlineApi.ts`), app storage adapter (`appStorage.ts`), read service, shared MCP server/tool definitions, operations/errors
 sync-server/internal/server/mcp.go  online MCP gateway: MCP tokens, host tickets/WebSocket hub, Streamable HTTP `/api/mcp` relay
@@ -1065,6 +1115,8 @@ tests/e2e/account.spec.ts  open signup, account rename/password/device revoke/de
  tests/e2e/admin.spec.ts    superadmin storage insights/role/disable/enable, normal user hidden Admin, mobile fit
 tests/e2e/realtime.spec.ts two-client instant sync, offline/online conflict merge + recovery checkpoint
 tests/e2e/public-share.spec.ts node public link create/open/refresh/revoke and subtree-only payload
+tests/e2e/people.spec.ts  private people CRUD, @ mentions in rows/titles, rename/delete, multi-device sync/privacy, mobile More menu
+sync-server/internal/server/people.go(+test) owner-only people document sync, quota, cleanup and isolation
 ```
 
 ## Milestones
@@ -1087,6 +1139,7 @@ tests/e2e/public-share.spec.ts node public link create/open/refresh/revoke and s
 
 | M12 Online MCP server | **Done.** Replaced the M9–M10 desktop stdio sidecar/loopback bridge/installer hooks with a server-hosted online MCP gateway and app-host relay. Sync server: migration v5 `mcp_tokens` (`aum_` tokens hashed, scoped to `/api/mcp`), `/api/mcp/tokens` create/list/revoke, single-use host tickets + `/api/mcp/host` WebSocket hub, `/api/mcp` MCP Streamable HTTP POST/DELETE with `Mcp-Session-Id` session isolation, 45 s call timeout, 16/32 MiB caps, password-change revocation; app: `OnlineMcpHost` auto-connect/reconnect with hello/ping, per-session `OutlineService`/`createOutlineMcpServer` over app storage + live/queued writer with `BackgroundSync.runExclusive`, `mcpAllowWrites`, expectedVersion/checkpoint/idempotency, Settings panel on desktop/Android/web with status, tokens and HTTP client configs; removed Tauri sidecar `externalBin`, Rust bridge/outline lock commands, release sidecar build, Windows installer hooks and `mcp:build`/`mcp:bench` scripts | **Evidence:** 265 Vitest tests (37 files) incl. online session/tools/resources + host relay/reconnect/disconnect + snippet tests; Go unit + Postgres integration tests pass (`TestIntegrationMcpTokens`, `TestIntegrationMcpOnlineRelay`) incl. auth/revocation/session isolation; real Go server + Node `OnlineMcpHost` relay smoke: initialize (`Mcp-Session-Id`), `notifications/initialized` (202), `tools/list` (20 tools), `tools/call list_outlines`/`add_node`, `resources/read outline://work`, session DELETE, re-init `503` after host stop; `pnpm typecheck`, `pnpm build`, `pnpm build:web` pass. Limits: requires a signed-in app online; no GET SSE/resource push, OAuth, per-outline token scopes; per-client runtime smokes not repeated |
 | M13 MCP OAuth | **Implemented.** Sync server `internal/server/oauth.go` + migration v6 (`oauth_clients`, `oauth_codes`, `oauth_refresh_tokens`, `mcp_tokens.expires_at/oauth_client_id`): RFC 9728/8414 discovery under `/.well-known/`, `WWW-Authenticate` resource_metadata on `/api/mcp` 401s, server-rendered `/api/oauth/authorize` (session cookie or inline login, CSRF, PKCE S256, loopback-port-flexible and explicitly registered hosted redirect URIs), `/api/oauth/token` (code + rotating refresh with replay revocation; access tokens are 1 h `aum_` tokens so MCP auth is unchanged), RFC 7591 `/api/oauth/register`, per-account clients with one-time secrets (`/api/mcp/oauth-clients`, Settings → OAuth clients) and Gemini config snippet. Consent form uses same-origin referrer policy so Origin validation works behind the proxy. Limits: single `mcp` scope, no CORS for browser clients |
+| M14 People directory | **Implemented.** Account-scoped owner-only people Loro document (immutable random `p_…` ids, mergeable field maps, name op metadata, permanent tombstones) with migration v8 `people_documents`/`people_updates`/`people_snapshots` and `/api/people/{ensure,changes,updates/:device/:seq,snapshot,wait}` sync; local persistence/onboarding/account isolation/pending-upload retry/E2E wrapper reuse; People directory modal from WebShell More + desktop header More (search, CRUD, confirmed delete, sync/queue status, privacy note); accessible `@` picker in editable rows/node titles; opaque-id + escaped fallback mention syntax with code/math/link/email-safe parsing, readable plain exports and mention-aware search; mention chips/profile cards; durable `(person, outline)` rename/delete queue with minimal CRDT splices, `BackgroundSync.runExclusive`, read-only/missing blocked status and concurrent-rename winner dedup | Covered by Vitest + Postgres integration + Playwright people suite; server operators can read plaintext profile details when E2E is off and local browser/desktop storage is not encrypted at rest |
 
 ### Planned milestone details
 
@@ -1533,7 +1586,7 @@ sync/deploy control remain out of scope.
 
 ## Testing
 
-**Current suite (v0.4.3 Go server + responsive web shell + admin dashboard + realtime sync + multiplayer + public node links + online MCP OAuth): 268 Vitest tests in 38 files, 89
+**Current suite (v0.4.4-dev Go server + responsive web shell + admin dashboard + realtime sync + multiplayer + public node links + private people directory/mentions + online MCP OAuth): 285 Vitest tests in 41 files, 93
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
@@ -1575,8 +1628,10 @@ and include tests for the removed Cloudflare Worker where noted.
   rejection, update size/empty/limit checks, quota, outline scoping, cursor ordering and
   changes pagination, `(deviceId, seq)` idempotency + `409`, raw update/snapshot
   download with SHA-256, snapshot monotonicity/pruning/delta, tombstones blocking
-  writes, public node share create/update/revoke/ACL/quota and blob cleanup,
-  bounded long-poll wait, test-mode reset/dump and purge. `scripts/sync-test-server.ts`
+  writes, public node share create/update/revoke/ACL/quota and blob cleanup, owner-only
+  people document atomic ensure/cursor sync/device idempotence/snapshots/wait/account
+  isolation/quota/blob cleanup, bounded long-poll wait, test-mode reset/dump and purge.
+  `scripts/sync-test-server.ts`
   starts disposable Docker Postgres + the Go binary with `AU_OUTLINE_TEST_MODE=1`
   (`/__reset`, `/__dump`, `tester`/`test-password`); Playwright's auto fixture resets
   each test and the test-mode request gate serializes resets with in-flight API calls.
@@ -1613,10 +1668,20 @@ and include tests for the removed Cloudflare Worker where noted.
   round-trips; inline/display TeX parsing, currency/escaped-dollar handling and semantic
   suppression inside math; MathJax TeX-to-SVG conversion and unsafe output stripping;
   children-only page flatten and store row-cache patches (collapse/insert/remove).
-- **Post-v0.1.2 outline features (Vitest, 35 files / 258 tests)** — progress/horizon
+ - **Post-v0.1.2 outline features (Vitest, 35 files / 258 tests)** — progress/horizon
   status cycles, invalid-value rejection, undo grouping and snapshot persistence;
   rich-text `#tag` splitting and source offsets (`#today` stays a tag; tags stay
   literal inside code/math).
+- **People directory and mentions (Vitest, +3 files / 17 tests; Playwright +5)** —
+  person validation/limits, opaque `p_…` ids, mention escaping/unescaping, parsing
+  around bold/code/math/links/emails, plain exports and `@Name` search mapping, Loro
+  people field-level offline merge/snapshots/tombstones, local-to-account onboarding
+  isolation, pending upload retry across reopen, encryption-locked local mode,
+  encrypted people blobs/wrong-key failure, durable queue active/idle/read-only/
+  missing-outline behavior, delete-to-unlinked conversion, concurrent-rename winner
+  dedup, minimal revalidation preserving unrelated text; E2E covers directory CRUD,
+  `@` picker in rows/title, click profile, rename/delete propagation, search,
+  multi-device profile sync, privacy from outline endpoints and mobile More menu.
 - **E2E (Playwright vs Vite, 71 tests, `workers: 1`)** — web app uses the distinct responsive shell + IndexedDB storage + cookie/device-token sync, with the Go/Postgres server reset before each test via an auto fixture:
   startup + first outline; typing/split/indent/outdent/collapse/undo/redo; mid-text
   split + Backspace merge + delete-parent-then-promote; multi-line paste + subtree
@@ -1725,5 +1790,6 @@ and include tests for the removed Cloudflare Worker where noted.
 | Web/sync server: Postgres + blob backup consistency | Back up Postgres (`pg_dump -Fc`) and blobs (`/var/lib/au-outline/blobs` for binary/systemd deploy, `/data/blobs` or `blob-data` volume for Compose) as one coordinated procedure (quiesce writes or manifest); restore both together and verify health + sync read. No in-process backup CLI; migrations are forward-only under Postgres advisory lock; backup before upgrades; restore drill still pending. |
 | Web: browser storage eviction and unload | Production web uses IndexedDB (`Uint8Array`, no base64) + Web Locks single-writer; requests `navigator.storage.persist()` and keeps a bounded localStorage emergency unload journal only. Browser site-data clear/eviction can still lose local-only outlines; quota/usage display and BroadcastChannel index invalidation remain deferred. |
 | Web: auth, XSS and E2E key | Web auth is same-origin `HttpOnly; Secure; SameSite=Lax` session cookie + Origin/CSRF checks + per-IP/account rate limits; no sync token in JS/IndexedDB. Open signup is rate-limited (5/10min/IP) and can be closed; no email recovery (admin reset). Account password change revokes other sessions + all devices. E2E master key is memory-only on web (passphrase/recovery on reload), keychain on desktop; server sees metadata/ciphertext sizes only. CSP allows self-hosted scripts/styles + `wasm-unsafe-eval`, no third-party scripts; local IndexedDB remains plaintext under browser-profile compromise. |
+| Private people plaintext at rest / on server | The people document is encrypted only when E2E encryption is enabled/unlocked; with E2E off the server stores opaque CRDT blobs containing profile contact fields, and local desktop files/IndexedDB remain plaintext. Documented in README, the directory privacy note and this plan. Contact fields never enter outline text, URLs, clipboard payloads, logs, MCP outline responses or shared outline documents. |
 | Docker/Postgres operations | Lightweight VPS path: prebuilt static Linux server tarball (`au-outline-sync-linux-amd64/arm64.tar.gz` from release) installed to `/opt/au-outline`, systemd `au-outline.service`, host PostgreSQL on loopback, blobs in `/var/lib/au-outline/blobs`, host Caddy drop-in/import; no Docker/Go/Node build on VPS, `SHA256SUMS.txt` verified, `.env` mode 600, logs omit tokens/cookies/payloads, backups `pg_dump -Fc` + blobs. Docker/Compose path remains for local/dedicated hosts (app container + Postgres + blob volume + Compose Caddy profile or direct TLS). Binary path verified in an Ubuntu resolute container with real PostgreSQL, systemd unit generation, API signup/health, web SPA and Caddy config validation; local Docker image + Compose stack smoke verified via PowerShell; direct Go TLS self-signed listener tested (HSTS/secure cookie). Still pending: live public VPS DNS/ACME rollout and backup/restore drill, Compose Caddy TLS live test, GHCR publish (explicit release only); single-node v1 (horizontal scaling needs shared/object blobs + Postgres notifications; rate limits are per-process in-memory). |
 | Public exposure with open signup | Argon2id (64 MiB/t=2/p=4) with 2-slot hash gate, dummy verify for unknown users, login 10/5min IP+user + 30/5min IP, signup 5/10min IP (close with `AU_OUTLINE_SIGNUP=closed`), global 600/min/IP API cap, bounded streaming bodies, per-user quota locked on user row, orphan blob/temp sweep, security headers/CSP/HSTS, Origin checks, optional direct TLS or Caddy profile, trusted-proxy opt-in for XFF/XFP. Behind hostile traffic, add the reverse proxy's own rate limiting/WAF; no email verification/recovery or MFA yet. |

@@ -1403,6 +1403,7 @@ export function OutlineView({
               ? () => onShareNode(store.zoomRootId!)
               : undefined
           }
+          readOnly={readOnly}
         />
       )}
       {searchOpen && (

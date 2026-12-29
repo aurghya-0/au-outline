@@ -264,6 +264,10 @@ func (a *App) handleDeleteAccount(w http.ResponseWriter, r *http.Request, actx *
 			SELECT s.sha256 FROM snapshots s JOIN outlines o ON o.id = s.outline_id WHERE o.owner_id = $1
 			UNION
 			SELECT p.sha256 FROM outline_public_shares p JOIN outlines o ON o.id = p.outline_id WHERE o.owner_id = $1
+			UNION
+			SELECT pu.sha256 FROM people_updates pu WHERE pu.user_id = $1
+			UNION
+			SELECT ps.sha256 FROM people_snapshots ps WHERE ps.user_id = $1
 		) refs`, actx.UserID)
 		if err != nil {
 			return err

@@ -9,13 +9,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// BlobReferencedByAny reports whether any update, snapshot or public share row references sha.
+// BlobReferencedByAny reports whether any update, snapshot, public share or people row references sha.
 func BlobReferencedByAny(ctx context.Context, q Querier, sha string) (bool, error) {
 	var count int64
 	err := q.QueryRow(ctx, `SELECT
 		(SELECT COUNT(*) FROM outline_updates WHERE sha256 = $1) +
 		(SELECT COUNT(*) FROM snapshots WHERE sha256 = $1) +
-		(SELECT COUNT(*) FROM outline_public_shares WHERE sha256 = $1)`, sha).Scan(&count)
+		(SELECT COUNT(*) FROM outline_public_shares WHERE sha256 = $1) +
+		(SELECT COUNT(*) FROM people_updates WHERE sha256 = $1) +
+		(SELECT COUNT(*) FROM people_snapshots WHERE sha256 = $1)`, sha).Scan(&count)
 	if err != nil {
 		return false, err
 	}

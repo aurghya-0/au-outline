@@ -3,9 +3,13 @@ import type { KeyboardEvent } from "react";
 import { isMobileApp } from "../ipc";
 import { parseCheckboxPrefix, splitCheckboxText } from "../model/checkbox";
 import { clampOffset } from "../model/diff";
+import { encodeMention } from "../model/mentions";
+import type { Person } from "../model/people";
 import type { NodeId } from "../model/types";
+import { usePeopleUi } from "../people/context";
 import type { OutlineStore } from "../store/outlineStore";
 import { Icon } from "./Icon";
+import { useMentionPicker } from "./MentionPicker";
 import { RichText } from "./RichText";
 import { RowStatusControls } from "./RowStatusControls";
 import { TaskCheckbox } from "./TaskCheckbox";
@@ -20,6 +24,7 @@ interface NodePageHeaderProps {
   onDeleteRoot: () => void;
   onTagClick: (tag: string) => void;
   onShareNode?: () => void;
+  readOnly?: boolean;
 }
 
 export function NodePageHeader({
@@ -32,6 +37,7 @@ export function NodePageHeader({
   onDeleteRoot,
   onTagClick,
   onShareNode,
+  readOnly = false,
 }: NodePageHeaderProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   useSyncExternalStore(subscribe, () => store.revision());
@@ -70,6 +76,7 @@ export function NodePageHeader({
           onZoomOut={onZoomOut}
           onDeleteRoot={onDeleteRoot}
           onTagClick={onTagClick}
+          readOnly={readOnly}
         />
         <RowStatusControls store={store} id={rootId} />
         {onShareNode && (
@@ -96,6 +103,7 @@ function NodePageTitle({
   onZoomOut,
   onDeleteRoot,
   onTagClick,
+  readOnly,
 }: {
   store: OutlineStore;
   id: NodeId;
@@ -103,16 +111,20 @@ function NodePageTitle({
   onZoomOut: () => void;
   onDeleteRoot: () => void;
   onTagClick: (tag: string) => void;
+  readOnly: boolean;
 }) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
   const [value, setValue] = useState(text);
   // Opening a node page on a phone shouldn't immediately raise the keyboard;
   // tapping the title switches to editing.
-  const [editing, setEditing] = useState(!isMobileApp);
+  const [editing, setEditing] = useState(!isMobileApp && !readOnly);
+  const [caret, setCaret] = useState(0);
+  const [composing, setComposing] = useState(false);
   const valueRef = useRef(value);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingCaretRef = useRef<number | null>(null);
+  const peopleUi = usePeopleUi();
   const display = splitCheckboxText(value);
 
   const autoGrow = useCallback(() => {
@@ -166,7 +178,38 @@ function NodePageTitle({
     return false;
   };
 
+  const insertMention = useCallback(
+    (person: Person, start: number, end: number) => {
+      if (readOnly) return;
+      const split = splitCheckboxText(valueRef.current);
+      const body = split.body;
+      const token = encodeMention(person.id, person.name);
+      const after = body.slice(end);
+      const insert = token + (after.length > 0 && !/^\s/.test(after) ? " " : "");
+      const nextBody = body.slice(0, start) + insert + after;
+      const next = split.prefix + nextBody;
+      valueRef.current = next;
+      setValue(next);
+      if (store.state.isLive(id)) store.setText(id, next);
+      const nextCaret = start + insert.length;
+      pendingCaretRef.current = nextCaret;
+      setCaret(nextCaret);
+      requestAnimationFrame(() => taRef.current?.focus({ preventScroll: true }));
+    },
+    [id, readOnly, store],
+  );
+
+  const mention = useMentionPicker({
+    manager: peopleUi?.manager ?? null,
+    bodyText: display.body,
+    caret,
+    readOnly,
+    composing,
+    onInsert: insertMention,
+  });
+
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (mention.handleKeyDown(e)) return;
     if (onShortcut(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -200,11 +243,13 @@ function NodePageTitle({
         onMouseDown={(e) => {
           const target = e.target as HTMLElement | null;
           if (target?.closest("a, button, .tok-clickable")) return;
+          if (readOnly) return;
           e.preventDefault();
           setEditing(true);
         }}
         onKeyDown={(e) => {
           if (onShortcut(e)) return;
+          if (readOnly) return;
           if (e.key === "Enter") {
             e.preventDefault();
             setEditing(true);
@@ -248,7 +293,13 @@ function NodePageTitle({
         spellCheck
         placeholder="Untitled node"
         value={display.body}
+        readOnly={readOnly}
+        aria-expanded={mention.open}
+        aria-controls={mention.open ? mention.listboxId : undefined}
+        aria-autocomplete="list"
+        aria-activedescendant={mention.activeOptionId}
         onChange={(e) => {
+          if (readOnly) return;
           const current = valueRef.current;
           const currentSplit = splitCheckboxText(current);
           const next = currentSplit.checkbox
@@ -264,11 +315,22 @@ function NodePageTitle({
           }
           valueRef.current = next;
           setValue(next);
+          setCaret(clampOffset(nextSplit.body, e.target.selectionStart - nextSplit.prefix.length));
           if (store.state.isLive(id)) store.setText(id, next);
         }}
-        onBlur={() => setEditing(false)}
+        onBlur={() => {
+          mention.dismiss();
+          if (!readOnly) setEditing(false);
+        }}
         onKeyDown={onKeyDown}
+        onSelect={(e) => {
+          const split = splitCheckboxText(valueRef.current);
+          setCaret(clampOffset(split.body, e.currentTarget.selectionStart - split.prefix.length));
+        }}
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={() => setComposing(false)}
       />
+      {mention.picker}
     </div>
   );
 }

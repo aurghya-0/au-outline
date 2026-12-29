@@ -1,5 +1,6 @@
 import { flattenRows } from "../model/flatten";
 import { parseReminders } from "../model/reminders";
+import { findSearchMatch } from "../model/mentionText";
 import { hasTag } from "../model/tags";
 import type { NodeId } from "../model/types";
 import type { OutlineIndexEntry } from "../persistence";
@@ -90,8 +91,8 @@ function matchesQuery(
     }
   }
   if (parsed.needle.length > 0) {
-    const matchIndex = text.toLowerCase().indexOf(parsed.needle);
-    return matchIndex < 0 ? null : { matchIndex };
+    const match = findSearchMatch(text, parsed.needle);
+    return match ? { matchIndex: match.index } : null;
   }
   return { matchIndex: -1 };
 }

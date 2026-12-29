@@ -46,6 +46,8 @@ export interface AppSettings {
   font?: AppFont;
   /** Desktop account display name from last device login; token stays in keychain. */
   syncUsername?: string;
+  /** Desktop account id from last device login; scopes local people data. */
+  syncUserId?: string;
   /** Desktop device name from last device login. */
   syncDeviceName?: string;
 }
@@ -104,6 +106,9 @@ export async function loadSettings(): Promise<AppSettings> {
     if (font) settings.font = font;
     if (typeof data.syncUsername === "string" && data.syncUsername.length > 0) {
       settings.syncUsername = data.syncUsername;
+    }
+    if (typeof data.syncUserId === "string" && data.syncUserId.length > 0) {
+      settings.syncUserId = data.syncUserId;
     }
     if (typeof data.syncDeviceName === "string" && data.syncDeviceName.length > 0) {
       settings.syncDeviceName = data.syncDeviceName;

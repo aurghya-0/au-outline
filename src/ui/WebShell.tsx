@@ -37,6 +37,7 @@ interface WebShellProps {
   onToggleTheme: () => void | Promise<void>;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
+  onOpenPeople: () => void;
   onShare?: () => void;
   onShareNode?: (nodeId: string) => void;
   readOnly?: boolean;
@@ -77,6 +78,7 @@ export function WebShell({
   onToggleTheme,
   onOpenSettings,
   onOpenHelp,
+  onOpenPeople,
   onShare,
   onShareNode,
   readOnly = false,
@@ -191,6 +193,16 @@ export function WebShell({
           <span>Search all outlines</span>
         </button>
       )}
+      <button
+        type="button"
+        onClick={() => {
+          setMoreOpen(false);
+          onOpenPeople();
+        }}
+      >
+        <Icon name="users" size={15} />
+        <span>People</span>
+      </button>
       {onShare && (
         <button
           type="button"
@@ -389,6 +401,15 @@ export function WebShell({
         >
           <Icon name="search" />
           <span className="web-action-label">Search all</span>
+        </button>
+        <button
+          type="button"
+          className="web-action"
+          aria-label="People"
+          onClick={onOpenPeople}
+        >
+          <Icon name="users" />
+          <span>People</span>
         </button>
         <button
           type="button"

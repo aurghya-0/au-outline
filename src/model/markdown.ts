@@ -6,6 +6,8 @@
  * each segment's offset in the original row so token editing can map back.
  */
 
+import { readMentionAt } from "./mentions";
+
 export interface StyledSegment {
   text: string;
   bold: boolean;
@@ -21,6 +23,11 @@ export interface StyledSegment {
   /** TeX source for inline/display MathJax rendering. */
   math?: string | null;
   mathDisplay?: boolean;
+  /** Opaque person id for `@[Display Name](au-person:id)` mentions. */
+  mentionId?: string | null;
+  mentionName?: string | null;
+  /** Full source end offset (matches differ from rendered mention text). */
+  sourceEnd?: number;
 }
 
 interface Style {
@@ -174,6 +181,27 @@ function parseRange(
   while (i < end) {
     const ch = text[i]!;
 
+    if (ch === "@" && style.link === null) {
+      const mention = readMentionAt(text, i, end);
+      if (mention) {
+        flush();
+        out.push({
+          text: `@${mention.fallbackName}`,
+          bold: style.bold,
+          italic: style.italic,
+          strike: style.strike,
+          code: false,
+          link: null,
+          sourceStart: i,
+          sourceEnd: mention.end,
+          mentionId: mention.personId,
+          mentionName: mention.fallbackName,
+        });
+        i = mention.end;
+        continue;
+      }
+    }
+
     if (ch === "(" && text[i + 1] === "(") {
       const close = text.indexOf("))", i + 2);
       if (close > i + 2 && close < end) {
@@ -273,7 +301,24 @@ function parseRange(
     }
 
     if (ch === "[") {
-      const mid = text.indexOf("](", i + 1);
+      let mid = -1;
+      for (let j = i + 1; j + 1 < end; j++) {
+        if (text[j] === "\\" && j + 1 < end) {
+          j++;
+          continue;
+        }
+        if (text[j] === "@" && text[j + 1] === "[") {
+          const nested = readMentionAt(text, j, end);
+          if (nested) {
+            j = nested.end - 1;
+            continue;
+          }
+        }
+        if (text[j] === "]" && text[j + 1] === "(") {
+          mid = j;
+          break;
+        }
+      }
       if (mid > i + 1 && mid + 2 < end) {
         const closeParen = text.indexOf(")", mid + 2);
         if (closeParen > mid + 2 && closeParen < end) {

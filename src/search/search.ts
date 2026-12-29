@@ -3,6 +3,7 @@ import { flattenRows } from "../model/flatten";
 import { hasTag } from "../model/tags";
 import { isOverdue, nextOccurrence, parseReminders, sameLocalDay } from "../model/reminders";
 import type { Reminder } from "../model/reminders";
+import { findSearchMatch } from "../model/mentionText";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 
@@ -250,16 +251,19 @@ export class OutlineSearch {
         }
       }
       let matchIndex = -1;
+      let matchLength = 0;
       if (parsed.needle.length > 0) {
-        matchIndex = text.toLowerCase().indexOf(parsed.needle);
-        if (matchIndex < 0) continue;
+        const match = findSearchMatch(text, parsed.needle);
+        if (!match) continue;
+        matchIndex = match.index;
+        matchLength = match.length;
       }
       hits.push({
         id: row.id,
         depth: row.depth,
         text,
         matchIndex,
-        matchLength: matchIndex >= 0 ? parsed.needle.length : 0,
+        matchLength,
       });
     }
     return hits;

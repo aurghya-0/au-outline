@@ -227,7 +227,9 @@ func (a *App) outlineUsedBytes(ctx context.Context, q store.Querier, ownerID str
 	err := q.QueryRow(ctx, `SELECT
 		COALESCE((SELECT SUM(u.size) FROM outline_updates u JOIN outlines o ON o.id = u.outline_id WHERE o.owner_id = $1), 0) +
 		COALESCE((SELECT SUM(s.size) FROM snapshots s JOIN outlines o ON o.id = s.outline_id WHERE o.owner_id = $1), 0) +
-		COALESCE((SELECT SUM(p.size) FROM outline_public_shares p JOIN outlines o ON o.id = p.outline_id WHERE o.owner_id = $1), 0)`,
+		COALESCE((SELECT SUM(p.size) FROM outline_public_shares p JOIN outlines o ON o.id = p.outline_id WHERE o.owner_id = $1), 0) +
+		COALESCE((SELECT SUM(pu.size) FROM people_updates pu WHERE pu.user_id = $1), 0) +
+		COALESCE((SELECT SUM(ps.size) FROM people_snapshots ps WHERE ps.user_id = $1), 0)`,
 		ownerID).Scan(&used)
 	return used, err
 }

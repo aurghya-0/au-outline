@@ -152,8 +152,10 @@ func (a *App) loadAdminOverview(ctx context.Context) (adminOverview, error) {
 	rows, err := a.Store.Pool.Query(ctx, `
 		SELECT u.id, u.username, u.role, u.created_at, u.disabled_at,
 			COALESCE(o.outline_count, 0), COALESCE(o.deleted_outline_count, 0),
-			COALESCE(us.update_count, 0), COALESCE(us.update_bytes, 0),
-			COALESCE(ss.snapshot_count, 0), COALESCE(ss.snapshot_bytes, 0),
+			COALESCE(us.update_count, 0) + COALESCE(pu.update_count, 0),
+			COALESCE(us.update_bytes, 0) + COALESCE(pu.update_bytes, 0),
+			COALESCE(ss.snapshot_count, 0) + COALESCE(ps.snapshot_count, 0),
+			COALESCE(ss.snapshot_bytes, 0) + COALESCE(ps.snapshot_bytes, 0),
 			COALESCE(se.session_count, 0),
 			COALESCE(dv.active_device_count, 0),
 			GREATEST(COALESCE(o.last_outline_at, 0), COALESCE(dv.last_device_at, 0), COALESCE(se.last_session_at, 0))
@@ -174,6 +176,14 @@ func (a *App) loadAdminOverview(ctx context.Context) (adminOverview, error) {
 			FROM snapshots s JOIN outlines o ON o.id = s.outline_id GROUP BY o.owner_id
 		) ss ON ss.user_id = u.id
 		LEFT JOIN (
+			SELECT user_id, COUNT(*) AS update_count, COALESCE(SUM(size), 0) AS update_bytes
+			FROM people_updates GROUP BY user_id
+		) pu ON pu.user_id = u.id
+		LEFT JOIN (
+			SELECT user_id, COUNT(*) AS snapshot_count, COALESCE(SUM(size), 0) AS snapshot_bytes
+			FROM people_snapshots GROUP BY user_id
+		) ps ON ps.user_id = u.id
+		LEFT JOIN (
 			SELECT user_id, COUNT(*) AS session_count, MAX(created_at) AS last_session_at
 			FROM sessions WHERE expires_at > $1 GROUP BY user_id
 		) se ON se.user_id = u.id
@@ -183,7 +193,8 @@ func (a *App) loadAdminOverview(ctx context.Context) (adminOverview, error) {
 				MAX(last_seen_at) AS last_device_at
 			FROM devices GROUP BY user_id
 		) dv ON dv.user_id = u.id
-		ORDER BY (COALESCE(us.update_bytes, 0) + COALESCE(ss.snapshot_bytes, 0)) DESC, u.created_at ASC`, now)
+		ORDER BY (COALESCE(us.update_bytes, 0) + COALESCE(ss.snapshot_bytes, 0) +
+			COALESCE(pu.update_bytes, 0) + COALESCE(ps.snapshot_bytes, 0)) DESC, u.created_at ASC`, now)
 	if err != nil {
 		return adminOverview{}, err
 	}

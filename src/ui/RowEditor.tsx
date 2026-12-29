@@ -3,10 +3,14 @@ import type { ClipboardEvent, KeyboardEvent } from "react";
 import { parseCheckboxPrefix, splitCheckboxText } from "../model/checkbox";
 import { SUBTREE_MIME } from "../model/clipboard";
 import { clampOffset, diffText } from "../model/diff";
+import { encodeMention } from "../model/mentions";
 import { mergeRemoteText } from "../model/textMerge";
+import type { Person } from "../model/people";
 import type { NodeId } from "../model/types";
+import { usePeopleUi } from "../people/context";
 import type { OutlineStore } from "../store/outlineStore";
 import type { LivePeer } from "../sync/live";
+import { useMentionPicker } from "./MentionPicker";
 import { RemoteEditorCursors } from "./RemoteCursors";
 import { TaskCheckbox } from "./TaskCheckbox";
 
@@ -75,6 +79,9 @@ export function RowEditor({
   const timerRef = useRef<number | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingCaretRef = useRef<number | null>(null);
+  const [caret, setCaret] = useState(0);
+  const [composing, setComposing] = useState(false);
+  const peopleUi = usePeopleUi();
   const display = splitCheckboxText(value);
   const displayValue = display.body;
 
@@ -88,7 +95,9 @@ export function RowEditor({
   const reportSelection = useCallback(() => {
     const el = taRef.current;
     if (!el) return;
-    const prefixLen = splitCheckboxText(valueRef.current).prefix.length;
+    const split = splitCheckboxText(valueRef.current);
+    const prefixLen = split.prefix.length;
+    setCaret(clampOffset(split.body, el.selectionStart));
     onSelectionChange?.(prefixLen + el.selectionStart, prefixLen + el.selectionEnd);
   }, [onSelectionChange]);
 
@@ -203,13 +212,44 @@ export function RowEditor({
     autoGrow();
   }, [displayValue, autoGrow]);
 
-  const scheduleCommit = () => {
+  const scheduleCommit = useCallback(() => {
     clearTimeout(timerRef.current ?? undefined);
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       commit();
     }, COMMIT_DEBOUNCE_MS);
-  };
+  }, [commit]);
+
+  const insertMention = useCallback(
+    (person: Person, start: number, end: number) => {
+      if (readOnly) return;
+      const split = splitCheckboxText(valueRef.current);
+      const body = split.body;
+      const token = encodeMention(person.id, person.name);
+      const after = body.slice(end);
+      const insert = token + (after.length > 0 && !/^\s/.test(after) ? " " : "");
+      const nextBody = body.slice(0, start) + insert + after;
+      const nextFull = split.prefix + nextBody;
+      const nextCaret = start + insert.length;
+      valueRef.current = nextFull;
+      setValue(nextFull);
+      dirtyRef.current = true;
+      pendingCaretRef.current = nextCaret;
+      setCaret(nextCaret);
+      scheduleCommit();
+      requestAnimationFrame(() => taRef.current?.focus({ preventScroll: true }));
+    },
+    [readOnly, scheduleCommit],
+  );
+
+  const mention = useMentionPicker({
+    manager: peopleUi?.manager ?? null,
+    bodyText: displayValue,
+    caret,
+    readOnly,
+    composing,
+    onInsert: insertMention,
+  });
 
   const handleChange = (e: { currentTarget: HTMLTextAreaElement }) => {
     if (readOnly) return;
@@ -287,22 +327,32 @@ export function RowEditor({
         spellCheck
         readOnly={readOnly}
         aria-readonly={readOnly ? "true" : undefined}
+        aria-expanded={mention.open}
+        aria-controls={mention.open ? mention.listboxId : undefined}
+        aria-autocomplete="list"
+        aria-activedescendant={mention.activeOptionId}
         value={displayValue}
         onChange={handleChange}
-        onKeyDown={(e) => onKeyDown(e, id)}
+        onKeyDown={(e) => {
+          if (mention.handleKeyDown(e)) return;
+          onKeyDown(e, id);
+        }}
         onSelect={reportSelection}
         onKeyUp={reportSelection}
         onMouseUp={reportSelection}
         onFocus={reportSelection}
         onBlur={() => {
           commit();
+          mention.dismiss();
           onBlur();
         }}
         onCompositionStart={() => {
           composingRef.current = true;
+          setComposing(true);
         }}
         onCompositionEnd={(e) => {
           composingRef.current = false;
+          setComposing(false);
           handleChange(e);
         }}
         onCopy={handleCopy}
@@ -316,6 +366,7 @@ export function RowEditor({
           peers={remotePeers}
         />
       )}
+      {mention.picker}
     </div>
   );
 }

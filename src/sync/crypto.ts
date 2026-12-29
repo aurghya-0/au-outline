@@ -215,6 +215,23 @@ export function wrapEncryptedApi(api: SyncApi, key: Uint8Array): SyncApi {
     deletePublicShare: () => {
       throw new SyncApiError(403, "public sharing is not available for encrypted outlines");
     },
+    ensurePeople: () => api.ensurePeople(),
+    getPeopleChanges: (since, limit) => api.getPeopleChanges(since, limit),
+    waitForPeopleChanges: api.waitForPeopleChanges
+      ? (since, timeoutMs) => api.waitForPeopleChanges!(since, timeoutMs)
+      : undefined,
+    putPeopleUpdate: (deviceId, seq, bytes) =>
+      api.putPeopleUpdate(deviceId, seq, encryptBlob(bytes, key)),
+    async getPeopleUpdate(cursor, expectedSha256) {
+      const raw = await api.getPeopleUpdate(cursor, expectedSha256);
+      return raw === null || raw.length === 0 ? raw : decryptBlob(raw, key);
+    },
+    putPeopleSnapshot: (coversCursor, bytes) =>
+      api.putPeopleSnapshot(coversCursor, encryptBlob(bytes, key)),
+    async getPeopleSnapshot(expectedSha256) {
+      const raw = await api.getPeopleSnapshot(expectedSha256);
+      return raw === null || raw.length === 0 ? raw : decryptBlob(raw, key);
+    },
     listMembers: (outlineId) => api.listMembers(outlineId),
     addMember: (outlineId, username, role) => api.addMember(outlineId, username, role),
     updateMember: (outlineId, userId, role) => api.updateMember(outlineId, userId, role),
