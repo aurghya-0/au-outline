@@ -20,7 +20,8 @@
     "tauri": "tauri",
     "android:dev": "tauri android dev",
     "android:build": "tauri android build --apk",
-    "android:build:aab": "tauri android build --aab"
+    "android:build:aab": "tauri android build --aab",
+    "release:android": "bash scripts/release-android.sh"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

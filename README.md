@@ -73,6 +73,7 @@ pnpm dev                                # Vite on :1420, proxies /api to :8787
 | `pnpm bench` / `pnpm bench:10k` | 100k-node / fast 10k-node performance gates |
 | `pnpm tauri dev` / `pnpm tauri build` | Run or build the desktop app |
 | `pnpm android:dev` / `pnpm android:build` / `pnpm android:build:aab` | Run on Android, build a release APK, or build an Android App Bundle (`tauri android`) |
+| `pnpm release:android` | Build release APK + AAB and copy them with `SHA256SUMS.txt` to `dist-android/` (set `RELEASE_TAG=vX.Y.Z` to verify versions first; signing via `AU_OUTLINE_KEYSTORE_*`) |
 
 Rust checks:
 
