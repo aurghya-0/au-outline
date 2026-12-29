@@ -61,6 +61,11 @@ abstract class BuildTask : DefaultTask() {
             workingDir(File(projectDir, rootDirRel))
             executable(executable)
             args(args)
+            if (release == true) {
+                // Keep line tables/function names in release Rust libraries so
+                // Android's debugSymbolLevel = "FULL" can upload usable symbols.
+                environment("CARGO_PROFILE_RELEASE_DEBUG", "line-tables-only")
+            }
             if (logger.isEnabled(LogLevel.DEBUG)) {
                 args("-vv")
             } else if (logger.isEnabled(LogLevel.INFO)) {

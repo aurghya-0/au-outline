@@ -35,6 +35,7 @@ val releaseKeyPassword = signingValue("keyPassword", "AU_OUTLINE_KEY_PASSWORD")
 android {
     compileSdk = 37
     namespace = "com.auoutline.app"
+    ndkVersion = "27.0.12077973"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
         applicationId = "com.auoutline.app"
@@ -42,6 +43,11 @@ android {
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        ndk {
+            // Package Rust native debug symbols in the AAB so Play Console can
+            // symbolicate native crashes/ANRs.
+            debugSymbolLevel = "FULL"
+        }
     }
     signingConfigs {
         if (releaseStoreFile != null) {
@@ -59,12 +65,6 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            packaging {
-                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
-                jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86_64/*.so")
-            }
         }
         getByName("release") {
             if (releaseStoreFile != null) {

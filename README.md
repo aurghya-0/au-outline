@@ -102,7 +102,9 @@ pnpm android:build:aab                 # signed or unsigned AAB in src-tauri/gen
 pnpm tauri android build --debug --target x86_64 --apk   # emulator debug APK
 ```
 
-Release signing reads `src-tauri/gen/android/keystore.properties` (gitignored) or env vars `AU_OUTLINE_KEYSTORE_PATH`, `AU_OUTLINE_KEYSTORE_PASSWORD`, `AU_OUTLINE_KEY_ALIAS`, `AU_OUTLINE_KEY_PASSWORD`; without either, Gradle emits an unsigned release APK. Do not commit keystores or `keystore.properties`. The Android project is built from the same frontend `dist/` bundle (`build:web` and desktop builds are unaffected).
+Release signing reads `src-tauri/gen/android/keystore.properties` (gitignored) or env vars `AU_OUTLINE_KEYSTORE_PATH`, `AU_OUTLINE_KEYSTORE_PASSWORD`, `AU_OUTLINE_KEY_ALIAS`, `AU_OUTLINE_KEY_PASSWORD`; without either, Gradle emits an unsigned release APK/AAB. Do not commit keystores or `keystore.properties`. The Android project is built from the same frontend `dist/` bundle (`build:web` and desktop builds are unaffected).
+
+Release AABs include native debug symbols for Play Console: the Gradle build sets NDK `27.0.12077973`, `ndk.debugSymbolLevel = "FULL"`, and builds Rust release libraries with `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`. Gradle strips `base/lib/*/libau_outline_lib.so` and packages matching `.so.dbg` files under `BUNDLE-METADATA/com.android.tools.build.debugsymbols/`, so uploading the AAB no longer triggers the missing-native-debug-symbols warning.
 
 ## 🏗️ CI and releases
 
