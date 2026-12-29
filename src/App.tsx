@@ -1559,6 +1559,12 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
     document.documentElement.dataset.palette = palette;
     document.documentElement.dataset.font = font;
+    if (isMobileApp) {
+      void invoke("set_system_bars", {
+        background: theme === "dark" ? "#0e0f12" : "#f6f6f7",
+        dark: theme === "dark",
+      }).catch(() => {});
+    }
   }, [theme, palette, font]);
 
   useEffect(() => {

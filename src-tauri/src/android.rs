@@ -146,3 +146,25 @@ pub fn display_name(uri: &str) -> Result<String, String> {
 pub fn open_url(url: &str) -> Result<(), String> {
     with_bridge(|env, context, class| call_void(env, class, context, "openUrl", &[url]))
 }
+
+pub fn set_system_bars(background: &str, dark: bool) -> Result<(), String> {
+    with_bridge(|env, context, class| {
+        let jbackground = env
+            .new_string(background)
+            .map_err(|e| jni_error(env, "android string arg", e))?;
+        let result = env.call_static_method(
+            class,
+            "setSystemBars",
+            "(Landroid/content/Context;Ljava/lang/String;Z)V",
+            &[
+                JValue::Object(context),
+                JValue::Object(&jbackground),
+                JValue::Bool(if dark { 1 } else { 0 }),
+            ],
+        );
+        match result {
+            Ok(_) => Ok(()),
+            Err(e) => Err(jni_error(env, "setSystemBars", e)),
+        }
+    })
+}

@@ -43,6 +43,19 @@ fn allowed_external_url(url: &str) -> bool {
 }
 
 #[tauri::command]
+fn set_system_bars(background: String, dark: bool) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::android::set_system_bars(&background, dark)?;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (background, dark);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
     if !allowed_external_url(&url) {
         return Err("unsupported URL".into());
@@ -138,6 +151,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             startup_mark,
+            set_system_bars,
             open_url,
             files::outline_open,
             files::outline_append,

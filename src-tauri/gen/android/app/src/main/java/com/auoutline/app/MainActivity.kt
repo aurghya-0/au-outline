@@ -5,9 +5,16 @@ import android.view.View
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.lang.ref.WeakReference
 
 class MainActivity : TauriActivity() {
+  companion object {
+    @Volatile
+    var current: WeakReference<MainActivity>? = null
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    current = WeakReference(this)
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     // Android 15 draws edge-to-edge; inset the webview for system bars,
@@ -27,5 +34,10 @@ class MainActivity : TauriActivity() {
       )
       WindowInsetsCompat.CONSUMED
     }
+  }
+
+  override fun onDestroy() {
+    if (current?.get() === this) current = null
+    super.onDestroy()
   }
 }

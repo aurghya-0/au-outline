@@ -2,11 +2,16 @@ package com.auoutline.app
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.view.View
+import androidx.core.view.WindowCompat
 import java.io.ByteArrayOutputStream
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -141,5 +146,31 @@ object AndroidBridge {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+
+    /**
+     * The app draws edge-to-edge and insets the WebView natively, so the
+     * status/navigation bar areas show the Activity background. Keep that
+     * background and the system-bar icon contrast in sync with the web theme.
+     */
+    @JvmStatic
+    fun setSystemBars(context: Context, background: String, dark: Boolean) {
+        val color = try {
+            Color.parseColor(background)
+        } catch (_: Exception) {
+            return
+        }
+        // ndk_context hands Rust the application context, not the Activity, and
+        // Tauri command threads are not the UI thread; resolve MainActivity and
+        // apply window changes on the main looper.
+        Handler(Looper.getMainLooper()).post {
+            val activity = MainActivity.current?.get() ?: return@post
+            activity.window.decorView.setBackgroundColor(color)
+            activity.findViewById<View>(android.R.id.content)?.setBackgroundColor(color)
+            val controller =
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            controller.isAppearanceLightStatusBars = !dark
+            controller.isAppearanceLightNavigationBars = !dark
+        }
     }
 }
