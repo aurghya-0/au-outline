@@ -159,19 +159,19 @@ func (a *App) loadAdminOverview(ctx context.Context) (adminOverview, error) {
 			GREATEST(COALESCE(o.last_outline_at, 0), COALESCE(dv.last_device_at, 0), COALESCE(se.last_session_at, 0))
 		FROM users u
 		LEFT JOIN (
-			SELECT user_id,
+			SELECT owner_id AS user_id,
 				COUNT(*) FILTER (WHERE deleted_at IS NULL) AS outline_count,
 				COUNT(*) FILTER (WHERE deleted_at IS NOT NULL) AS deleted_outline_count,
 				MAX(updated_at) AS last_outline_at
-			FROM outlines GROUP BY user_id
+			FROM outlines GROUP BY owner_id
 		) o ON o.user_id = u.id
 		LEFT JOIN (
-			SELECT user_id, COUNT(*) AS update_count, COALESCE(SUM(size), 0) AS update_bytes
-			FROM outline_updates GROUP BY user_id
+			SELECT o.owner_id AS user_id, COUNT(*) AS update_count, COALESCE(SUM(u.size), 0) AS update_bytes
+			FROM outline_updates u JOIN outlines o ON o.id = u.outline_id GROUP BY o.owner_id
 		) us ON us.user_id = u.id
 		LEFT JOIN (
-			SELECT user_id, COUNT(*) AS snapshot_count, COALESCE(SUM(size), 0) AS snapshot_bytes
-			FROM snapshots GROUP BY user_id
+			SELECT o.owner_id AS user_id, COUNT(*) AS snapshot_count, COALESCE(SUM(s.size), 0) AS snapshot_bytes
+			FROM snapshots s JOIN outlines o ON o.id = s.outline_id GROUP BY o.owner_id
 		) ss ON ss.user_id = u.id
 		LEFT JOIN (
 			SELECT user_id, COUNT(*) AS session_count, MAX(created_at) AS last_session_at

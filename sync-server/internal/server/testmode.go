@@ -69,6 +69,9 @@ func (a *App) ResetTestState(ctx context.Context) error {
 	if err := a.Blobs.Clear(); err != nil {
 		return err
 	}
+	if a.live != nil {
+		a.live.reset()
+	}
 	a.Limiter.Reset()
 	return a.seedTestUser(ctx)
 }
@@ -91,8 +94,8 @@ func (a *App) seedTestUser(ctx context.Context) error {
 // DumpTestState returns metadata and base64 blob contents for E2E assertions.
 func (a *App) DumpTestState(ctx context.Context) (map[string]any, error) {
 	outlines := make([]dumpOutline, 0)
-	rows, err := a.Store.Pool.Query(ctx, `SELECT id, user_id, cursor, deleted_at FROM outlines
-		ORDER BY user_id, id`)
+	rows, err := a.Store.Pool.Query(ctx, `SELECT id, owner_id, cursor, deleted_at FROM outlines
+		ORDER BY owner_id, id`)
 	if err != nil {
 		return nil, err
 	}

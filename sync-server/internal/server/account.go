@@ -249,9 +249,9 @@ func (a *App) handleDeleteAccount(w http.ResponseWriter, r *http.Request, actx *
 	var shas []string
 	err = a.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		rows, err := tx.Query(r.Context(), `SELECT DISTINCT sha256 FROM (
-			SELECT sha256 FROM outline_updates WHERE user_id = $1
+			SELECT u.sha256 FROM outline_updates u JOIN outlines o ON o.id = u.outline_id WHERE o.owner_id = $1
 			UNION
-			SELECT sha256 FROM snapshots WHERE user_id = $1
+			SELECT s.sha256 FROM snapshots s JOIN outlines o ON o.id = s.outline_id WHERE o.owner_id = $1
 		) refs`, actx.UserID)
 		if err != nil {
 			return err

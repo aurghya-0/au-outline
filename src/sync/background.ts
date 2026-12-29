@@ -1,14 +1,14 @@
 import { OutlineSession, openStore } from "../persistence";
 import type { OutlineStorage } from "../persistence";
 import { OutlineSyncEngine } from "./engine";
-import type { SyncApi } from "./transport";
+import type { OutlineMemberRole, SyncApi } from "./transport";
 import type { SyncStateStore } from "./engine";
 import { IpcSyncStateStore } from "./stateStorage";
 
 export interface BackgroundSyncOptions {
   storage: OutlineStorage;
   api: () => SyncApi | null;
-  outlines: () => Array<{ id: string; title: string }>;
+  outlines: () => Array<{ id: string; title: string; role?: OutlineMemberRole }>;
   openOutlineId: () => string | null;
   deviceId: () => string;
   stateStore?: (id: string) => SyncStateStore;
@@ -112,20 +112,22 @@ export class BackgroundSync {
         const stateStore = this.#opts.stateStore
           ? this.#opts.stateStore(outline.id)
           : new IpcSyncStateStore(outline.id);
-        const engine = new OutlineSyncEngine({
-          outlineId: outline.id,
-          deviceId: this.#opts.deviceId(),
-          store,
-          api,
-          stateStore,
-          pushDebounceMs: 5000,
-          pullIntervalMs: 0,
-          retryBaseMs: 0,
-          retryMaxMs: 0,
-          onRemoteDelete: () => {
-            remoteDeleted = true;
-          },
-        });
+         const engine = new OutlineSyncEngine({
+           outlineId: outline.id,
+           deviceId: this.#opts.deviceId(),
+           store,
+           api,
+           stateStore,
+           pushDebounceMs: 5000,
+           pullIntervalMs: 0,
+           retryBaseMs: 0,
+           retryMaxMs: 0,
+           readOnly: outline.role === "viewer",
+           remoteRequired: outline.role !== undefined && outline.role !== "owner",
+           onRemoteDelete: () => {
+             remoteDeleted = true;
+           },
+         });
         try {
           await engine.start();
           await engine.syncNow();

@@ -2,15 +2,17 @@ interface TaskCheckboxProps {
   checked: boolean;
   onToggle: () => void;
   label?: string;
+  readOnly?: boolean;
 }
 
-export function TaskCheckbox({ checked, onToggle, label }: TaskCheckboxProps) {
+export function TaskCheckbox({ checked, onToggle, label, readOnly = false }: TaskCheckboxProps) {
   return (
     <button
       type="button"
       role="checkbox"
       aria-checked={checked}
       aria-label={label ?? (checked ? "Mark task incomplete" : "Mark task complete")}
+      aria-disabled={readOnly ? "true" : undefined}
       className={`task-checkbox${checked ? " checked" : ""}`}
       onMouseDown={(e) => {
         e.preventDefault();
@@ -18,7 +20,7 @@ export function TaskCheckbox({ checked, onToggle, label }: TaskCheckboxProps) {
       }}
       onClick={(e) => {
         e.stopPropagation();
-        onToggle();
+        if (!readOnly) onToggle();
       }}
     >
       <svg viewBox="0 0 14 14" aria-hidden="true">

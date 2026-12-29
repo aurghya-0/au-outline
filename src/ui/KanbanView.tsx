@@ -13,6 +13,7 @@ interface KanbanViewProps {
   store: OutlineStore;
   onOpenNode: (id: NodeId) => void;
   onTagClick: (tag: string) => void;
+  readOnly?: boolean;
 }
 
 type BoardDimension = "progress" | "horizon";
@@ -36,7 +37,7 @@ const HORIZON_COLUMNS: BoardColumn[] = [
   { id: "later", label: "LATER", value: "later" },
 ];
 
-export function KanbanView({ store, onOpenNode, onTagClick }: KanbanViewProps) {
+export function KanbanView({ store, onOpenNode, onTagClick, readOnly = false }: KanbanViewProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   useSyncExternalStore(subscribe, () => store.revision());
   const [dimension, setDimension] = useState<BoardDimension>("progress");
@@ -54,13 +55,14 @@ export function KanbanView({ store, onOpenNode, onTagClick }: KanbanViewProps) {
   }
 
   const applyColumn = (id: NodeId, column: BoardColumn) => {
-    if (!store.state.isLive(id)) return;
+    if (readOnly || !store.state.isLive(id)) return;
     if (dimension === "progress") store.setProgress(id, column.value as ProgressStatus | null);
     else store.setHorizon(id, column.value as HorizonStatus | null);
   };
 
   const handleDrop = (event: DragEvent<HTMLElement>, column: BoardColumn) => {
     event.preventDefault();
+    if (readOnly) return;
     const raw = event.dataTransfer.getData("text/plain") || draggingId;
     setDraggingId(null);
     setOverColumn(null);
@@ -123,18 +125,20 @@ export function KanbanView({ store, onOpenNode, onTagClick }: KanbanViewProps) {
               </header>
               <div className="kanban-column-cards">
                 {cards.map((row) => (
-                  <KanbanCard
-                    key={row.id}
-                    store={store}
-                    id={row.id}
-                    dragging={draggingId === row.id}
-                    onOpenNode={onOpenNode}
-                    onTagClick={onTagClick}
-                    onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = "move";
-                      event.dataTransfer.setData("text/plain", row.id);
-                      setDraggingId(row.id);
-                    }}
+                <KanbanCard
+                  key={row.id}
+                  store={store}
+                  id={row.id}
+                  dragging={draggingId === row.id}
+                  readOnly={readOnly}
+                  onOpenNode={onOpenNode}
+                  onTagClick={onTagClick}
+                  onDragStart={(event) => {
+                    if (readOnly) return;
+                    event.dataTransfer.effectAllowed = "move";
+                    event.dataTransfer.setData("text/plain", row.id);
+                    setDraggingId(row.id);
+                  }}
                     onDragEnd={() => {
                       setDraggingId(null);
                       setOverColumn(null);
@@ -159,10 +163,12 @@ function KanbanCard({
   onTagClick,
   onDragStart,
   onDragEnd,
+  readOnly,
 }: {
   store: OutlineStore;
   id: NodeId;
   dragging: boolean;
+  readOnly: boolean;
   onOpenNode: (id: NodeId) => void;
   onTagClick: (tag: string) => void;
   onDragStart: (event: DragEvent<HTMLElement>) => void;
@@ -186,13 +192,19 @@ function KanbanCard({
       className={`kanban-card${done ? " is-complete" : ""}${dragging ? " dragging" : ""}`}
       data-node-id={id}
       data-testid="kanban-card"
-      draggable
-      onDragStart={onDragStart}
+      draggable={!readOnly}
+      onDragStart={(event) => {
+        if (!readOnly) onDragStart(event);
+      }}
       onDragEnd={onDragEnd}
     >
       <div className="kanban-card-main">
         {checkbox && (
-          <TaskCheckbox checked={checkbox.checked} onToggle={() => store.toggleCheckbox(id)} />
+          <TaskCheckbox
+            checked={checkbox.checked}
+            onToggle={() => store.toggleCheckbox(id)}
+            readOnly={readOnly}
+          />
         )}
         <div className="kanban-card-text">
           <RichText
@@ -215,7 +227,7 @@ function KanbanCard({
         </div>
       </div>
       <div className="kanban-card-foot">
-        <RowStatusControls store={store} id={id} />
+        <RowStatusControls store={store} id={id} readOnly={readOnly} />
         <button
           type="button"
           className="view-open-button"

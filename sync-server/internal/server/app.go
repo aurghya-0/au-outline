@@ -28,6 +28,7 @@ type App struct {
 	gate    *hashGate
 	testMu  sync.RWMutex
 	waiters *waitBroker
+	live    *liveHub
 }
 
 func New(s *store.Store, b *blobs.Store, cfg config.Config) *App {
@@ -41,6 +42,7 @@ func New(s *store.Store, b *blobs.Store, cfg config.Config) *App {
 		Limiter: ratelimit.New(),
 		gate:    newHashGate(2),
 		waiters: newWaitBroker(),
+		live:    newLiveHub(),
 	}
 }
 
@@ -73,7 +75,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/api" || strings.HasPrefix(path, "/api/") {
-		if a.Config.TestMode {
+		if a.Config.TestMode && !isLiveWebSocketPath(path) {
 			a.testMu.RLock()
 			defer a.testMu.RUnlock()
 		}
@@ -177,6 +179,9 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request, ip string) error 
 	case "admin":
 		return a.routeAdmin(w, r, seg, ip)
 	case "outlines":
+		if len(seg) == 4 && seg[3] == "live" {
+			return a.handleLiveWebSocket(w, r, seg[2])
+		}
 		auth, err := a.requireAuth(r)
 		if err != nil {
 			return err
@@ -185,6 +190,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request, ip string) error 
 	default:
 		return httpErr(http.StatusNotFound, "not found")
 	}
+}
+
+func isLiveWebSocketPath(path string) bool {
+	return strings.HasPrefix(path, "/api/outlines/") && strings.HasSuffix(path, "/live")
 }
 
 // EnsureTestUser seeds tester/test-password when test mode starts against an empty DB.

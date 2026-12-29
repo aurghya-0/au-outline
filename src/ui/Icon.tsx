@@ -20,6 +20,7 @@ export type IconName =
   | "arrowUp"
   | "arrowDown"
   | "trash"
+  | "users"
   | "cloudCheck";
 
 const CONTENT: Record<IconName, ReactNode> = {
@@ -82,6 +83,14 @@ const CONTENT: Record<IconName, ReactNode> = {
   trash: (
     <>
       <path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8h5.8l.6-8M6.8 7v3M9.2 7v3" />
+    </>
+  ),
+  users: (
+    <>
+      <circle cx="5.5" cy="5.5" r="2" />
+      <path d="M2 13c0-1.8 1.5-3 3.5-3s3.5 1.2 3.5 3" />
+      <circle cx="11.5" cy="6.5" r="1.5" />
+      <path d="M10 10.4c1.9-.4 4 .6 4 2.6" />
     </>
   ),
   cloudCheck: (

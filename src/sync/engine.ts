@@ -112,6 +112,10 @@ export interface SyncEngineOptions {
   onConflictMerge?: () => void | Promise<void>;
   /** Called once when the server reports this outline deleted (tombstone, 410, or wait result). */
   onRemoteDelete?: () => void;
+  /** Viewer mode: pull remote updates but never push local edits or snapshots. */
+  readOnly?: boolean;
+  /** Shared outline mode: a 404 from the server means access was revoked. */
+  remoteRequired?: boolean;
 }
 
 function vvFromRecord(record: Record<string, number>): VersionVector {
@@ -151,6 +155,8 @@ export class OutlineSyncEngine {
   readonly #waitTimeoutMs: number;
   readonly #onConflictMerge: (() => void | Promise<void>) | undefined;
   readonly #onRemoteDelete: (() => void) | undefined;
+  readonly #readOnly: boolean;
+  readonly #remoteRequired: boolean;
 
   #state: SyncState | null = null;
   #localChanges = 0;
@@ -188,6 +194,8 @@ export class OutlineSyncEngine {
     this.#waitTimeoutMs = opts.waitTimeoutMs ?? 0;
     this.#onConflictMerge = opts.onConflictMerge;
     this.#onRemoteDelete = opts.onRemoteDelete;
+    this.#readOnly = opts.readOnly === true;
+    this.#remoteRequired = opts.remoteRequired === true;
   }
 
   /** Load persisted sync state, subscribe to local edits and start timers. */
@@ -205,7 +213,7 @@ export class OutlineSyncEngine {
       this.#pushedChanges = 0;
     }
     this.#unsubscribe = this.#store.subscribe(() => {
-      if (this.#applyingRemote) return;
+      if (this.#applyingRemote || this.#readOnly) return;
       this.#localChanges++;
       this.#schedulePush();
       this.#emitStatus();
@@ -232,13 +240,14 @@ export class OutlineSyncEngine {
   syncNow(): Promise<void> {
     this.#clearRetry();
     return this.#enqueue(async () => {
-      const hadLocal = this.#hasLocalPending();
-      const ownCursor = await this.#push();
+      const hadLocal = !this.#readOnly && this.#hasLocalPending();
+      const ownCursor = this.#readOnly ? null : await this.#push();
       await this.#pull(hadLocal, ownCursor);
     });
   }
 
   pushNow(): Promise<void> {
+    if (this.#readOnly) return Promise.resolve();
     return this.#enqueue(async () => {
       await this.#push();
     });
@@ -298,6 +307,10 @@ export class OutlineSyncEngine {
         } catch (error) {
           if (this.#disposed) return;
           if (error instanceof SyncApiError && error.status === 404) {
+            if (this.#remoteRequired) {
+              this.#markRemoteDeleted();
+              return;
+            }
             await this.#waitDelay(250);
             continue;
           }
@@ -411,7 +424,7 @@ export class OutlineSyncEngine {
   }
 
   async #push(): Promise<number | null> {
-    if (this.#remoteDeleted) return null;
+    if (this.#remoteDeleted || this.#readOnly) return null;
     const state = this.#stateOrThrow();
     const from = vvFromRecord(state.lastPushedVV);
     if (!this.#store.hasChangesSince(from)) return null;
@@ -427,6 +440,10 @@ export class OutlineSyncEngine {
       result = await this.#api.putUpdate(this.outlineId, state.deviceId, seq, blob);
     } catch (error) {
       if (error instanceof SyncApiError && error.status === 410) {
+        this.#markRemoteDeleted();
+        return null;
+      }
+      if (error instanceof SyncApiError && error.status === 404 && this.#remoteRequired) {
         this.#markRemoteDeleted();
         return null;
       }
@@ -455,7 +472,7 @@ export class OutlineSyncEngine {
   }
 
   async #compact(): Promise<void> {
-    if (this.#remoteDeleted) return;
+    if (this.#remoteDeleted || this.#readOnly) return;
     const state = this.#stateOrThrow();
     const snapshot = frameBlob(this.#store.save());
     // The snapshot contains local state, but coversCursor must only cover updates this
@@ -465,6 +482,10 @@ export class OutlineSyncEngine {
       await this.#api.putSnapshot(this.outlineId, state.cursor, snapshot);
     } catch (error) {
       if (error instanceof SyncApiError && error.status === 410) {
+        this.#markRemoteDeleted();
+        return;
+      }
+      if (error instanceof SyncApiError && error.status === 404 && this.#remoteRequired) {
         this.#markRemoteDeleted();
         return;
       }
@@ -510,7 +531,10 @@ export class OutlineSyncEngine {
             this.#markRemoteDeleted();
             return;
           }
-          if (error.status === 404) return;
+          if (error.status === 404) {
+            if (this.#remoteRequired) this.#markRemoteDeleted();
+            return;
+          }
         }
         throw error;
       }

@@ -38,20 +38,19 @@ func RemoveBlobIfUnreferenced(ctx context.Context, s *Store, b *blobs.Store, sha
 
 // PurgeExpired deletes outlines whose tombstone retention elapsed and removes unreferenced blobs.
 func PurgeExpired(ctx context.Context, s *Store, b *blobs.Store, now time.Time) (outlines int, removedBlobs int, err error) {
-	rows, err := s.Pool.Query(ctx, `SELECT user_id, id FROM outlines
+	rows, err := s.Pool.Query(ctx, `SELECT id FROM outlines
 		WHERE deleted_at IS NOT NULL AND purge_after IS NOT NULL AND purge_after <= $1`, now.UnixMilli())
 	if err != nil {
 		return 0, 0, err
 	}
-	type ref struct{ userID, id string }
-	var expired []ref
+	var expired []string
 	for rows.Next() {
-		var r ref
-		if err := rows.Scan(&r.userID, &r.id); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			rows.Close()
 			return 0, 0, err
 		}
-		expired = append(expired, r)
+		expired = append(expired, id)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -59,11 +58,11 @@ func PurgeExpired(ctx context.Context, s *Store, b *blobs.Store, now time.Time) 
 	}
 	rows.Close()
 
-	for _, r := range expired {
+	for _, id := range expired {
 		var shas []string
 		txErr := s.Tx(ctx, func(tx pgx.Tx) error {
 			collect := func(sql string) error {
-				rs, err := tx.Query(ctx, sql, r.userID, r.id)
+				rs, err := tx.Query(ctx, sql, id)
 				if err != nil {
 					return err
 				}
@@ -77,13 +76,13 @@ func PurgeExpired(ctx context.Context, s *Store, b *blobs.Store, now time.Time) 
 				}
 				return rs.Err()
 			}
-			if err := collect("SELECT sha256 FROM outline_updates WHERE user_id = $1 AND outline_id = $2"); err != nil {
+			if err := collect("SELECT sha256 FROM outline_updates WHERE outline_id = $1"); err != nil {
 				return err
 			}
-			if err := collect("SELECT sha256 FROM snapshots WHERE user_id = $1 AND outline_id = $2"); err != nil {
+			if err := collect("SELECT sha256 FROM snapshots WHERE outline_id = $1"); err != nil {
 				return err
 			}
-			_, err := tx.Exec(ctx, "DELETE FROM outlines WHERE user_id = $1 AND id = $2", r.userID, r.id)
+			_, err := tx.Exec(ctx, "DELETE FROM outlines WHERE id = $1", id)
 			return err
 		})
 		if txErr != nil {

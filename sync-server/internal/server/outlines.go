@@ -10,12 +10,16 @@ import (
 	"time"
 
 	"au-outline-sync/internal/blobs"
+	"au-outline-sync/internal/store"
 
 	"github.com/jackc/pgx/v5"
 )
 
 type outlineJSON struct {
 	ID        string `json:"id"`
+	Role      string `json:"role"`
+	OwnerID   string `json:"ownerId"`
+	OwnerName string `json:"ownerName"`
 	Cursor    int64  `json:"cursor"`
 	UpdatedAt int64  `json:"updatedAt"`
 	DeletedAt *int64 `json:"deletedAt"`
@@ -106,14 +110,52 @@ func (a *App) routeOutlines(w http.ResponseWriter, r *http.Request, seg []string
 			return a.handlePutUpdate(w, r, actx, outlineID, deviceID, seq)
 		}
 		return httpErr(http.StatusNotFound, "not found")
+	case "members":
+		if len(seg) == 4 {
+			switch r.Method {
+			case http.MethodGet:
+				return a.handleListMembers(w, r, actx, outlineID)
+			case http.MethodPost:
+				return a.handleAddMember(w, r, actx, outlineID)
+			default:
+				return httpErr(http.StatusMethodNotAllowed, "method not allowed")
+			}
+		}
+		if len(seg) == 5 {
+			targetID := seg[4]
+			if !idRE.MatchString(targetID) {
+				return httpErr(http.StatusBadRequest, "invalid user id")
+			}
+			switch r.Method {
+			case http.MethodPatch:
+				return a.handleUpdateMember(w, r, actx, outlineID, targetID)
+			case http.MethodDelete:
+				return a.handleRemoveMember(w, r, actx, outlineID, targetID)
+			default:
+				return httpErr(http.StatusMethodNotAllowed, "method not allowed")
+			}
+		}
+		return httpErr(http.StatusNotFound, "not found")
+	case "live-ticket":
+		if len(seg) != 4 {
+			return httpErr(http.StatusNotFound, "not found")
+		}
+		if err := methodNotAllowed(r, http.MethodPost); err != nil {
+			return err
+		}
+		return a.handleLiveTicket(w, r, actx, outlineID)
 	default:
 		return httpErr(http.StatusNotFound, "not found")
 	}
 }
 
 func (a *App) handleListOutlines(w http.ResponseWriter, r *http.Request, actx *authContext) error {
-	rows, err := a.Store.Pool.Query(r.Context(), `SELECT id, cursor, updated_at, deleted_at FROM outlines
-		WHERE user_id = $1 ORDER BY updated_at DESC, id ASC`, actx.UserID)
+	rows, err := a.Store.Pool.Query(r.Context(), `SELECT o.id, m.role, o.owner_id, u.username, o.cursor, o.updated_at, o.deleted_at
+		FROM outline_members m
+		JOIN outlines o ON o.id = m.outline_id
+		JOIN users u ON u.id = o.owner_id
+		WHERE m.user_id = $1
+		ORDER BY o.updated_at DESC, o.id ASC`, actx.UserID)
 	if err != nil {
 		return err
 	}
@@ -122,7 +164,7 @@ func (a *App) handleListOutlines(w http.ResponseWriter, r *http.Request, actx *a
 	for rows.Next() {
 		var o outlineJSON
 		var deleted sql.NullInt64
-		if err := rows.Scan(&o.ID, &o.Cursor, &o.UpdatedAt, &deleted); err != nil {
+		if err := rows.Scan(&o.ID, &o.Role, &o.OwnerID, &o.OwnerName, &o.Cursor, &o.UpdatedAt, &deleted); err != nil {
 			return err
 		}
 		o.DeletedAt = nullInt64Ptr(deleted)
@@ -153,19 +195,19 @@ func (a *App) receiveUpload(r *http.Request, maxBytes int64, label string) (sha 
 	return sha, size, tmp, nil
 }
 
-func lockUserRow(ctx context.Context, tx pgx.Tx, userID string) error {
-	var id string
-	err := tx.QueryRow(ctx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", userID).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return httpErr(http.StatusUnauthorized, "authentication required")
-	}
-	return err
-}
-
 // Note: once a blob temp file is moved into the content-addressed store, a tx
 // commit error can still be ambiguous (e.g. client cancel after COMMIT reached
 // Postgres). Never delete the blob on that path; the hourly orphan sweep removes
 // truly unreferenced blobs safely.
+
+func (a *App) outlineUsedBytes(ctx context.Context, q store.Querier, ownerID string) (int64, error) {
+	var used int64
+	err := q.QueryRow(ctx, `SELECT
+		COALESCE((SELECT SUM(u.size) FROM outline_updates u JOIN outlines o ON o.id = u.outline_id WHERE o.owner_id = $1), 0) +
+		COALESCE((SELECT SUM(s.size) FROM snapshots s JOIN outlines o ON o.id = s.outline_id WHERE o.owner_id = $1), 0)`,
+		ownerID).Scan(&used)
+	return used, err
+}
 
 func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *authContext, outlineID, deviceID string, seq int64) error {
 	sha, size, tmp, err := a.receiveUpload(r, a.Config.MaxUpdateBytes, "update frame")
@@ -176,19 +218,33 @@ func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 	var result updateMeta
 	err = a.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
-		if err := lockUserRow(ctx, tx, actx.UserID); err != nil {
-			return err
-		}
 		now := time.Now().UnixMilli()
-		if _, err := tx.Exec(ctx, `INSERT INTO outlines (user_id, id, cursor, created_at, updated_at)
-			VALUES ($1, $2, 0, $3, $3) ON CONFLICT (user_id, id) DO NOTHING`,
-			actx.UserID, outlineID, now); err != nil {
-			return err
-		}
 		var cursor int64
 		var deletedAt sql.NullInt64
-		if err := tx.QueryRow(ctx, `SELECT cursor, deleted_at FROM outlines
-			WHERE user_id = $1 AND id = $2 FOR UPDATE`, actx.UserID, outlineID).Scan(&cursor, &deletedAt); err != nil {
+		err := tx.QueryRow(ctx, `SELECT cursor, deleted_at FROM outlines WHERE id = $1 FOR UPDATE`, outlineID).Scan(&cursor, &deletedAt)
+		if errors.Is(err, pgx.ErrNoRows) {
+			tag, insertErr := tx.Exec(ctx, `INSERT INTO outlines (id, owner_id, cursor, created_at, updated_at)
+				VALUES ($1, $2, 0, $3, $3) ON CONFLICT (id) DO NOTHING`, outlineID, actx.UserID, now)
+			if insertErr != nil {
+				return insertErr
+			}
+			if tag.RowsAffected() > 0 {
+				if _, err := tx.Exec(ctx, `INSERT INTO outline_members (outline_id, user_id, role, created_at)
+					VALUES ($1, $2, 'owner', $3) ON CONFLICT (outline_id, user_id) DO NOTHING`, outlineID, actx.UserID, now); err != nil {
+					return err
+				}
+				cursor = 0
+				deletedAt = sql.NullInt64{}
+			} else {
+				if err := tx.QueryRow(ctx, `SELECT cursor, deleted_at FROM outlines WHERE id = $1 FOR UPDATE`, outlineID).Scan(&cursor, &deletedAt); err != nil {
+					return err
+				}
+			}
+		} else if err != nil {
+			return err
+		}
+		access, err := a.requireOutlineAccess(ctx, tx, actx.UserID, outlineID, memberRoleEditor)
+		if err != nil {
 			return err
 		}
 		if deletedAt.Valid {
@@ -196,9 +252,9 @@ func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 		}
 		var exCursor, exSize int64
 		var exSHA string
-		err := tx.QueryRow(ctx, `SELECT cursor, sha256, size FROM outline_updates
-			WHERE user_id = $1 AND outline_id = $2 AND device_id = $3 AND client_seq = $4`,
-			actx.UserID, outlineID, deviceID, seq).Scan(&exCursor, &exSHA, &exSize)
+		err = tx.QueryRow(ctx, `SELECT cursor, sha256, size FROM outline_updates
+			WHERE outline_id = $1 AND device_id = $2 AND client_seq = $3`,
+			outlineID, deviceID, seq).Scan(&exCursor, &exSHA, &exSize)
 		if err == nil {
 			if exSHA != sha {
 				return httpErr(http.StatusConflict, "sequence conflict")
@@ -210,10 +266,8 @@ func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 			return err
 		}
 		if a.Config.QuotaBytes > 0 {
-			var used int64
-			if err := tx.QueryRow(ctx, `SELECT
-				COALESCE((SELECT SUM(size) FROM outline_updates WHERE user_id = $1), 0) +
-				COALESCE((SELECT SUM(size) FROM snapshots WHERE user_id = $1), 0)`, actx.UserID).Scan(&used); err != nil {
+			used, err := a.outlineUsedBytes(ctx, tx, access.OwnerID)
+			if err != nil {
 				return err
 			}
 			if used+size > a.Config.QuotaBytes {
@@ -222,13 +276,13 @@ func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 		}
 		newCursor := cursor + 1
 		if _, err := tx.Exec(ctx, `INSERT INTO outline_updates
-			(user_id, outline_id, cursor, device_id, client_seq, sha256, size, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			actx.UserID, outlineID, newCursor, deviceID, seq, sha, size, now); err != nil {
+			(outline_id, cursor, device_id, client_seq, sha256, size, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			outlineID, newCursor, deviceID, seq, sha, size, now); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE outlines SET cursor = $1, updated_at = $2
-			WHERE user_id = $3 AND id = $4`, newCursor, now, actx.UserID, outlineID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE outlines SET cursor = $1, updated_at = $2 WHERE id = $3`,
+			newCursor, now, outlineID); err != nil {
 			return err
 		}
 		if err := a.Blobs.CommitTemp(tmp, sha); err != nil {
@@ -240,7 +294,8 @@ func (a *App) handlePutUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 	if err != nil {
 		return err
 	}
-	a.waiters.notify(actx.UserID, outlineID)
+	a.waiters.notify(outlineID)
+	a.liveNotifyUpdate(outlineID, result.Cursor, actx.UserID)
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }
@@ -261,18 +316,12 @@ func (a *App) handleChanges(w http.ResponseWriter, r *http.Request, actx *authCo
 	if limit > 1000 {
 		limit = 1000
 	}
-	var latest int64
-	var deleted sql.NullInt64
-	err = a.Store.Pool.QueryRow(r.Context(), `SELECT cursor, deleted_at FROM outlines
-		WHERE user_id = $1 AND id = $2`, actx.UserID, outlineID).Scan(&latest, &deleted)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return httpErr(http.StatusNotFound, "outline not found")
-	}
-	if err != nil {
+	if _, err := a.requireOutlineAccess(r.Context(), a.Store.Pool, actx.UserID, outlineID, memberRoleViewer); err != nil {
 		return err
 	}
-	if deleted.Valid {
-		return httpErr(http.StatusGone, "outline deleted")
+	var latest int64
+	if err := a.Store.Pool.QueryRow(r.Context(), `SELECT cursor FROM outlines WHERE id = $1`, outlineID).Scan(&latest); err != nil {
+		return err
 	}
 	if since > latest {
 		return httpErr(http.StatusConflict, "cursor ahead of server")
@@ -281,7 +330,7 @@ func (a *App) handleChanges(w http.ResponseWriter, r *http.Request, actx *authCo
 	var sCursor, sSize int64
 	var sSHA string
 	err = a.Store.Pool.QueryRow(r.Context(), `SELECT cursor, sha256, size FROM snapshots
-		WHERE user_id = $1 AND outline_id = $2`, actx.UserID, outlineID).Scan(&sCursor, &sSHA, &sSize)
+		WHERE outline_id = $1`, outlineID).Scan(&sCursor, &sSHA, &sSize)
 	if err == nil {
 		snap = &snapshotMeta{Cursor: sCursor, SHA256: sSHA, Size: sSize}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
@@ -295,8 +344,8 @@ func (a *App) handleChanges(w http.ResponseWriter, r *http.Request, actx *authCo
 		outSnap = snap
 	}
 	rows, err := a.Store.Pool.Query(r.Context(), `SELECT cursor, sha256, size FROM outline_updates
-		WHERE user_id = $1 AND outline_id = $2 AND cursor > $3
-		ORDER BY cursor ASC LIMIT $4`, actx.UserID, outlineID, baseCursor, limit)
+		WHERE outline_id = $1 AND cursor > $2
+		ORDER BY cursor ASC LIMIT $3`, outlineID, baseCursor, limit)
 	if err != nil {
 		return err
 	}
@@ -350,10 +399,13 @@ func (a *App) serveBlob(w http.ResponseWriter, sha string, size int64, snapshotC
 }
 
 func (a *App) handleGetUpdate(w http.ResponseWriter, r *http.Request, actx *authContext, outlineID string, cursor int64) error {
+	if _, err := a.requireOutlineAccess(r.Context(), a.Store.Pool, actx.UserID, outlineID, memberRoleViewer); err != nil {
+		return err
+	}
 	var sha string
 	var size int64
 	err := a.Store.Pool.QueryRow(r.Context(), `SELECT sha256, size FROM outline_updates
-		WHERE user_id = $1 AND outline_id = $2 AND cursor = $3`, actx.UserID, outlineID, cursor).Scan(&sha, &size)
+		WHERE outline_id = $1 AND cursor = $2`, outlineID, cursor).Scan(&sha, &size)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpErr(http.StatusNotFound, "update not found")
 	}
@@ -364,10 +416,13 @@ func (a *App) handleGetUpdate(w http.ResponseWriter, r *http.Request, actx *auth
 }
 
 func (a *App) handleGetSnapshot(w http.ResponseWriter, r *http.Request, actx *authContext, outlineID string) error {
+	if _, err := a.requireOutlineAccess(r.Context(), a.Store.Pool, actx.UserID, outlineID, memberRoleViewer); err != nil {
+		return err
+	}
 	var sha string
 	var size, cursor int64
 	err := a.Store.Pool.QueryRow(r.Context(), `SELECT cursor, sha256, size FROM snapshots
-		WHERE user_id = $1 AND outline_id = $2`, actx.UserID, outlineID).Scan(&cursor, &sha, &size)
+		WHERE outline_id = $1`, outlineID).Scan(&cursor, &sha, &size)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpErr(http.StatusNotFound, "snapshot not found")
 	}
@@ -394,16 +449,16 @@ func (a *App) handlePutSnapshot(w http.ResponseWriter, r *http.Request, actx *au
 	var result snapshotMeta
 	err = a.Store.Tx(r.Context(), func(tx pgx.Tx) error {
 		ctx := r.Context()
-		if err := lockUserRow(ctx, tx, actx.UserID); err != nil {
-			return err
-		}
 		var cursor int64
 		var deletedAt sql.NullInt64
-		err := tx.QueryRow(ctx, `SELECT cursor, deleted_at FROM outlines
-			WHERE user_id = $1 AND id = $2 FOR UPDATE`, actx.UserID, outlineID).Scan(&cursor, &deletedAt)
+		err := tx.QueryRow(ctx, `SELECT cursor, deleted_at FROM outlines WHERE id = $1 FOR UPDATE`, outlineID).Scan(&cursor, &deletedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpErr(http.StatusNotFound, "outline not found")
 		}
+		if err != nil {
+			return err
+		}
+		access, err := a.requireOutlineAccess(ctx, tx, actx.UserID, outlineID, memberRoleEditor)
 		if err != nil {
 			return err
 		}
@@ -416,7 +471,7 @@ func (a *App) handlePutSnapshot(w http.ResponseWriter, r *http.Request, actx *au
 		var exCursor, exSize int64
 		var exSHA string
 		err = tx.QueryRow(ctx, `SELECT cursor, sha256, size FROM snapshots
-			WHERE user_id = $1 AND outline_id = $2`, actx.UserID, outlineID).Scan(&exCursor, &exSHA, &exSize)
+			WHERE outline_id = $1`, outlineID).Scan(&exCursor, &exSHA, &exSize)
 		if err == nil {
 			if exCursor >= coversCursor {
 				result = snapshotMeta{Cursor: exCursor, SHA256: exSHA, Size: exSize}
@@ -427,32 +482,29 @@ func (a *App) handlePutSnapshot(w http.ResponseWriter, r *http.Request, actx *au
 		}
 		now := time.Now().UnixMilli()
 		if _, err := tx.Exec(ctx, `DELETE FROM outline_updates
-			WHERE user_id = $1 AND outline_id = $2 AND cursor <= $3`, actx.UserID, outlineID, coversCursor); err != nil {
+			WHERE outline_id = $1 AND cursor <= $2`, outlineID, coversCursor); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO snapshots (user_id, outline_id, cursor, sha256, size, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (user_id, outline_id) DO UPDATE SET
+		if _, err := tx.Exec(ctx, `INSERT INTO snapshots (outline_id, cursor, sha256, size, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (outline_id) DO UPDATE SET
 				cursor = EXCLUDED.cursor,
 				sha256 = EXCLUDED.sha256,
 				size = EXCLUDED.size,
 				created_at = EXCLUDED.created_at`,
-			actx.UserID, outlineID, coversCursor, sha, size, now); err != nil {
+			outlineID, coversCursor, sha, size, now); err != nil {
 			return err
 		}
 		if a.Config.QuotaBytes > 0 {
-			var used int64
-			if err := tx.QueryRow(ctx, `SELECT
-				COALESCE((SELECT SUM(size) FROM outline_updates WHERE user_id = $1), 0) +
-				COALESCE((SELECT SUM(size) FROM snapshots WHERE user_id = $1), 0)`, actx.UserID).Scan(&used); err != nil {
+			used, err := a.outlineUsedBytes(ctx, tx, access.OwnerID)
+			if err != nil {
 				return err
 			}
 			if used > a.Config.QuotaBytes {
 				return httpErr(http.StatusRequestEntityTooLarge, "storage quota exceeded")
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE outlines SET updated_at = $1
-			WHERE user_id = $2 AND id = $3`, now, actx.UserID, outlineID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE outlines SET updated_at = $1 WHERE id = $2`, now, outlineID); err != nil {
 			return err
 		}
 		if err := a.Blobs.CommitTemp(tmp, sha); err != nil {
@@ -464,7 +516,8 @@ func (a *App) handlePutSnapshot(w http.ResponseWriter, r *http.Request, actx *au
 	if err != nil {
 		return err
 	}
-	a.waiters.notify(actx.UserID, outlineID)
+	a.waiters.notify(outlineID)
+	a.liveNotifyUpdate(outlineID, result.Cursor, actx.UserID)
 	writeJSON(w, http.StatusOK, result)
 	return nil
 }
@@ -476,15 +529,23 @@ func (a *App) handleDeleteOutline(w http.ResponseWriter, r *http.Request, actx *
 	}
 	var result deleteResult
 	err := a.Store.Tx(r.Context(), func(tx pgx.Tx) error {
+		var ownerID string
 		var deletedAt sql.NullInt64
-		err := tx.QueryRow(r.Context(), `SELECT deleted_at FROM outlines
-			WHERE user_id = $1 AND id = $2 FOR UPDATE`, actx.UserID, outlineID).Scan(&deletedAt)
+		err := tx.QueryRow(r.Context(), `SELECT owner_id, deleted_at FROM outlines
+			WHERE id = $1 FOR UPDATE`, outlineID).Scan(&ownerID, &deletedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			result = deleteResult{Deleted: false, DeletedAt: nil}
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		access, err := a.requireOutlineAccess(r.Context(), tx, actx.UserID, outlineID, memberRoleOwner)
+		if err != nil {
+			return err
+		}
+		if access.Role != memberRoleOwner {
+			return httpErr(http.StatusForbidden, "only the owner can delete this outline")
 		}
 		if deletedAt.Valid {
 			v := deletedAt.Int64
@@ -494,8 +555,7 @@ func (a *App) handleDeleteOutline(w http.ResponseWriter, r *http.Request, actx *
 		now := time.Now().UnixMilli()
 		if _, err := tx.Exec(r.Context(), `UPDATE outlines
 			SET deleted_at = $1, purge_after = $2, updated_at = $1
-			WHERE user_id = $3 AND id = $4`,
-			now, now+a.Config.TombstoneRetention().Milliseconds(), actx.UserID, outlineID); err != nil {
+			WHERE id = $3`, now, now+a.Config.TombstoneRetention().Milliseconds(), outlineID); err != nil {
 			return err
 		}
 		result = deleteResult{Deleted: true, DeletedAt: &now}
@@ -505,7 +565,10 @@ func (a *App) handleDeleteOutline(w http.ResponseWriter, r *http.Request, actx *
 		return err
 	}
 	if result.Deleted {
-		a.waiters.notify(actx.UserID, outlineID)
+		a.waiters.notify(outlineID)
+		if a.live != nil {
+			a.live.deleted(outlineID)
+		}
 	}
 	writeJSON(w, http.StatusOK, result)
 	return nil
@@ -524,8 +587,11 @@ func (a *App) handleWait(w http.ResponseWriter, r *http.Request, actx *authConte
 	if timeoutMS > 30000 {
 		timeoutMS = 30000
 	}
+	if _, err := a.outlineMembership(r.Context(), a.Store.Pool, actx.UserID, outlineID); err != nil {
+		return err
+	}
 	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
-	wake, unsubscribe := a.waiters.subscribe(actx.UserID, outlineID)
+	wake, unsubscribe := a.waiters.subscribe(outlineID)
 	defer unsubscribe()
 	type waitResult struct {
 		Cursor    int64  `json:"cursor"`
@@ -535,13 +601,15 @@ func (a *App) handleWait(w http.ResponseWriter, r *http.Request, actx *authConte
 	for {
 		var cursor int64
 		var deletedAt sql.NullInt64
-		err := a.Store.Pool.QueryRow(r.Context(), `SELECT cursor, deleted_at FROM outlines
-			WHERE user_id = $1 AND id = $2`, actx.UserID, outlineID).Scan(&cursor, &deletedAt)
+		var memberRole sql.NullString
+		err := a.Store.Pool.QueryRow(r.Context(), `SELECT o.cursor, o.deleted_at, m.role
+			FROM outlines o LEFT JOIN outline_members m ON m.outline_id = o.id AND m.user_id = $2
+			WHERE o.id = $1`, outlineID, actx.UserID).Scan(&cursor, &deletedAt, &memberRole)
 		if r.Context().Err() != nil {
 			w.WriteHeader(http.StatusNoContent)
 			return nil
 		}
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !memberRole.Valid) {
 			return httpErr(http.StatusNotFound, "outline not found")
 		}
 		if err != nil {

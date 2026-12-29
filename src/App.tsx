@@ -30,7 +30,9 @@ import {
 } from "./persistence";
 import type {
   OpenedOutline,
+  OutlineIndexEntry,
   OutlineIndexFile,
+  OutlineRole,
   OutlineStorage,
   SessionOptions,
   SaveStatus,
@@ -82,7 +84,9 @@ import {
 } from "./sync/crypto";
 import type { SyncEncryptionMeta } from "./sync/crypto";
 import { buildSyncApi } from "./sync/endpoint";
+import { LiveSession } from "./sync/live";
 import { normalizeSyncUrl } from "./sync/transport";
+import type { SyncApi } from "./sync/transport";
 import {
   webStorage,
   acquireOutlineLock,
@@ -97,6 +101,7 @@ import { Icon } from "./ui/Icon";
 import { OutlineView } from "./ui/OutlineView";
 import type { OutlineRevealTarget } from "./ui/OutlineView";
 import { Settings } from "./ui/Settings";
+import { ShareDialog } from "./ui/ShareDialog";
 import { ShortcutHelp } from "./ui/ShortcutHelp";
 import { Sidebar } from "./ui/Sidebar";
 import { Toasts } from "./ui/Toasts";
@@ -110,6 +115,14 @@ interface LocalRemoveOptions {
   commitActive?: boolean;
   hidden?: string[];
   addOutlines?: OutlineIndexFile["outlines"];
+  metadata?: Array<Pick<OutlineIndexEntry, "id" | "role" | "ownerId" | "ownerName">>;
+}
+
+interface ShareDialogState {
+  outlineId: string;
+  role: OutlineRole;
+  api: SyncApi;
+  encryptionEnabled: boolean;
 }
 
 function systemTheme(): Theme {
@@ -160,6 +173,8 @@ export default function App() {
   const [encryptionUnlocked, setEncryptionUnlocked] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [shareDialog, setShareDialog] = useState<ShareDialogState | null>(null);
+  const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [allSearchOpen, setAllSearchOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -225,6 +240,7 @@ export default function App() {
   const webLockRef = useRef<{ id: string; lease: OutlineLease } | null>(null);
   const syncKeyRef = useRef<Uint8Array | null>(null);
   const engineRef = useRef<OutlineSyncEngine | null>(null);
+  const liveRef = useRef<LiveSession | null>(null);
   const backgroundSyncRef = useRef<BackgroundSync | null>(null);
   const openingIdRef = useRef<string | null>(null);
   const syncGenerationRef = useRef(0);
@@ -324,6 +340,9 @@ export default function App() {
     syncGenerationRef.current += 1;
     engineRef.current?.dispose();
     engineRef.current = null;
+    liveRef.current?.stop();
+    liveRef.current = null;
+    setLiveSession(null);
   }, []);
 
   const writeIndexNow = useCallback(
@@ -439,6 +458,8 @@ export default function App() {
       });
       return;
     }
+    const entry = indexRef.current?.outlines.find((item) => item.id === current.id);
+    const role: OutlineRole = entry?.role ?? "owner";
     const engine = new OutlineSyncEngine({
       outlineId: current.id,
       deviceId: currentSettings.deviceId,
@@ -449,6 +470,8 @@ export default function App() {
       waitTimeoutMs: 12_000,
       onConflictMerge: reportMergeConflict,
       onRemoteDelete: () => handleRemoteDeleteRef.current([current.id]),
+      readOnly: role === "viewer",
+      remoteRequired: role !== "owner",
       onStatus: (next) => {
         if (generation === syncGenerationRef.current) setSyncStatus(next);
       },
@@ -472,9 +495,53 @@ export default function App() {
       engine.dispose();
       return;
     }
+    const live = new LiveSession({
+      baseUrl: currentSettings.syncUrl,
+      outlineId: current.id,
+      api,
+      onUpdate: () => {
+        void engine.pull();
+      },
+      onDeleted: () => handleRemoteDeleteRef.current([current.id]),
+      onRevoked: () => handleRemoteDeleteRef.current([current.id]),
+      allowNotFound: role === "owner",
+      onRole: (nextRole) => {
+        const idx = indexRef.current;
+        if (!idx) return;
+        const target = idx.outlines.find((item) => item.id === current.id);
+        if (!target || target.role === nextRole) return;
+        writeIndexSoon({
+          ...idx,
+          outlines: idx.outlines.map((item) =>
+            item.id === current.id ? { ...item, role: nextRole } : item,
+          ),
+        });
+      },
+    });
+    liveRef.current = live;
+    setLiveSession(live);
+    live.start();
     void engine.syncNow();
     void backgroundSyncRef.current?.syncAllNow();
-  }, [hasSyncAuth, reportMergeConflict, stopSync]);
+  }, [hasSyncAuth, reportMergeConflict, stopSync, writeIndexSoon]);
+
+  const activeEntry = session ? index?.outlines.find((o) => o.id === session.id) : undefined;
+  const activeRole: OutlineRole = activeEntry?.role ?? "owner";
+  const activeReadOnly = activeRole === "viewer";
+  const roleSessionRef = useRef<{ id: string | null; role: OutlineRole }>({
+    id: null,
+    role: "owner",
+  });
+  useEffect(() => {
+    const id = session?.id ?? null;
+    if (roleSessionRef.current.id !== id) {
+      roleSessionRef.current = { id, role: activeRole };
+      return;
+    }
+    if (roleSessionRef.current.role === activeRole) return;
+    roleSessionRef.current = { id, role: activeRole };
+    if (id) void refreshSync();
+  }, [activeRole, refreshSync, session?.id]);
 
   const discoverOutlines = useCallback(async () => {
     const currentSettings = settingsRef.current;
@@ -496,30 +563,79 @@ export default function App() {
       const remote = await api.listOutlines();
       const latest = indexRef.current;
       if (!latest) return;
-      const activeIds = new Set(remote.filter((o) => o.deletedAt === null).map((o) => o.id));
+      const remoteById = new Map(remote.map((o) => [o.id, o]));
+      const activeRemote = remote.filter((o) => o.deletedAt === null);
       const deletedIds = new Set(remote.filter((o) => o.deletedAt !== null).map((o) => o.id));
       const known = new Set(latest.outlines.map((o) => o.id));
-      const toRemove = latest.outlines.filter((o) => deletedIds.has(o.id)).map((o) => o.id);
+      const removeIds = new Set<string>();
+      for (const outline of latest.outlines) {
+        if (deletedIds.has(outline.id)) removeIds.add(outline.id);
+        else if (outline.role && outline.role !== "owner" && !remoteById.has(outline.id)) {
+          removeIds.add(outline.id);
+        }
+      }
+      const toRemove = [...removeIds];
       const currentHidden = latest.hiddenRemoteIds ?? [];
       const succeeded = idx.hiddenRemoteIds?.filter((id) => !hidden.has(id)) ?? [];
       const remainingHidden = currentHidden.filter(
         (id) => !succeeded.includes(id) && !deletedIds.has(id),
       );
-      const added = [...activeIds].filter(
-        (id) => !known.has(id) && !remainingHidden.includes(id) && !deletedIds.has(id),
-      );
+      const addedOutlines = activeRemote
+        .filter((o) => !known.has(o.id) && !remainingHidden.includes(o.id))
+        .map((o) => ({
+          id: o.id,
+          title: "Synced outline",
+          updatedAt: o.updatedAt || Date.now(),
+          role: o.role,
+          ownerId: o.ownerId,
+          ownerName: o.ownerName,
+        }));
+      const metadata: LocalRemoveOptions["metadata"] = [];
+      for (const outline of latest.outlines) {
+        if (removeIds.has(outline.id)) continue;
+        const remoteOutline = remoteById.get(outline.id);
+        if (!remoteOutline || remoteOutline.deletedAt !== null) continue;
+        if (
+          outline.role !== remoteOutline.role ||
+          outline.ownerId !== remoteOutline.ownerId ||
+          outline.ownerName !== remoteOutline.ownerName
+        ) {
+          metadata.push({
+            id: outline.id,
+            role: remoteOutline.role,
+            ownerId: remoteOutline.ownerId,
+            ownerName: remoteOutline.ownerName,
+          });
+        }
+      }
       const hiddenChanged = remainingHidden.length !== currentHidden.length;
-      if (toRemove.length === 0 && added.length === 0 && !hiddenChanged) return;
+      if (
+        toRemove.length === 0 &&
+        addedOutlines.length === 0 &&
+        !hiddenChanged &&
+        metadata.length === 0
+      ) {
+        return;
+      }
       await removeOutlinesLocallyRef.current(toRemove, {
         commitActive: false,
         hidden: remainingHidden,
-        addOutlines: added.map((id) => ({ id, title: "Synced outline", updatedAt: Date.now() })),
+        addOutlines: addedOutlines,
+        metadata,
       });
-      if (added.length > 0) void backgroundSyncRef.current?.syncAllNow();
+      if (addedOutlines.length > 0) void backgroundSyncRef.current?.syncAllNow();
     } catch (e) {
       pushToast(`Sync: ${e instanceof Error ? e.message : String(e)}`);
     }
   }, [hasSyncAuth, pushToast]);
+
+  useEffect(() => {
+    if (!isTauri && webAuth !== "authenticated") return;
+    const timer = window.setInterval(() => {
+      void discoverOutlines();
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [discoverOutlines, webAuth]);
 
   const activateEncryptionKey = useCallback(
     async (key: Uint8Array) => {
@@ -602,6 +718,7 @@ export default function App() {
 
   const activate = useCallback(
     (opened: OpenedOutline, idx: OutlineIndexFile) => {
+      setShareDialog(null);
       titleUnsubRef.current?.();
       activateSessionState(opened, idx, { sessionRef, indexRef }, { setIndex, setSession, setTitle });
       const currentId = opened.session.id;
@@ -657,6 +774,9 @@ export default function App() {
       const idx = indexRef.current;
       if (!idx) return;
       const removeSet = new Set(ids);
+      setShareDialog((dialog) =>
+        dialog && removeSet.has(dialog.outlineId) ? null : dialog,
+      );
       const storage = storageRef.current;
       const active = sessionRef.current;
       const activeDeleted = active !== null && removeSet.has(active.id);
@@ -674,6 +794,10 @@ export default function App() {
         const outlines = latest.outlines.filter((o) => !removeSet.has(o.id));
         for (const entry of opts.addOutlines ?? []) {
           if (!outlines.some((o) => o.id === entry.id)) outlines.push(entry);
+        }
+        for (const meta of opts.metadata ?? []) {
+          const i = outlines.findIndex((o) => o.id === meta.id);
+          if (i >= 0) outlines[i] = { ...outlines[i]!, ...meta };
         }
         const hidden = opts.hidden
           ? [...new Set(opts.hidden)]
@@ -695,7 +819,7 @@ export default function App() {
           const created = await createOutline(nid, ntitle, storage, sessionOptions);
           next = {
             ...next,
-            outlines: [{ id: nid, title: ntitle, updatedAt: Date.now() }],
+            outlines: [{ id: nid, title: ntitle, updatedAt: Date.now(), role: "owner" }],
             lastOpenedId: nid,
           };
           writeIndexSoon(next);
@@ -786,6 +910,7 @@ export default function App() {
       setStorageError(null);
       setSettingsOpen(false);
       setHelpOpen(false);
+      setShareDialog(null);
       setAllSearchOpen(false);
       setHistoryOpen(false);
       setPendingReveal(null);
@@ -863,7 +988,7 @@ export default function App() {
           const created = await createOutline(id, outlineTitle, storage, sessionOptions);
           idx = {
             version: 1,
-            outlines: [{ id, title: outlineTitle, updatedAt: Date.now() }],
+            outlines: [{ id, title: outlineTitle, updatedAt: Date.now(), role: "owner" }],
             lastOpenedId: id,
           };
           await writeIndex(storage, idx);
@@ -1202,7 +1327,10 @@ export default function App() {
       const latest = indexRef.current ?? idx;
       const next: OutlineIndexFile = {
         ...latest,
-        outlines: [...latest.outlines, { id, title: outlineTitle, updatedAt: Date.now() }],
+        outlines: [
+          ...latest.outlines,
+          { id, title: outlineTitle, updatedAt: Date.now(), role: "owner" },
+        ],
         lastOpenedId: id,
       };
       writeIndexSoon(next);
@@ -1216,8 +1344,30 @@ export default function App() {
     async (id: string) => {
       const idx = indexRef.current;
       if (!idx) return;
+      const entry = idx.outlines.find((o) => o.id === id);
       const currentSettings = settingsRef.current;
       const canSync = Boolean(currentSettings?.syncUrl && hasSyncAuth());
+      if (entry?.role && entry.role !== "owner") {
+        if (!canSync) {
+          pushToast("Connect to sync before leaving a shared outline");
+          return;
+        }
+        let api;
+        try {
+          api = buildSyncApi(currentSettings!, tokenRef.current ?? "", syncKeyRef.current);
+        } catch (e) {
+          pushToast(`Leave failed: ${e instanceof Error ? e.message : String(e)}`);
+          return;
+        }
+        try {
+          await api.removeMember(id, "me");
+        } catch (e) {
+          pushToast(`Leave failed: ${e instanceof Error ? e.message : String(e)}`);
+          return;
+        }
+        await removeOutlinesLocally([id], { commitActive: true });
+        return;
+      }
       const hidden = idx.hiddenRemoteIds ?? [];
       await removeOutlinesLocally([id], {
         commitActive: true,
@@ -1244,12 +1394,16 @@ export default function App() {
         // Kept in hiddenRemoteIds; discovery retries the remote delete.
       }
     },
-    [hasSyncAuth, removeOutlinesLocally, writeIndexSoon],
+    [hasSyncAuth, pushToast, removeOutlinesLocally, writeIndexSoon],
   );
 
   const deleteEverywhere = useCallback(async (): Promise<string> => {
     const current = sessionRef.current;
     if (!current) throw new Error("no outline is open");
+    const entry = indexRef.current?.outlines.find((o) => o.id === current.id);
+    if (entry?.role && entry.role !== "owner") {
+      throw new Error("only the owner can delete this outline");
+    }
     const currentSettings = settingsRef.current;
     if (!currentSettings?.syncUrl || !hasSyncAuth()) throw new Error("sync is not configured");
     const api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
@@ -1267,9 +1421,36 @@ export default function App() {
   const rename = useCallback((value: string) => {
     const current = sessionRef.current;
     if (!current) return;
+    const entry = indexRef.current?.outlines.find((o) => o.id === current.id);
+    if (entry?.role === "viewer") return;
     current.store.setTitle(value);
     setTitle(value);
   }, []);
+
+  const openShare = useCallback(async () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const currentSettings = settingsRef.current;
+    if (!currentSettings?.syncUrl || !hasSyncAuth()) {
+      pushToast("Connect to sync before sharing an outline");
+      return;
+    }
+    let api: SyncApi;
+    try {
+      api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
+    } catch (e) {
+      pushToast(`Share failed: ${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+    await engineRef.current?.syncNow();
+    const role = indexRef.current?.outlines.find((o) => o.id === current.id)?.role ?? "owner";
+    setShareDialog({
+      outlineId: current.id,
+      role,
+      api,
+      encryptionEnabled: Boolean(currentSettings.encryption),
+    });
+  }, [hasSyncAuth, pushToast]);
 
   const applySyncSettings = useCallback(
     async (url: string, tokenInput: string) => {
@@ -1880,7 +2061,10 @@ export default function App() {
         const latest = indexRef.current ?? emptyIndex();
         const next: OutlineIndexFile = {
           ...latest,
-          outlines: [...latest.outlines, { id, title: outlineTitle, updatedAt: Date.now() }],
+          outlines: [
+            ...latest.outlines,
+            { id, title: outlineTitle, updatedAt: Date.now(), role: "owner" },
+          ],
           lastOpenedId: id,
         };
         writeIndexSoon(next);
@@ -2097,6 +2281,22 @@ export default function App() {
         />
       )}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
+      {shareDialog && (
+        <ShareDialog
+          api={shareDialog.api}
+          outlineId={shareDialog.outlineId}
+          outlineTitle={title}
+          role={
+            index?.outlines.find((o) => o.id === shareDialog.outlineId)?.role ??
+            shareDialog.role
+          }
+          encryptionEnabled={shareDialog.encryptionEnabled}
+          onClose={() => setShareDialog(null)}
+          onLeft={async () => {
+            await removeOutlinesLocally([shareDialog.outlineId], { commitActive: true });
+          }}
+        />
+      )}
       <Toasts toasts={toasts} onDismiss={dismissToast} />
     </>
   );
@@ -2129,6 +2329,9 @@ export default function App() {
         onToggleTheme={toggleTheme}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenHelp={() => setHelpOpen(true)}
+        onShare={() => void openShare()}
+        readOnly={activeReadOnly}
+        live={liveSession}
         commitRef={commitRef}
         focusRef={focusRef}
         pendingReveal={pendingReveal}
@@ -2158,11 +2361,12 @@ export default function App() {
           <>
             <header className="topbar">
               <div className="topbar-title">
-                <input
-                  className="title-input"
-                  aria-label="Outline title"
-                  value={title}
-                  spellCheck={false}
+                  <input
+                    className="title-input"
+                    aria-label="Outline title"
+                    value={title}
+                    readOnly={activeReadOnly}
+                    spellCheck={false}
                   onChange={(e) => rename(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") {
@@ -2195,6 +2399,15 @@ export default function App() {
                 >
                   <Icon name="history" />
                   History
+                </button>
+                <button
+                  type="button"
+                  className="topbar-button"
+                  aria-label="Share outline"
+                  onClick={() => void openShare()}
+                >
+                  <Icon name="users" />
+                  Share
                 </button>
                 <span className="select-field">
                   <select
@@ -2295,6 +2508,8 @@ export default function App() {
               onFlushSave={flushLocal}
               onReminder={handleReminder}
               onRemoteMergeConflict={reportMergeConflict}
+              readOnly={activeReadOnly}
+              live={liveSession}
             />
           </>
         ) : (

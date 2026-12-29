@@ -75,10 +75,15 @@ export async function readTextFile(path: string): Promise<string> {
   return invoke<string>("read_text_file", { path });
 }
 
+export type OutlineRole = "owner" | "editor" | "viewer";
+
 export interface OutlineIndexEntry {
   id: string;
   title: string;
   updatedAt: number;
+  role?: OutlineRole;
+  ownerId?: string;
+  ownerName?: string;
 }
 
 export interface OutlineIndexFile {
@@ -107,11 +112,18 @@ export async function readIndex(storage: OutlineStorage): Promise<OutlineIndexFi
           typeof (item as OutlineIndexEntry).id === "string" &&
           typeof (item as OutlineIndexEntry).title === "string"
         ) {
-          outlines.push({
-            id: (item as OutlineIndexEntry).id,
-            title: (item as OutlineIndexEntry).title,
-            updatedAt: typeof (item as OutlineIndexEntry).updatedAt === "number" ? (item as OutlineIndexEntry).updatedAt : 0,
-          });
+          const raw = item as OutlineIndexEntry;
+          const entry: OutlineIndexEntry = {
+            id: raw.id,
+            title: raw.title,
+            updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : 0,
+          };
+          if (raw.role === "owner" || raw.role === "editor" || raw.role === "viewer") {
+            entry.role = raw.role;
+          }
+          if (typeof raw.ownerId === "string") entry.ownerId = raw.ownerId;
+          if (typeof raw.ownerName === "string") entry.ownerName = raw.ownerName;
+          outlines.push(entry);
         }
       }
     }

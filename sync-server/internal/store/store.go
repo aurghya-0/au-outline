@@ -155,6 +155,64 @@ ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip TEXT;`,
 		SQL: `
 ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';`,
 	},
+	{
+		Version: 4,
+		SQL: `
+ALTER TABLE outline_updates RENAME TO outline_updates_v3;
+ALTER TABLE snapshots RENAME TO snapshots_v3;
+ALTER TABLE outlines RENAME TO outlines_v3;
+CREATE TABLE outlines (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cursor BIGINT NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  deleted_at BIGINT,
+  purge_after BIGINT
+);
+CREATE INDEX outlines_updated_idx ON outlines (updated_at DESC, id ASC);
+CREATE INDEX outlines_owner_idx ON outlines (owner_id);
+CREATE TABLE outline_members (
+  outline_id TEXT NOT NULL REFERENCES outlines(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (outline_id, user_id)
+);
+CREATE INDEX outline_members_user_idx ON outline_members (user_id, outline_id);
+CREATE TABLE outline_updates (
+  outline_id TEXT NOT NULL REFERENCES outlines(id) ON DELETE CASCADE,
+  cursor BIGINT NOT NULL,
+  device_id TEXT NOT NULL,
+  client_seq BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (outline_id, cursor),
+  UNIQUE (outline_id, device_id, client_seq)
+);
+CREATE TABLE snapshots (
+  outline_id TEXT PRIMARY KEY REFERENCES outlines(id) ON DELETE CASCADE,
+  cursor BIGINT NOT NULL,
+  sha256 TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+INSERT INTO outlines (id, owner_id, cursor, created_at, updated_at, deleted_at, purge_after)
+SELECT DISTINCT ON (id) id, user_id, cursor, created_at, updated_at, deleted_at, purge_after
+FROM outlines_v3 ORDER BY id, created_at ASC, user_id ASC;
+INSERT INTO outline_members (outline_id, user_id, role, created_at)
+SELECT id, owner_id, 'owner', created_at FROM outlines;
+INSERT INTO outline_updates (outline_id, cursor, device_id, client_seq, sha256, size, created_at)
+SELECT u.outline_id, u.cursor, u.device_id, u.client_seq, u.sha256, u.size, u.created_at
+FROM outline_updates_v3 u JOIN outlines o ON o.id = u.outline_id AND o.owner_id = u.user_id;
+INSERT INTO snapshots (outline_id, cursor, sha256, size, created_at)
+SELECT s.outline_id, s.cursor, s.sha256, s.size, s.created_at
+FROM snapshots_v3 s JOIN outlines o ON o.id = s.outline_id AND o.owner_id = s.user_id;
+DROP TABLE outline_updates_v3;
+DROP TABLE snapshots_v3;
+DROP TABLE outlines_v3;`,
+	},
 }
 
 const migrationLock = 8675309

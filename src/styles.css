@@ -2,8 +2,23 @@
   --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-prose: "Sitka Text", Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
   --font-mono: "Cascadia Mono", Consolas, "SFMono-Regular", Menlo, monospace;
+  --presence-0: #2563eb;
+  --presence-1: #d92d20;
+  --presence-2: #0d9488;
+  --presence-3: #b45309;
+  --presence-4: #7c3aed;
+  --presence-5: #c026d3;
   --rule: var(--border);
   color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --presence-0: #60a5fa;
+  --presence-1: #f87171;
+  --presence-2: #2dd4bf;
+  --presence-3: #fbbf24;
+  --presence-4: #c084fc;
+  --presence-5: #f472b6;
 }
 
 :root[data-font="sans"] {
@@ -944,10 +959,15 @@ body {
 }
 
 .row-text-body {
+  position: relative;
   flex: 1;
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.row-edit {
+  position: relative;
 }
 
 .row-text-body:empty::before {
@@ -4672,5 +4692,287 @@ kbd {
 
   .admin-users-table {
     min-width: 720px;
+  }
+}
+
+/* ---- multiplayer presence and sharing ---------------------------------- */
+
+.remote-cursor-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.remote-caret-rect {
+  position: absolute;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--peer-color);
+}
+
+.remote-selection-rect {
+  position: absolute;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--peer-color) 24%, transparent);
+}
+
+.remote-editor-layer {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  margin: 0;
+  border: 0;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+
+.remote-mirror-line {
+  position: absolute;
+  inset: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.remote-caret-inline {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: -1px;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: var(--peer-color);
+}
+
+.remote-selection-inline {
+  color: transparent;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--peer-color) 24%, transparent);
+}
+
+.row-peer-badges {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  margin-left: 4px;
+}
+
+.row-peer-badge {
+  max-width: 74px;
+  padding: 0 4px;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: 0.03em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--peer-color);
+  background: color-mix(in srgb, var(--peer-color) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--peer-color) 45%, transparent);
+  border-radius: 2px;
+}
+
+.readonly-banner {
+  margin: 6px 12px 0;
+  padding: 5px 9px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-muted);
+  border-left: 2px solid var(--border-strong);
+}
+
+.status-chip:disabled,
+.task-checkbox[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.outline-open {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+
+.outline-title-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.outline-shared-badge {
+  flex: none;
+  padding: 0 3px;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.share-modal {
+  width: min(540px, 92vw);
+}
+
+.share-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+.share-input,
+.share-add select,
+.share-member select {
+  min-height: 34px;
+  padding: 0 8px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.share-input {
+  flex: 1;
+  min-width: 150px;
+}
+
+.share-input:focus-visible,
+.share-add select:focus-visible,
+.share-member select:focus-visible,
+.share-add button:focus-visible,
+.share-remove:focus-visible,
+.share-leave:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.share-add button,
+.share-remove,
+.share-leave {
+  min-height: 34px;
+  padding: 0 10px;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.share-add button.primary {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.share-add button:disabled,
+.share-remove:disabled,
+.share-leave:disabled,
+.share-input:disabled,
+.share-add select:disabled,
+.share-member select:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.share-note {
+  margin: 10px 0;
+  padding: 7px 9px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg);
+  background: var(--accent-wash);
+  border-left: 2px solid var(--accent);
+}
+
+.share-error {
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--accent-strong);
+}
+
+.share-members-wrap {
+  max-height: 280px;
+  margin: 8px 0 14px;
+  overflow: auto;
+}
+
+.share-members {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.share-member-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.share-member-role {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.share-modal .modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.share-modal .share-leave {
+  margin-right: auto;
+}
+
+@media (max-width: 640px) {
+  .row-peer-badges {
+    order: 2;
+    height: 28px;
+    margin-left: 2px;
+  }
+
+  .share-add {
+    flex-direction: column;
+  }
+
+  .share-add .share-input,
+  .share-add select,
+  .share-add button {
+    width: 100%;
+  }
+
+  .share-member {
+    flex-wrap: wrap;
   }
 }

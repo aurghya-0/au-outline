@@ -3,6 +3,7 @@ import type { MutableRefObject, ReactNode } from "react";
 import type { OpenedOutline, OutlineIndexFile } from "../persistence";
 import type { ScheduledReminder } from "../remindersScheduler";
 import type { Theme, ThemePalette } from "../settings";
+import type { LiveSession } from "../sync/live";
 import { Icon } from "./Icon";
 import { OutlineView } from "./OutlineView";
 import type { OutlineRevealTarget } from "./OutlineView";
@@ -36,6 +37,9 @@ interface WebShellProps {
   onToggleTheme: () => void | Promise<void>;
   onOpenSettings: () => void;
   onOpenHelp: () => void;
+  onShare?: () => void;
+  readOnly?: boolean;
+  live?: LiveSession | null;
   commitRef: MutableRefObject<(() => void) | null>;
   focusRef: MutableRefObject<(() => void) | null>;
   pendingReveal: OutlineRevealTarget | null;
@@ -72,6 +76,9 @@ export function WebShell({
   onToggleTheme,
   onOpenSettings,
   onOpenHelp,
+  onShare,
+  readOnly = false,
+  live = null,
   commitRef,
   focusRef,
   pendingReveal,
@@ -164,6 +171,7 @@ export function WebShell({
               className="title-input web-title-input"
               aria-label="Outline title"
               value={title}
+              readOnly={readOnly}
               spellCheck={false}
               onChange={(event) => onRename(event.target.value)}
               onKeyDown={(event) => {
@@ -275,6 +283,17 @@ export function WebShell({
           <Icon name="sync" />
           <span>Sync now</span>
         </button>
+        {onShare && (
+          <button
+            type="button"
+            className="web-action"
+            aria-label="Share outline"
+            onClick={onShare}
+          >
+            <Icon name="users" />
+            <span>Share</span>
+          </button>
+        )}
         <button
           type="button"
           className="web-action web-desktop-only"
@@ -299,6 +318,18 @@ export function WebShell({
           </button>
           {moreOpen && (
             <div className="web-more-menu" aria-label="More actions">
+              {onShare && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    onShare();
+                  }}
+                >
+                  <Icon name="users" size={15} />
+                  <span>Share</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -412,6 +443,8 @@ export function WebShell({
                 onFlushSave={onFlushSave}
                 onReminder={onReminder}
                 onRemoteMergeConflict={onRemoteMergeConflict}
+                readOnly={readOnly}
+                live={live}
               />
             </>
           ) : (

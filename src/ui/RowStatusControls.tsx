@@ -6,10 +6,11 @@ import type { OutlineStore } from "../store/outlineStore";
 interface RowStatusControlsProps {
   store: OutlineStore;
   id: NodeId;
+  readOnly?: boolean;
 }
 
 /** Two independent click cycles: progress (TODO→DOING→DONE→unset) and horizon (NOW→LATER→unset). */
-export function RowStatusControls({ store, id }: RowStatusControlsProps) {
+export function RowStatusControls({ store, id, readOnly = false }: RowStatusControlsProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const progress = useSyncExternalStore(subscribe, () => store.progressOf(id));
   const horizon = useSyncExternalStore(subscribe, () => store.horizonOf(id));
@@ -27,6 +28,7 @@ export function RowStatusControls({ store, id }: RowStatusControlsProps) {
         className={`status-chip progress-${progress ?? "unset"}`}
         data-testid="progress-chip"
         data-status={progress ?? "none"}
+        disabled={readOnly}
         aria-label={`Progress: ${progress ?? "unset"}. Click for ${nextProgress}`}
         title={`Progress: ${progress ?? "unset"} → ${nextProgress}`}
         onMouseDown={(e) => {
@@ -45,6 +47,7 @@ export function RowStatusControls({ store, id }: RowStatusControlsProps) {
         className={`status-chip horizon-${horizon ?? "unset"}`}
         data-testid="horizon-chip"
         data-status={horizon ?? "none"}
+        disabled={readOnly}
         aria-label={`Horizon: ${horizon ?? "unset"}. Click for ${nextHorizon}`}
         title={`Horizon: ${horizon ?? "unset"} → ${nextHorizon}`}
         onMouseDown={(e) => {

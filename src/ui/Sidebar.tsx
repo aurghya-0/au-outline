@@ -37,7 +37,9 @@ export function Sidebar({ index, currentId, onNew, onSelect, onDelete, palette, 
         ) : (
           <nav aria-label="Outline list">
             <ul className="outline-list">
-              {outlines.map((o, i) => (
+              {outlines.map((o, i) => {
+                const shared = o.role !== undefined && o.role !== "owner";
+                return (
                 <li key={o.id} className={o.id === currentId ? "outline-item selected" : "outline-item"}>
                   <span className="outline-index" aria-hidden="true">
                     {String(i + 1).padStart(2, "0")}
@@ -50,34 +52,44 @@ export function Sidebar({ index, currentId, onNew, onSelect, onDelete, palette, 
                       void onSelect(o.id);
                     }}
                     aria-current={o.id === currentId ? "true" : undefined}
-                    title={o.title || "Untitled"}
+                    title={
+                      shared && o.ownerName
+                        ? `${o.title || "Untitled"} — shared by ${o.ownerName}`
+                        : o.title || "Untitled"
+                    }
                   >
-                    {o.title || "Untitled"}
+                    <span className="outline-title-text">{o.title || "Untitled"}</span>
+                    {shared && (
+                      <span className="outline-shared-badge">
+                        {o.role === "viewer" ? "View" : "Shared"}
+                      </span>
+                    )}
                   </button>
                   {confirmId === o.id ? (
                     <button
                       type="button"
                       className="outline-delete confirm"
-                      aria-label={`Confirm delete ${o.title || "outline"}`}
+                      aria-label={`${shared ? "Confirm leave" : "Confirm delete"} ${o.title || "outline"}`}
                       onClick={() => {
                         setConfirmId(null);
                         void onDelete(o.id);
                       }}
                     >
-                      Delete?
+                      {shared ? "Leave?" : "Delete?"}
                     </button>
                   ) : (
                     <button
                       type="button"
                       className="outline-delete"
-                      aria-label={`Delete ${o.title || "outline"}`}
+                      aria-label={`${shared ? "Leave" : "Delete"} ${o.title || "outline"}`}
                       onClick={() => setConfirmId(o.id)}
                     >
                       <Icon name="close" size={13} />
                     </button>
                   )}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </nav>
         )}

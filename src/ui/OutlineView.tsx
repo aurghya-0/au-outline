@@ -23,9 +23,11 @@ import { nodeHash, outlineHash, parseRoute } from "../routing";
 import { OutlineSearch } from "../search/search";
 import type { SearchHit } from "../search/search";
 import type { OutlineStore } from "../store/outlineStore";
+import type { LivePeer, LiveSession } from "../sync/live";
 import { Icon } from "./Icon";
 import { KanbanView } from "./KanbanView";
 import { NodePageHeader } from "./NodePageHeader";
+import { RemoteCursorOverlay, peerBadgeStyle } from "./RemoteCursors";
 import { RichText } from "./RichText";
 import type { MirrorTarget, RichTokenClick } from "./RichText";
 import { RowEditor } from "./RowEditor";
@@ -63,7 +65,11 @@ interface OutlineViewProps {
   onFlushSave: () => void;
   onReminder?: (reminder: ScheduledReminder) => void;
   onRemoteMergeConflict?: () => void | Promise<void>;
+  readOnly?: boolean;
+  live?: LiveSession | null;
 }
+
+const EMPTY_PEERS: LivePeer[] = [];
 
 type DropPosition = "before" | "after" | "inside";
 
@@ -96,6 +102,8 @@ function RowText({
   onTagClick,
   onToggleCheckbox,
   resolveMirror,
+  readOnly,
+  remotePeers,
 }: {
   store: OutlineStore;
   id: NodeId;
@@ -105,6 +113,8 @@ function RowText({
   onTagClick: (tag: string) => void;
   onToggleCheckbox: (id: NodeId) => void;
   resolveMirror: (id: NodeId) => MirrorTarget | null;
+  readOnly: boolean;
+  remotePeers: LivePeer[];
 }) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
@@ -121,17 +131,24 @@ function RowText({
       }}
     >
       {checkbox && (
-        <TaskCheckbox checked={checkbox.checked} onToggle={() => onToggleCheckbox(id)} />
+        <TaskCheckbox
+          checked={checkbox.checked}
+          onToggle={() => onToggleCheckbox(id)}
+          readOnly={readOnly}
+        />
       )}
       <span className="row-text-body">
         <RichText
           text={checkbox ? checkbox.body : text}
           sourceOffset={checkbox ? checkbox.bodyStart : 0}
-          onTokenClick={onTokenClick}
+          onTokenClick={readOnly ? undefined : onTokenClick}
           onMirrorClick={onMirrorClick}
           onTagClick={onTagClick}
           resolveMirror={resolveMirror}
         />
+        {remotePeers.length > 0 && (
+          <RemoteCursorOverlay peers={remotePeers} prefixLength={checkbox?.bodyStart ?? 0} />
+        )}
       </span>
     </div>
   );
@@ -261,12 +278,25 @@ export function OutlineView({
   onFlushSave,
   onReminder,
   onRemoteMergeConflict,
+  readOnly = false,
+  live = null,
 }: OutlineViewProps) {
   const subscribeStructure = useCallback((cb: () => void) => store.subscribeStructure(cb), [store]);
   const structVersion = useSyncExternalStore(subscribeStructure, () => store.structureVersion());
+  const subscribeLive = useCallback(
+    (cb: () => void) => (live ? live.subscribe(cb) : () => {}),
+    [live],
+  );
+  const getLivePeers = useCallback(() => (live ? live.getSnapshot() : EMPTY_PEERS), [live]);
+  const livePeers = useSyncExternalStore(subscribeLive, getLivePeers);
 
   const [view, setView] = useState<OutlineViewMode>("outline");
   const [focusedId, setFocusedId] = useState<NodeId | null>(null);
+  const [localSelection, setLocalSelection] = useState<{
+    nodeId: NodeId;
+    anchor: number;
+    focus: number;
+  } | null>(null);
   const focusedIdRef = useRef<NodeId | null>(null);
   const caretRef = useRef<CaretRequest | null>(null);
   const apiRef = useRef<EditorApi | null>(null);
@@ -292,8 +322,44 @@ export function OutlineView({
   const [backlinks, setBacklinks] = useState<Array<{ id: NodeId; text: string }>>([]);
   const [focusedTags, setFocusedTags] = useState<string[]>([]);
   const [hierarchyPath, setHierarchyPath] = useState<string | null>(null);
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+
+  const reportRowSelection = useCallback((nodeId: NodeId, anchor: number, focus: number) => {
+    setLocalSelection((prev) =>
+      prev && prev.nodeId === nodeId && prev.anchor === anchor && prev.focus === focus
+        ? prev
+        : { nodeId, anchor, focus },
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!live) return;
+    if (view !== "outline" || focusedId === null) {
+      live.publishPresence({ nodeId: null, anchor: 0, focus: 0, view });
+      return;
+    }
+    if (localSelection?.nodeId === focusedId) {
+      live.publishPresence({
+        nodeId: focusedId,
+        anchor: localSelection.anchor,
+        focus: localSelection.focus,
+        view: "outline",
+      });
+    } else {
+      live.publishPresence({ nodeId: focusedId, anchor: 0, focus: 0, view: "outline" });
+    }
+  }, [live, view, focusedId, localSelection]);
+
 
   const rows = store.rows();
+  const peersByNode = new Map<string, LivePeer[]>();
+  for (const peer of livePeers) {
+    if (!peer.nodeId || peer.view !== "outline") continue;
+    const list = peersByNode.get(peer.nodeId);
+    if (list) list.push(peer);
+    else peersByNode.set(peer.nodeId, [peer]);
+  }
   let selectedIds: NodeId[] = [];
   if (selectionAnchor !== null && selectionFocus !== null) {
     const a = rows.findIndex((r) => r.id === selectionAnchor);
@@ -807,6 +873,7 @@ export function OutlineView({
   }, [store, focusNode]);
 
   const deletePageRoot = useCallback(() => {
+    if (readOnlyRef.current) return;
     const id = store.zoomRootId;
     if (id === null) return;
     const node = store.state.liveNode(id);
@@ -817,6 +884,7 @@ export function OutlineView({
 
   const withFocusedRow = useCallback(
     (action: (id: NodeId) => void, keepCaret = true) => {
+      if (readOnlyRef.current) return;
       const id = focusedIdRef.current;
       if (id === null || !store.state.isLive(id)) return;
       apiRef.current?.commit();
@@ -827,6 +895,7 @@ export function OutlineView({
   );
 
   const addFocusedChild = useCallback(() => {
+    if (readOnlyRef.current) return;
     const id = focusedIdRef.current;
     if (id === null || !store.state.isLive(id)) return;
     apiRef.current?.commit();
@@ -838,6 +907,7 @@ export function OutlineView({
 
   const deleteNodeFocused = useCallback(
     (id: NodeId) => {
+      if (readOnlyRef.current) return;
       const before = store.rows();
       const idx = before.findIndex((r) => r.id === id);
       if (!store.deleteForward(id)) return;
@@ -879,7 +949,7 @@ export function OutlineView({
 
   const removeRootsAndFocus = useCallback(
     (roots: readonly NodeId[]) => {
-      if (roots.length === 0) return;
+      if (readOnlyRef.current || roots.length === 0) return;
       const before = store.rows();
       const idx = before.findIndex((r) => r.id === roots[0]);
       if (!store.removeSubtrees(roots)) return;
@@ -906,6 +976,7 @@ export function OutlineView({
 
   const toggleCheckbox = useCallback(
     (id: NodeId) => {
+      if (readOnlyRef.current) return;
       if (id === focusedIdRef.current) apiRef.current?.commit();
       store.toggleCheckbox(id);
     },
@@ -921,6 +992,7 @@ export function OutlineView({
 
   const applyTokenEdit = useCallback(
     (rowId: NodeId, token: RichTokenClick, replacement: string) => {
+      if (readOnlyRef.current) return;
       const current = store.getText(rowId);
       let start = token.start;
       let end = token.end;
@@ -941,6 +1013,10 @@ export function OutlineView({
   }, []);
 
   const onRowDragStart = useCallback((e: DragEvent<HTMLElement>, id: NodeId) => {
+    if (readOnlyRef.current) {
+      e.preventDefault();
+      return;
+    }
     apiRef.current?.commit();
     // Blur first: moving a focused textarea in the DOM makes Chromium emit an
     // empty input event that would otherwise clear the row's text.
@@ -959,7 +1035,7 @@ export function OutlineView({
   }, []);
 
   const onRowDragOver = useCallback((e: DragEvent<HTMLElement>, id: NodeId) => {
-    if (dragSourceRef.current === null) return;
+    if (readOnlyRef.current || dragSourceRef.current === null) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     const rect = e.currentTarget.getBoundingClientRect();
@@ -978,6 +1054,7 @@ export function OutlineView({
   const onRowDrop = useCallback(
     (e: DragEvent<HTMLElement>, targetId: NodeId) => {
       e.preventDefault();
+      if (readOnlyRef.current) return;
       const sourceId = dragSourceRef.current;
       const position = dropTarget?.id === targetId ? dropTarget.position : "after";
       dragSourceRef.current = null;
@@ -996,6 +1073,7 @@ export function OutlineView({
 
   const pasteNode = useCallback(
     (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => {
+      if (readOnlyRef.current) return;
       const dt = e.clipboardData;
       if (!dt) return;
       const ids = store.pasteAtNode(id, dt.getData(SUBTREE_MIME), dt.getData("text/plain"));
@@ -1006,7 +1084,7 @@ export function OutlineView({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>, id: NodeId) => {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if (readOnlyRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
       const el = e.currentTarget;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key;
@@ -1227,6 +1305,7 @@ export function OutlineView({
   }, [structVersion, focusedId, store, focusNode, syncHash, reveal, outlineId]);
 
   const createFirstNode = () => {
+    if (readOnlyRef.current) return;
     if (store.zoomRootId !== null && !store.state.isLive(store.zoomRootId)) store.setZoom(null);
     const parentId = store.zoomRootId !== null && store.zoomChildrenOnly ? store.zoomRootId : null;
     const id = store.insertNode({ parentId, text: "" });
@@ -1256,6 +1335,11 @@ export function OutlineView({
           </button>
         ))}
       </div>
+      {readOnly && (
+        <div className="readonly-banner" role="status">
+          View only — shared outline
+        </div>
+      )}
       {view === "outline" ? (
         <>
       {pageMode && store.zoomRootId !== null && (
@@ -1334,29 +1418,36 @@ export function OutlineView({
       {showingSearch && searchResults.length === 0 ? (
         <p className="search-empty">No matches for “{searchQuery.trim()}”</p>
       ) : rows.length === 0 && !showingSearch ? (
-        <div
-          ref={emptyRef}
-          className="outline-empty"
-          role="button"
-          tabIndex={0}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            createFirstNode();
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
+        readOnly ? (
+          <div className="outline-empty read-only">
+            <p>{pageMode ? "No child items" : "Empty outline"}</p>
+            <p className="hint">Only editors can add items to this shared outline.</p>
+          </div>
+        ) : (
+          <div
+            ref={emptyRef}
+            className="outline-empty"
+            role="button"
+            tabIndex={0}
+            onMouseDown={(e) => {
               e.preventDefault();
               createFirstNode();
-            }
-          }}
-        >
-          <p>{pageMode ? "No child items" : "Empty outline"}</p>
-          <p className="hint">
-            {pageMode
-              ? "Click here or press Enter to add the first child"
-              : "Click here or press Enter to add the first item"}
-          </p>
-        </div>
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                createFirstNode();
+              }
+            }}
+          >
+            <p>{pageMode ? "No child items" : "Empty outline"}</p>
+            <p className="hint">
+              {pageMode
+                ? "Click here or press Enter to add the first child"
+                : "Click here or press Enter to add the first item"}
+            </p>
+          </div>
+        )
       ) : (
         <div ref={viewportRef} className="outline-scroll">
           <div
@@ -1411,6 +1502,7 @@ export function OutlineView({
               const row = rows[vi.index];
               if (!row) return null;
               const focused = row.id === focusedId;
+              const rowPeers = peersByNode.get(row.id) ?? EMPTY_PEERS;
               const selected = selectedIds.length > 1 && selectedSet.has(row.id);
               const drop =
                 dropTarget?.id === row.id ? `drop-${dropTarget.position}` : "";
@@ -1443,7 +1535,7 @@ export function OutlineView({
                   >
                     <span
                       className="drag-handle"
-                      draggable
+                      draggable={!readOnly}
                       aria-hidden="true"
                       title="Drag to move"
                       onDragStart={(e) => onRowDragStart(e, row.id)}
@@ -1492,6 +1584,11 @@ export function OutlineView({
                         onCutNode={cutNode}
                         onPasteNode={pasteNode}
                         onToggleCheckbox={() => toggleCheckbox(row.id)}
+                        readOnly={readOnly}
+                        remotePeers={rowPeers}
+                        onSelectionChange={(anchor, focus) =>
+                          reportRowSelection(row.id, anchor, focus)
+                        }
                       />
                     ) : (
                       <RowText
@@ -1515,9 +1612,25 @@ export function OutlineView({
                         onTagClick={filterByTag}
                         onToggleCheckbox={toggleCheckbox}
                         resolveMirror={resolveMirror}
+                        readOnly={readOnly}
+                        remotePeers={rowPeers}
                       />
                     )}
-                    <RowStatusControls store={store} id={row.id} />
+                    <RowStatusControls store={store} id={row.id} readOnly={readOnly} />
+                    {rowPeers.length > 0 && (
+                      <span className="row-peer-badges" aria-label="Users on this row">
+                        {rowPeers.slice(0, 3).map((peer) => (
+                          <span
+                            key={peer.clientId}
+                            className="row-peer-badge"
+                            style={peerBadgeStyle(peer.color)}
+                            title={`${peer.username} is here`}
+                          >
+                            {peer.username}
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -1525,7 +1638,7 @@ export function OutlineView({
           </div>
         </div>
       )}
-      {focusedId !== null && store.state.isLive(focusedId) && (
+      {!readOnly && focusedId !== null && store.state.isLive(focusedId) && (
         <MobileEditBar
           store={store}
           id={focusedId}
@@ -1543,6 +1656,7 @@ export function OutlineView({
       ) : view === "kanban" ? (
         <KanbanView
           store={store}
+          readOnly={readOnly}
           onOpenNode={openNodeFromView}
           onTagClick={(tag) => {
             setView("outline");
@@ -1552,6 +1666,7 @@ export function OutlineView({
       ) : (
         <TasksView
           store={store}
+          readOnly={readOnly}
           onOpenNode={openNodeFromView}
           onTagClick={(tag) => {
             setView("outline");

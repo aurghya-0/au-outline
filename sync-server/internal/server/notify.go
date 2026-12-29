@@ -13,13 +13,13 @@ func newWaitBroker() *waitBroker {
 	return &waitBroker{waiters: make(map[string]map[chan struct{}]struct{})}
 }
 
-func waitKey(userID, outlineID string) string {
-	return userID + "\x00" + outlineID
+func waitKey(outlineID string) string {
+	return outlineID
 }
 
-func (b *waitBroker) subscribe(userID, outlineID string) (<-chan struct{}, func()) {
+func (b *waitBroker) subscribe(outlineID string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
-	key := waitKey(userID, outlineID)
+	key := waitKey(outlineID)
 	b.mu.Lock()
 	set := b.waiters[key]
 	if set == nil {
@@ -41,8 +41,8 @@ func (b *waitBroker) subscribe(userID, outlineID string) (<-chan struct{}, func(
 	return ch, unsubscribe
 }
 
-func (b *waitBroker) notify(userID, outlineID string) {
-	key := waitKey(userID, outlineID)
+func (b *waitBroker) notify(outlineID string) {
+	key := waitKey(outlineID)
 	b.mu.Lock()
 	for ch := range b.waiters[key] {
 		select {

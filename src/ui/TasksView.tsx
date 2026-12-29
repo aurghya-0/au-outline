@@ -11,6 +11,7 @@ interface TasksViewProps {
   store: OutlineStore;
   onOpenNode: (id: NodeId) => void;
   onTagClick: (tag: string) => void;
+  readOnly?: boolean;
 }
 
 type TaskFilter = "all" | "open" | "done";
@@ -29,7 +30,7 @@ function taskDone(store: OutlineStore, id: NodeId, text: string): boolean {
   return checkbox?.checked === true || store.progressOf(id) === "done";
 }
 
-export function TasksView({ store, onOpenNode, onTagClick }: TasksViewProps) {
+export function TasksView({ store, onOpenNode, onTagClick, readOnly = false }: TasksViewProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   useSyncExternalStore(subscribe, () => store.revision());
   const [filter, setFilter] = useState<TaskFilter>("all");
@@ -82,6 +83,7 @@ export function TasksView({ store, onOpenNode, onTagClick }: TasksViewProps) {
               key={row.id}
               store={store}
               id={row.id}
+              readOnly={readOnly}
               onOpenNode={onOpenNode}
               onTagClick={onTagClick}
             />
@@ -97,9 +99,11 @@ function TaskRow({
   id,
   onOpenNode,
   onTagClick,
+  readOnly,
 }: {
   store: OutlineStore;
   id: NodeId;
+  readOnly: boolean;
   onOpenNode: (id: NodeId) => void;
   onTagClick: (tag: string) => void;
 }) {
@@ -124,7 +128,11 @@ function TaskRow({
       data-testid="task-row"
     >
       {checkbox ? (
-        <TaskCheckbox checked={checkbox.checked} onToggle={() => store.toggleCheckbox(id)} />
+        <TaskCheckbox
+          checked={checkbox.checked}
+          onToggle={() => store.toggleCheckbox(id)}
+          readOnly={readOnly}
+        />
       ) : (
         <span className="task-bullet" aria-hidden="true" />
       )}
@@ -150,7 +158,7 @@ function TaskRow({
         {parentText && <span className="task-row-parent">{parentText}</span>}
       </div>
       <div className="task-row-actions">
-        <RowStatusControls store={store} id={id} />
+        <RowStatusControls store={store} id={id} readOnly={readOnly} />
         <button
           type="button"
           className="view-open-button"

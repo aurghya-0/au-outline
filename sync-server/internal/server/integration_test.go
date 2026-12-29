@@ -851,6 +851,10 @@ func TestIntegrationAccountDeleteRemovesDataAndBlobs(t *testing.T) {
 		t.Fatalf("alice shared upload: %d %s", res.Status, res.Body)
 	}
 	res = doReq(t, http.MethodPut, base+"/api/outlines/shared/updates/dev_b/1", sharedBytes, map[string]string{"Cookie": cookieBob})
+	if res.Status != http.StatusNotFound {
+		t.Fatalf("bob must not write another user's outline: %d %s", res.Status, res.Body)
+	}
+	res = doReq(t, http.MethodPut, base+"/api/outlines/bob-outline/updates/dev_b/1", sharedBytes, map[string]string{"Cookie": cookieBob})
 	if res.Status != 200 {
 		t.Fatalf("bob shared upload: %d %s", res.Status, res.Body)
 	}
@@ -896,10 +900,10 @@ func TestIntegrationAccountDeleteRemovesDataAndBlobs(t *testing.T) {
 	if _, err := os.Stat(mustBlobPath(t, app, sharedSHA)); err != nil {
 		t.Fatalf("shared blob must remain while bob references it: %v", err)
 	}
-	// Bob can still read shared content.
-	res = doReq(t, http.MethodGet, base+"/api/outlines/shared/updates/1", nil, map[string]string{"Cookie": cookieBob})
+	// Bob can still read his own copy of the shared content.
+	res = doReq(t, http.MethodGet, base+"/api/outlines/bob-outline/updates/1", nil, map[string]string{"Cookie": cookieBob})
 	if res.Status != 200 || !bytes.Equal(res.Body, sharedBytes) {
-		t.Fatalf("bob should still read shared update: %d %q", res.Status, res.Body)
+		t.Fatalf("bob should still read his update: %d %q", res.Status, res.Body)
 	}
 	// Bob delete removes shared blob.
 	res = doJSON(t, http.MethodPost, base+"/api/account/delete", map[string]any{"password": "bob-password-1"}, map[string]string{"Cookie": cookieBob})

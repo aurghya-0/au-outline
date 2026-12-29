@@ -6,6 +6,8 @@ import { clampOffset, diffText } from "../model/diff";
 import { mergeRemoteText } from "../model/textMerge";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
+import type { LivePeer } from "../sync/live";
+import { RemoteEditorCursors } from "./RemoteCursors";
 import { TaskCheckbox } from "./TaskCheckbox";
 
 export interface CaretRequest {
@@ -33,7 +35,12 @@ interface RowEditorProps {
   onPasteNode: (e: ClipboardEvent<HTMLTextAreaElement>, id: NodeId) => void;
   onToggleCheckbox: () => void;
   onRemoteMergeConflict?: () => void | Promise<void>;
+  readOnly?: boolean;
+  remotePeers?: LivePeer[];
+  onSelectionChange?: (anchor: number, focus: number) => void;
 }
+
+const NO_PEERS: LivePeer[] = [];
 
 /**
  * The one focused row editor. Keeps full source text (including a leading
@@ -54,6 +61,9 @@ export function RowEditor({
   onPasteNode,
   onToggleCheckbox,
   onRemoteMergeConflict,
+  readOnly = false,
+  remotePeers = NO_PEERS,
+  onSelectionChange,
 }: RowEditorProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
@@ -75,9 +85,20 @@ export function RowEditor({
     el.style.height = `${el.scrollHeight}px`;
   }, []);
 
+  const reportSelection = useCallback(() => {
+    const el = taRef.current;
+    if (!el) return;
+    const prefixLen = splitCheckboxText(valueRef.current).prefix.length;
+    onSelectionChange?.(prefixLen + el.selectionStart, prefixLen + el.selectionEnd);
+  }, [onSelectionChange]);
+
   const commit = useCallback(() => {
     clearTimeout(timerRef.current ?? undefined);
     timerRef.current = null;
+    if (readOnly) {
+      dirtyRef.current = false;
+      return;
+    }
     if (!dirtyRef.current) return;
     dirtyRef.current = false;
     const local = valueRef.current;
@@ -93,7 +114,7 @@ export function RowEditor({
       if (el) pendingCaretRef.current = clampOffset(splitCheckboxText(merged).body, el.selectionStart);
     }
     store.setText(id, merged);
-  }, [store, id, onRemoteMergeConflict]);
+  }, [store, id, onRemoteMergeConflict, readOnly]);
 
   // External text changes (undo/redo, remote edits, checkbox clicks) flow into
   // the local buffer only when the user has no pending edit and is not composing.
@@ -128,7 +149,8 @@ export function RowEditor({
     if (!el) return;
     const pos = clampOffset(splitCheckboxText(valueRef.current).body, pending);
     el.setSelectionRange(pos, pos);
-  }, [value]);
+    reportSelection();
+  }, [value, reportSelection]);
 
   useLayoutEffect(() => {
     const el = taRef.current;
@@ -150,6 +172,7 @@ export function RowEditor({
     pos = clampOffset(split.body, pos);
     el.setSelectionRange(pos, pos);
     autoGrow();
+    reportSelection();
     // Mount-only: the editor is keyed by node id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -189,6 +212,7 @@ export function RowEditor({
   };
 
   const handleChange = (e: { currentTarget: HTMLTextAreaElement }) => {
+    if (readOnly) return;
     // Chromium can emit an empty input when a dragged row's DOM node moves after
     // dragstart blurred this textarea; ignore events while it is not focused.
     if (document.activeElement !== e.currentTarget) return;
@@ -220,6 +244,7 @@ export function RowEditor({
     setValue(next);
     dirtyRef.current = true;
     if (!composingRef.current) scheduleCommit();
+    requestAnimationFrame(reportSelection);
   };
 
   const handleCopy = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -230,6 +255,7 @@ export function RowEditor({
   };
 
   const handleCut = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (readOnly) return;
     const el = e.currentTarget;
     if (el.selectionStart !== el.selectionEnd) return;
     commit();
@@ -237,6 +263,7 @@ export function RowEditor({
   };
 
   const handlePaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (readOnly) return;
     const dt = e.clipboardData;
     if (!dt) return;
     const hasSubtree = dt.getData(SUBTREE_MIME) !== "";
@@ -258,9 +285,15 @@ export function RowEditor({
         aria-label="Outline item"
         rows={1}
         spellCheck
+        readOnly={readOnly}
+        aria-readonly={readOnly ? "true" : undefined}
         value={displayValue}
         onChange={handleChange}
         onKeyDown={(e) => onKeyDown(e, id)}
+        onSelect={reportSelection}
+        onKeyUp={reportSelection}
+        onMouseUp={reportSelection}
+        onFocus={reportSelection}
         onBlur={() => {
           commit();
           onBlur();
@@ -276,6 +309,13 @@ export function RowEditor({
         onCut={handleCut}
         onPaste={handlePaste}
       />
+      {remotePeers.length > 0 && (
+        <RemoteEditorCursors
+          text={displayValue}
+          prefixLength={display.prefix.length}
+          peers={remotePeers}
+        />
+      )}
     </div>
   );
 }

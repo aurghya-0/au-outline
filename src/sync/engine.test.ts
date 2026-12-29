@@ -420,6 +420,42 @@ describe("OutlineSyncEngine (cursor feed)", () => {
     expect(a.engine.status().error).toBeUndefined();
   });
 
+  it("pulls remote edits in read-only viewer mode without pushing local changes", async () => {
+    const api = new MemorySyncApi();
+    const writer = makeDevice(api, "dev-writer");
+    await writer.engine.start();
+    writer.store.insertNode({ parentId: null, text: "remote row" });
+    await writer.engine.syncNow();
+    expect(api.outlines.get(OUTLINE)?.cursor).toBe(1);
+
+    const viewer = makeDevice(api, "dev-viewer", { readOnly: true });
+    await viewer.engine.start();
+    await viewer.engine.syncNow();
+    expect(lines(viewer.store)).toEqual(["remote row"]);
+
+    viewer.store.insertNode({ parentId: null, text: "local edit" });
+    await viewer.engine.syncNow();
+    await viewer.engine.compactNow();
+    expect(api.outlines.get(OUTLINE)?.cursor).toBe(1);
+    expect(api.outlines.get(OUTLINE)?.snapshot).toBeNull();
+    expect(lines(viewer.store)).toEqual(["remote row", "local edit"]);
+  });
+
+  it("treats 404 as access lost for a shared outline", async () => {
+    const api = new MemorySyncApi();
+    let deleted = 0;
+    const shared = makeDevice(api, "dev-shared", {
+      remoteRequired: true,
+      onRemoteDelete: () => {
+        deleted++;
+      },
+    });
+    await shared.engine.start();
+    await shared.engine.syncNow();
+    expect(deleted).toBe(1);
+    expect(shared.engine.status().error).toBeUndefined();
+  });
+
   it("reports status changes and compactNow snapshots at the applied cursor", async () => {
     const api = new MemorySyncApi();
     const statuses: SyncStatus[] = [];

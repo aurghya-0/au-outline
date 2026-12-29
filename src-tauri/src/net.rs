@@ -31,6 +31,7 @@ fn validate_target(method: &str, url: &str) -> Result<(Method, Url), String> {
         "GET" => Method::GET,
         "POST" => Method::POST,
         "PUT" => Method::PUT,
+        "PATCH" => Method::PATCH,
         "DELETE" => Method::DELETE,
         other => return Err(format!("unsupported sync method: {other}")),
     };
@@ -136,7 +137,7 @@ mod tests {
         assert!(validate_target("GET", "not a url").is_err());
         assert!(validate_target("DELETE", "https://sync.example.com/v1/obj/k").is_ok());
         assert!(validate_target("POST", "https://sync.example.com/v1/delete-outline").is_ok());
-        assert!(validate_target("PATCH", "https://sync.example.com/v1/obj/k").is_err());
+        assert!(validate_target("PATCH", "https://sync.example.com/v1/obj/k").is_ok());
         assert!(validate_target("GET", "https://user:pass@sync.example.com/v1/list").is_err());
     }
 }

@@ -3,6 +3,8 @@ import { SyncApiError } from "./transport";
 import type {
   ChangesPage,
   DeleteResult,
+  LiveTicket,
+  OutlineMember,
   PutResult,
   RemoteOutline,
   RemoteSnapshot,
@@ -77,6 +79,9 @@ export class MemorySyncApi implements SyncApi {
     return [...this.outlines.entries()]
       .map(([id, outline]) => ({
         id,
+        role: "owner" as const,
+        ownerId: "local",
+        ownerName: "local",
         cursor: outline.cursor,
         updatedAt: 0,
         deletedAt: outline.deletedAt,
@@ -167,6 +172,28 @@ export class MemorySyncApi implements SyncApi {
     outline.snapshot = { cursor: coversCursor, sha256, bytes: new Uint8Array(bytes) };
     outline.updates = outline.updates.filter((update) => update.cursor > coversCursor);
     return { cursor: coversCursor, sha256, size: bytes.length };
+  }
+
+  async listMembers(outlineId: string): Promise<OutlineMember[]> {
+    this.calls.push({ method: "listMembers", outlineId });
+    return [{ userId: "local", username: "local", role: "owner", addedAt: 0 }];
+  }
+
+  async addMember(): Promise<OutlineMember> {
+    throw new SyncApiError(403, "sharing is not supported by the in-memory test API");
+  }
+
+  async updateMember(): Promise<OutlineMember> {
+    throw new SyncApiError(403, "sharing is not supported by the in-memory test API");
+  }
+
+  async removeMember(): Promise<void> {
+    throw new SyncApiError(403, "sharing is not supported by the in-memory test API");
+  }
+
+  async createLiveTicket(outlineId: string): Promise<LiveTicket> {
+    this.calls.push({ method: "createLiveTicket", outlineId });
+    return { ticket: "test-ticket", expiresAt: Date.now() + 30_000, role: "owner" };
   }
 
   async deleteOutline(outlineId: string): Promise<DeleteResult> {

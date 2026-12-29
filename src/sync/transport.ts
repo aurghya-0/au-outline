@@ -2,11 +2,29 @@ import { z } from "zod";
 import { base64ToBytes, bytesToBase64, invoke, isTauri } from "../ipc";
 import { sha256Hex } from "./blob";
 
+export type OutlineMemberRole = "owner" | "editor" | "viewer";
+
 export interface RemoteOutline {
   id: string;
+  role: OutlineMemberRole;
+  ownerId: string;
+  ownerName: string;
   cursor: number;
   updatedAt: number;
   deletedAt: number | null;
+}
+
+export interface OutlineMember {
+  userId: string;
+  username: string;
+  role: OutlineMemberRole;
+  addedAt: number;
+}
+
+export interface LiveTicket {
+  ticket: string;
+  expiresAt: number;
+  role: OutlineMemberRole;
 }
 
 export interface RemoteUpdate {
@@ -55,10 +73,15 @@ export interface SyncApi {
   deleteOutline(outlineId: string): Promise<DeleteResult>;
   /** Optional long-poll for remote cursor changes (HTTP server provides this). */
   waitForChanges?(outlineId: string, since: number, timeoutMs: number): Promise<WaitResult>;
+  listMembers(outlineId: string): Promise<OutlineMember[]>;
+  addMember(outlineId: string, username: string, role: Exclude<OutlineMemberRole, "owner">): Promise<OutlineMember>;
+  updateMember(outlineId: string, userId: string, role: Exclude<OutlineMemberRole, "owner">): Promise<OutlineMember>;
+  removeMember(outlineId: string, userId: string): Promise<void>;
+  createLiveTicket(outlineId: string): Promise<LiveTicket>;
 }
 
 export interface SyncHttpRequest {
-  method: "GET" | "POST" | "PUT" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   url: string;
   token: string;
   ifNoneMatch?: string;
@@ -154,13 +177,30 @@ export function normalizeSyncUrl(raw: string): string {
 export const defaultSyncHttp: SyncHttpFn = (request) =>
   isTauri ? tauriHttp(request) : browserHttp(request);
 
+const OutlineMemberRoleSchema = z.enum(["owner", "editor", "viewer"]);
 const OutlineSchema = z.object({
   id: z.string(),
+  role: OutlineMemberRoleSchema.default("owner"),
+  ownerId: z.string().default(""),
+  ownerName: z.string().default(""),
   cursor: z.number().int().nonnegative(),
   updatedAt: z.number(),
   deletedAt: z.number().nullable(),
 });
 const OutlineListSchema = z.object({ outlines: z.array(OutlineSchema) });
+const MemberSchema = z.object({
+  userId: z.string(),
+  username: z.string(),
+  role: OutlineMemberRoleSchema,
+  addedAt: z.number(),
+});
+const MemberListSchema = z.object({ members: z.array(MemberSchema) });
+const MemberResultSchema = z.object({ member: MemberSchema });
+const LiveTicketSchema = z.object({
+  ticket: z.string(),
+  expiresAt: z.number(),
+  role: OutlineMemberRoleSchema,
+});
 const UpdateSchema = z.object({
   cursor: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -203,6 +243,18 @@ function errorDetail(body: Uint8Array | null | undefined): string {
     return `: ${parsed.error}`;
   }
   return "";
+}
+
+/** Build a WebSocket URL for the live channel from the HTTP sync server base URL. */
+export function liveWebSocketUrl(baseUrl: string, outlineId: string, ticket: string): string {
+  const base = normalizeSyncUrl(baseUrl);
+  if (!base) throw new Error("sync server URL is empty");
+  const url = new URL(base);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/api/outlines/${encodeURIComponent(outlineId)}/live`;
+  url.search = `?ticket=${encodeURIComponent(ticket)}`;
+  url.hash = "";
+  return url.toString();
 }
 
 /** HTTP client for the first-party cursor sync API. Empty token = browser cookie auth. */
@@ -316,6 +368,46 @@ export function createHttpSyncApi(
       if (res.status === 204) return { cursor: since, deletedAt: null, changed: false };
       assertOk(res, "wait for changes");
       return WaitSchema.parse(decodeJson(res.body));
+    },
+
+    async listMembers(outlineId) {
+      const res = await request("GET", `/api/outlines/${encode(outlineId)}/members`);
+      assertOk(res, "list members");
+      return MemberListSchema.parse(decodeJson(res.body)).members;
+    },
+
+    async addMember(outlineId, username, role) {
+      const res = await request(
+        "POST",
+        `/api/outlines/${encode(outlineId)}/members`,
+        { body: new TextEncoder().encode(JSON.stringify({ username, role })), contentType: "application/json" },
+      );
+      assertOk(res, "add member");
+      return MemberResultSchema.parse(decodeJson(res.body)).member;
+    },
+
+    async updateMember(outlineId, userId, role) {
+      const res = await request(
+        "PATCH",
+        `/api/outlines/${encode(outlineId)}/members/${encode(userId)}`,
+        { body: new TextEncoder().encode(JSON.stringify({ role })), contentType: "application/json" },
+      );
+      assertOk(res, "update member");
+      return MemberResultSchema.parse(decodeJson(res.body)).member;
+    },
+
+    async removeMember(outlineId, userId) {
+      const res = await request(
+        "DELETE",
+        `/api/outlines/${encode(outlineId)}/members/${encode(userId)}`,
+      );
+      assertOk(res, "remove member");
+    },
+
+    async createLiveTicket(outlineId) {
+      const res = await request("POST", `/api/outlines/${encode(outlineId)}/live-ticket`);
+      assertOk(res, "create live ticket");
+      return LiveTicketSchema.parse(decodeJson(res.body));
     },
   };
 }

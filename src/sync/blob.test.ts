@@ -43,7 +43,21 @@ describe("HTTP cursor sync API", () => {
       if (req.url.endsWith("/api/outlines")) {
         return {
           status: 200,
-          body: utf8Encode(JSON.stringify({ outlines: [{ id: "o/a", cursor: 2, updatedAt: 10, deletedAt: null }] })),
+          body: utf8Encode(
+            JSON.stringify({
+              outlines: [
+                {
+                  id: "o/a",
+                  role: "editor",
+                  ownerId: "usr_1",
+                  ownerName: "alice",
+                  cursor: 2,
+                  updatedAt: 10,
+                  deletedAt: null,
+                },
+              ],
+            }),
+          ),
         };
       }
       if (req.method === "PUT" && req.url.includes("/updates/")) {
@@ -82,7 +96,15 @@ describe("HTTP cursor sync API", () => {
     const api = createHttpSyncApi("https://sync.example.com/base///", "tok-1", http);
 
     expect(await api.listOutlines()).toEqual([
-      { id: "o/a", cursor: 2, updatedAt: 10, deletedAt: null },
+      {
+        id: "o/a",
+        role: "editor",
+        ownerId: "usr_1",
+        ownerName: "alice",
+        cursor: 2,
+        updatedAt: 10,
+        deletedAt: null,
+      },
     ]);
     expect(await api.putUpdate("o/a b", "dev 1", 2, utf8Encode("abc"))).toMatchObject({
       cursor: 1,

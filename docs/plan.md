@@ -664,6 +664,7 @@ when E2E is enabled).
   keyboard via `interactive-widget=resizes-content` and a `visualViewport` height
   hook; the web footer (`Saved locally`) is removed in favor of a cloud-check sync
   indicator in the header. Desktop web chrome and native desktop UI are unchanged.
+- **Sharing + multiplayer (implemented):** migration v4 moves outlines from per-user composite keys to global `outlines(id, owner_id, …)` plus `outline_members(outline_id, user_id, role, created_at)` and re-keys updates/snapshots by `outline_id`; existing rows become owner memberships. Every sync endpoint resolves membership with a shared `outlineAccess` helper (non-members 404, insufficient role 403, deleted 410 for sync); owners manage members via `GET/POST /api/outlines/:id/members` and `PATCH/DELETE /api/outlines/:id/members/:userId` (`me` for self-leave), editors write, viewers read only, only the owner deletes, and quota stays with the outline owner. Discovery adds shared outlines with `role/ownerId/ownerName` metadata, updates role changes, and removes revoked/missing shared copies; the sidebar shows Shared/View badges and Leave actions, the Share dialog manages roles, and views pass read-only mode through OutlineView/RowEditor/kanban/tasks (viewers pull but never push/compact; `remoteRequired` treats 404 as revoked). `POST /api/outlines/:id/live-ticket` issues a 30 s single-use ticket for WebSocket `/api/outlines/:id/live` (`coder/websocket`); a per-outline `liveHub` relays presence (`nodeId`, UTF-16 anchor/focus, view), update wakeups, role changes, revocation and deletion. `src/sync/live.ts` (`LiveSession`) owns ticket/reconnect, presence throttling and update wakeups; `OutlineView` publishes focused-row selection, `RemoteCursors` renders colored carets/selections (Range overlay on idle rows, textarea mirror on the focused row), and row badges show peers. Vite proxies `/api` with `ws: true`; Tauri CSP allows https/wss. Limits: single-node in-process hub (other instances fall back to `/wait`), E2E encrypted outlines cannot be shared until per-outline key envelopes land, and revoked offline copies disappear on next online discovery. Covered by Go ACL/quota/live tests, Vitest read-only/remote-required/live-session tests, and a multi-user Playwright flow (share, presence/cursors, simultaneous edits, viewer mode, leave).
 - **Platform adapter:** one `Platform` boundary for storage, settings/secrets, dialogs,
   outline locks and MCP bridge. Tauri keeps existing implementations; web uses
   IndexedDB, browser fetch, `<input type=file>`/Blob downloads (File System Access API
@@ -1463,15 +1464,17 @@ non-interactive session smoke still not recorded.
 
 ### Still out of scope after M10
 
-Real-time multiplayer/cursors/sharing/permissions, mobile/iOS/Android clients,
-plugins, attachments/images, and a rich-text block editor remain explicit non-goals.
+Mobile/iOS/Android clients, plugins, attachments/images, public links/invite
+acceptance/comments, per-outline encryption keys, and a rich-text block editor
+remain explicit non-goals (account-based sharing, permissions and live multiplayer
+are implemented above).
 The web client is implemented in v0.2.x; remote/hosted MCP (HTTP/OAuth, multi-user
 permissions), arbitrary filesystem/terminal tools, and agent-triggered sync/deploy
 control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.4 Go server + responsive web shell + admin dashboard + realtime sync): 257 Vitest tests in 35 files, 86
+**Current suite (v0.2.4 Go server + responsive web shell + admin dashboard + realtime sync + multiplayer): 261 Vitest tests in 36 files, 87
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 

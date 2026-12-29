@@ -205,6 +205,11 @@ export function wrapEncryptedApi(api: SyncApi, key: Uint8Array): SyncApi {
     waitForChanges: api.waitForChanges
       ? (outlineId, since, timeoutMs) => api.waitForChanges!(outlineId, since, timeoutMs)
       : undefined,
+    listMembers: (outlineId) => api.listMembers(outlineId),
+    addMember: (outlineId, username, role) => api.addMember(outlineId, username, role),
+    updateMember: (outlineId, userId, role) => api.updateMember(outlineId, userId, role),
+    removeMember: (outlineId, userId) => api.removeMember(outlineId, userId),
+    createLiveTicket: (outlineId) => api.createLiveTicket(outlineId),
     putUpdate: (outlineId, deviceId, seq, bytes) =>
       api.putUpdate(outlineId, deviceId, seq, encryptBlob(bytes, key)),
     async getUpdate(outlineId, cursor, expectedSha256) {
