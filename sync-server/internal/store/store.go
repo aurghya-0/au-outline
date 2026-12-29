@@ -213,6 +213,20 @@ DROP TABLE outline_updates_v3;
 DROP TABLE snapshots_v3;
 DROP TABLE outlines_v3;`,
 	},
+	{
+		Version: 5,
+		SQL: `
+CREATE TABLE IF NOT EXISTS mcp_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at BIGINT NOT NULL,
+  last_used_at BIGINT,
+  revoked_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS mcp_tokens_user_idx ON mcp_tokens (user_id);`,
+	},
 }
 
 const migrationLock = 8675309

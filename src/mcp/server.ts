@@ -5,9 +5,8 @@ import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sd
 import { SubscribeRequestSchema, UnsubscribeRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { errorResult, okResult, resourceError, toToolResult, ToolError } from "./errors";
-import { isValidOutlineId } from "./fsStorage";
+import { isValidOutlineId } from "./ids";
 import type { OutlineService } from "./service";
-import type { OutlineWriter } from "./writer";
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from "./version";
 
 export { MCP_SERVER_NAME, MCP_SERVER_VERSION };
@@ -56,9 +55,13 @@ function variablesString(value: string | string[] | undefined): string {
   return value ?? "";
 }
 
+export interface McpWriter {
+  execute(tool: string, args: Record<string, unknown>, client?: { name: string; version: string } | null): Promise<Record<string, unknown>>;
+}
+
 export interface McpServerOptions {
-  /** When present, opt-in write tools are registered and route through the lock/bridge controller. */
-  writer?: OutlineWriter;
+  /** When present, opt-in write tools are registered and route through the writer. */
+  writer?: McpWriter;
 }
 
 export function createOutlineMcpServer(service: OutlineService, options: McpServerOptions = {}): McpServer {

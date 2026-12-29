@@ -2,27 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import {
   MCP_CLIENTS,
-  clientNote,
-  generateClientConfig as generateMcpConfig,
+  generateOnlineClientConfig,
+  onlineClientNote,
   parseClient,
 } from "../mcp/clientConfig";
 import type { McpClient } from "../mcp/clientConfig";
-import { invoke, isMobileApp, isTauri } from "../ipc";
+import { createMcpToken, listMcpTokens, onlineMcpUrl, revokeMcpToken } from "../mcp/onlineApi";
+import type { McpTokenInfo } from "../mcp/onlineApi";
+import type { OnlineMcpStatusInfo } from "../mcp/onlineHost";
+import { isMobileApp } from "../ipc";
 import { APP_FONTS, THEME_PALETTES } from "../settings";
 import type { AppFont, Theme, ThemePalette } from "../settings";
 import { isAdminUser } from "../sync/auth";
 import type { AccountSession, AuthUser, ServerDevice } from "../sync/auth";
 import { AdminPanel } from "./AdminPanel";
 import { Icon } from "./Icon";
-
-interface BridgeStatus {
-  enabled: boolean;
-  running: boolean;
-  port: number;
-  path: string;
-  url: string;
-  version: string;
-}
 
 type SettingsSection = "account" | "admin" | "sync" | "appearance" | "encryption" | "mcp" | "maintenance";
 
@@ -34,12 +28,13 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "maintenance", label: "Maintenance" },
 ];
 
-const MOBILE_SECTIONS = SECTIONS.filter((item) => item.id !== "mcp");
+const MOBILE_SECTIONS = SECTIONS;
 
 const WEB_SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "account", label: "Account" },
   { id: "appearance", label: "Appearance" },
   { id: "encryption", label: "Encryption" },
+  { id: "mcp", label: "MCP server" },
   { id: "maintenance", label: "Maintenance" },
 ];
 
@@ -48,6 +43,7 @@ const WEB_ADMIN_SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "admin", label: "Admin" },
   { id: "appearance", label: "Appearance" },
   { id: "encryption", label: "Encryption" },
+  { id: "mcp", label: "MCP server" },
   { id: "maintenance", label: "Maintenance" },
 ];
 
@@ -78,6 +74,8 @@ interface SettingsProps {
   encryptionEnabled: boolean;
   encryptionUnlocked: boolean;
   mcpAllowWrites: boolean;
+  mcpStatus: OnlineMcpStatusInfo;
+  mcpAuthToken: string;
   onSetMcpWrites: (enabled: boolean) => Promise<void>;
   onSave: (url: string, token: string) => Promise<void>;
   onSyncNow: (url: string, token: string) => Promise<void>;
@@ -120,6 +118,8 @@ export function Settings({
   encryptionEnabled,
   encryptionUnlocked,
   mcpAllowWrites,
+  mcpStatus,
+  mcpAuthToken,
   onSetMcpWrites,
   onSave,
   onSyncNow,
@@ -166,15 +166,23 @@ export function Settings({
   const [confirmRemoteDelete, setConfirmRemoteDelete] = useState(false);
   const [mcpClient, setMcpClient] = useState<McpClient>("claude");
   const [mcpCopied, setMcpCopied] = useState(false);
-  const [bridge, setBridge] = useState<BridgeStatus | null>(null);
-  const [sidecarPath, setSidecarPath] = useState("au-outline-mcp");
+  const [mcpTokens, setMcpTokens] = useState<McpTokenInfo[]>([]);
+  const [mcpTokenName, setMcpTokenName] = useState("");
+  const [mcpTokenValue, setMcpTokenValue] = useState<string | null>(null);
+  const [mcpTokensBusy, setMcpTokensBusy] = useState(false);
   const [writesBusy, setWritesBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const mcpConfig = generateMcpConfig(mcpClient, { command: sidecarPath, args: [] });
+  const mcpBaseUrl = syncUrl || (!webMode && typeof window !== "undefined" ? window.location.origin : "");
+  const mcpEndpoint = onlineMcpUrl(mcpBaseUrl);
+  const mcpConfig = generateOnlineClientConfig(mcpClient, {
+    url: mcpEndpoint || "https://your-sync-server/api/mcp",
+    token: mcpTokenValue ?? "",
+  });
   const mcpText = [
     `Client: ${mcpConfig.label}`,
+    `Endpoint: ${mcpEndpoint || "connect to sync first"}`,
     `Config: ${mcpConfig.configPath}`,
     "",
     "Setup command:",
@@ -206,10 +214,6 @@ export function Settings({
         screenRef.current?.querySelector<HTMLElement>(".settings-content input, .settings-content button");
       initial?.focus();
     }
-    if (isTauri && !isMobileApp) {
-      void invoke<BridgeStatus>("mcp_bridge_status").then(setBridge).catch(() => setBridge(null));
-      void invoke<string>("mcp_sidecar_path").then(setSidecarPath).catch(() => {});
-    }
     return () => {
       if (previous?.isConnected) previous.focus();
     };
@@ -220,20 +224,6 @@ export function Settings({
     setError(null);
     try {
       await onSetMcpWrites(enabled);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setWritesBusy(false);
-    }
-  };
-
-  const toggleBridge = async () => {
-    if (!isTauri || !bridge) return;
-    setWritesBusy(true);
-    setError(null);
-    try {
-      const next = await invoke<BridgeStatus>("mcp_bridge_set_enabled", { enabled: !bridge.enabled });
-      setBridge(next);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -442,6 +432,60 @@ export function Settings({
       setMcpCopied(true);
     } catch {
       setError("Clipboard is unavailable — select the text above to copy it manually");
+    }
+  };
+
+  const refreshMcpTokens = async () => {
+    if (!mcpBaseUrl) {
+      setMcpTokens([]);
+      return;
+    }
+    try {
+      setMcpTokens(await listMcpTokens(mcpBaseUrl, mcpAuthToken));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  useEffect(() => {
+    if (section !== "mcp") return;
+    void refreshMcpTokens();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, mcpBaseUrl, mcpAuthToken]);
+
+  const runCreateMcpToken = async () => {
+    if (!mcpBaseUrl) {
+      setError("Connect to sync before creating an MCP token");
+      return;
+    }
+    setMcpTokensBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const created = await createMcpToken(mcpBaseUrl, mcpAuthToken, mcpTokenName.trim());
+      setMcpTokenValue(created.value);
+      setMcpTokenName("");
+      await refreshMcpTokens();
+      setMessage(`Created online MCP token "${created.token.name}" — copy it now`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMcpTokensBusy(false);
+    }
+  };
+
+  const runRevokeMcpToken = async (id: string) => {
+    setMcpTokensBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await revokeMcpToken(mcpBaseUrl, mcpAuthToken, id);
+      await refreshMcpTokens();
+      setMessage("MCP token revoked");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMcpTokensBusy(false);
     }
   };
 
@@ -1255,10 +1299,19 @@ export function Settings({
             <section className="settings-panel" aria-labelledby="settings-mcp-title">
               <h2 id="settings-mcp-title">MCP server</h2>
               <p className="hint">
-                Coding agents can read all local outlines over stdio with{" "}
-                <code>au-outline-mcp</code> (tools: list_outlines, get_outline, get_node,
-                search_outlines, export_outline; resources: outline://…). Writes are opt-in and
-                off by default; the sidecar never sees sync tokens or keychain entries.
+                The online MCP server is hosted by your sync server at{" "}
+                <code>{mcpEndpoint || "<sync URL>/api/mcp"}</code> and relays agent requests to this
+                app over an authenticated WebSocket, so coding agents can reach synced outlines
+                from anywhere while this app is online. Local data and E2E keys stay in the app.
+              </p>
+              <p className="hint" data-testid="mcp-online-status">
+                {!syncUrl && !webMode
+                  ? "Connect to a sync server to enable online MCP."
+                  : mcpStatus.connected
+                    ? `Online · connected to ${mcpEndpoint}`
+                    : mcpStatus.status === "connecting"
+                      ? `Connecting to ${mcpEndpoint}…`
+                      : `Offline${mcpStatus.error ? ` · ${mcpStatus.error}` : " · waiting for the app connection"}`}
               </p>
               <label className="inline-check">
                 <input
@@ -1269,60 +1322,94 @@ export function Settings({
                   disabled={writesBusy}
                   onChange={(e) => void toggleWrites(e.target.checked)}
                 />
-                Allow MCP writes (mutating tools + live app bridge)
+                Allow MCP writes (mutating tools update this app's outlines)
               </label>
-              {isTauri && bridge && (
-                <div className="mcp-bridge">
-                  <p className="hint" data-testid="mcp-bridge-status">
-                    Bridge: {bridge.enabled ? "running" : "stopped"} · 127.0.0.1:{bridge.port} ·{" "}
-                    <code>{bridge.path}</code>
-                  </p>
-                  <div className="maintenance-row">
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={writesBusy}
-                      onClick={() => void toggleBridge()}
-                    >
-                      {bridge.enabled ? "Stop MCP bridge" : "Start MCP bridge"}
-                    </button>
-                  </div>
-                </div>
-              )}
-              {!isTauri && (
-                <p className="hint" data-testid="mcp-bridge-status">
-                  App bridge is available in the desktop app; this browser view can read/write local
-                  storage only.
+              <div className="settings-subsection">
+                <h3>MCP tokens</h3>
+                <p className="hint">
+                  Agents authenticate to the online MCP endpoint with a token. Tokens are shown
+                  once and can be revoked here.
                 </p>
-              )}
-              <label className="field">
-                <span>Agent client</span>
-                <select
-                  name="mcpClient"
-                  aria-label="MCP client"
-                  value={mcpClient}
-                  onChange={(e) => {
-                    setMcpClient(parseClient(e.target.value));
-                    setMcpCopied(false);
-                  }}
-                >
-                  {MCP_CLIENTS.map((client) => (
-                    <option key={client} value={client}>
-                      {generateMcpConfig(client, { command: sidecarPath, args: [] }).label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="hint" data-testid="mcp-sidecar-path">
-                Sidecar path: <code>{sidecarPath}</code>
-              </p>
-              <pre className="mcp-snippet" data-testid="mcp-snippet">{mcpText}</pre>
-              <div className="maintenance-row">
-                <button type="button" className="secondary" onClick={() => void copyMcpConfig()}>
-                  {mcpCopied ? "Copied" : "Copy MCP config"}
-                </button>
+                <div className="maintenance-row">
+                  <label className="field">
+                    <span>Token name</span>
+                    <input
+                      type="text"
+                      name="mcpTokenName"
+                      aria-label="MCP token name"
+                      placeholder="Claude Code"
+                      value={mcpTokenName}
+                      onChange={(e) => setMcpTokenName(e.target.value)}
+                      disabled={mcpTokensBusy || !mcpBaseUrl}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={mcpTokensBusy || !mcpBaseUrl}
+                    onClick={() => void runCreateMcpToken()}
+                  >
+                    Create MCP token
+                  </button>
+                </div>
+                {mcpTokenValue && (
+                  <p className="hint" data-testid="mcp-token-value">
+                    MCP token (copy it now): <code>{mcpTokenValue}</code>
+                  </p>
+                )}
+                {mcpTokens.filter((token) => token.revokedAt === null).length === 0 ? (
+                  <p className="hint">No active MCP tokens yet.</p>
+                ) : (
+                  <ul className="mcp-token-list">
+                    {mcpTokens
+                      .filter((token) => token.revokedAt === null)
+                      .map((token) => (
+                        <li key={token.id}>
+                          <span>
+                            <strong>{token.name}</strong> · created{" "}
+                            {new Date(token.createdAt).toLocaleDateString()}
+                          </span>
+                          <button
+                            type="button"
+                            className="secondary"
+                            disabled={mcpTokensBusy}
+                            onClick={() => void runRevokeMcpToken(token.id)}
+                          >
+                            Revoke
+                          </button>
+                        </li>
+                      ))}
+                  </ul>
+                )}
               </div>
-              <p className="hint">{clientNote(mcpClient)}</p>
+              <div className="settings-subsection">
+                <h3>Agent client</h3>
+                <label className="field">
+                  <span>Client</span>
+                  <select
+                    name="mcpClient"
+                    aria-label="MCP client"
+                    value={mcpClient}
+                    onChange={(e) => {
+                      setMcpClient(parseClient(e.target.value));
+                      setMcpCopied(false);
+                    }}
+                  >
+                    {MCP_CLIENTS.map((client) => (
+                      <option key={client} value={client}>
+                        {generateOnlineClientConfig(client, { url: mcpEndpoint || "https://your-sync-server/api/mcp", token: "x" }).label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <pre className="mcp-snippet" data-testid="mcp-snippet">{mcpText}</pre>
+                <div className="maintenance-row">
+                  <button type="button" className="secondary" onClick={() => void copyMcpConfig()}>
+                    {mcpCopied ? "Copied" : "Copy MCP config"}
+                  </button>
+                </div>
+                <p className="hint">{onlineClientNote(mcpClient)}</p>
+              </div>
             </section>
           )}
 

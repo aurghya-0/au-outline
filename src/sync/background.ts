@@ -35,6 +35,7 @@ export class BackgroundSync {
   #disposed = false;
   #activeId: string | null = null;
   #activeDone: { promise: Promise<void>; resolve: () => void } | null = null;
+  #exclusive: Promise<void> = Promise.resolve();
 
   constructor(opts: BackgroundSyncOptions) {
     this.#opts = opts;
@@ -78,6 +79,25 @@ export class BackgroundSync {
     if (this.#activeId === id && this.#activeDone) await this.#activeDone.promise;
   }
 
+  /**
+   * Run an in-app mutation against `id` without racing a background sync of that
+   * outline: waits for the current job and blocks new ones until `fn` finishes.
+   */
+  async runExclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const previous = this.#exclusive;
+    let release!: () => void;
+    this.#exclusive = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      await this.waitForOutline(id);
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
   dispose(): void {
     this.#disposed = true;
     if (this.#timer) {
@@ -99,6 +119,7 @@ export class BackgroundSync {
     for (const outline of outlines) {
       if (this.#disposed) return;
       if (this.#opts.isPaused?.()) return;
+      await this.#exclusive;
       if (outline.id === this.#opts.openOutlineId()) continue;
       const done = Promise.withResolvers<void>();
       this.#activeId = outline.id;

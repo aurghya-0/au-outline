@@ -8,8 +8,6 @@ src-tauri/target/
 src-tauri/gen/*
 !src-tauri/gen/android/
 test-results/
-dist-mcp/
-src-tauri/binaries/
 playwright-report/
 *.local
 sync-worker/.dev.vars

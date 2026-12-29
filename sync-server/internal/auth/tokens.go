@@ -15,6 +15,7 @@ import (
 const (
 	SessionCookieName = "au_session"
 	DeviceTokenPrefix = "auo_"
+	McpTokenPrefix    = "aum_"
 	UsernameMaxLen    = 64
 	PasswordMaxLen    = 512
 )
@@ -56,6 +57,15 @@ func NewDeviceToken() (string, error) {
 		return "", err
 	}
 	return DeviceTokenPrefix + token, nil
+}
+
+// NewMcpToken returns an "aum_" prefixed 32-byte base64url token for online MCP clients.
+func NewMcpToken() (string, error) {
+	token, err := RandomToken(32)
+	if err != nil {
+		return "", err
+	}
+	return McpTokenPrefix + token, nil
 }
 
 // HashToken returns the hex sha256 of a token; only this value is stored in Postgres.

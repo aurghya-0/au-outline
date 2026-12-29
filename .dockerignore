@@ -9,7 +9,6 @@ data
 sync-data
 test-results
 src-tauri/target
-src-tauri/binaries
 **/*.log
 .env
 *.tsbuildinfo

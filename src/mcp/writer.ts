@@ -10,7 +10,8 @@ import { appendAudit } from "./audit";
 import type { AuditClient } from "./audit";
 import { callBridge, readBridgeFile } from "./bridgeClient";
 import { WriteError } from "./codes";
-import { FsOutlineStorage, isValidOutlineId } from "./fsStorage";
+import { FsOutlineStorage } from "./fsStorage";
+import { isValidOutlineId } from "./ids";
 import { acquireOutlineLock, isLockStale, parseOutlineLock } from "./lock";
 import type { AcquiredLock } from "./lock";
 import {

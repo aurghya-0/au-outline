@@ -72,6 +72,9 @@ func (a *App) ResetTestState(ctx context.Context) error {
 	if a.live != nil {
 		a.live.reset()
 	}
+	if a.mcp != nil {
+		a.mcp.reset()
+	}
 	a.Limiter.Reset()
 	return a.seedTestUser(ctx)
 }

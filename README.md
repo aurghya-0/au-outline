@@ -26,12 +26,12 @@
 Local-first outline notes for desktop and web, with optional self-hosted sync (Go + Postgres) that also serves the web app.
 
 - **Desktop:** Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows and incremental row cache. Local-only by default, no account or telemetry.
-- **Android:** Tauri v2 Android app (`com.auoutline.app`) reusing the same React/Loro core with the mobile shell (compact header with Find/More menu, drawer, touch editing bar above the keyboard, hardware back closes menus/search/pages/settings, no auto-keyboard on load/settings/node pages), Android Keystore-backed secrets, Storage Access Framework import/export, and system status/navigation bar backgrounds + icon contrast that follow the active light/dark theme (`#f6f6f7` / `#0e0f12`). The desktop-only MCP sidecar is hidden on Android.
+- **Android:** Tauri v2 Android app (`com.auoutline.app`) reusing the same React/Loro core with the mobile shell (compact header with Find/More menu, drawer, touch editing bar above the keyboard, hardware back closes menus/search/pages/settings, no auto-keyboard on load/settings/node pages), Android Keystore-backed secrets, Storage Access Framework import/export, and system status/navigation bar backgrounds + icon contrast that follow the active light/dark theme (`#f6f6f7` / `#0e0f12`). The online MCP server works from Android too when signed in to sync.
 - **Outline tools:** multiple outlines, Outline / Kanban / Tasks views, multi-row selection and bulk edits, drag-and-drop, subtree copy/cut/paste, undo/redo, node pages/deep links, cross-outline search, `#tags`, `((nodeId|alias))` mirrors/backlinks, history checkpoints, reminders, status chips, Markdown/OPML/JSON import/export.
 - **Editing:** inline Markdown, MathJax TeX math, Markdown checkboxes (Enter continues with a new unchecked checkbox), semantic date/time/reminder highlighting, four high-contrast neutral light/dark palettes with vibrant accents (red, blue #1D5BFF, purple, grey), and serif/sans/monospace writing fonts.
 - **Web + sync:** responsive web shell with a mobile touch edit bar, overflow actions menu and cloud-check sync indicator, public landing page (including real product screenshot plates), sign-in/sign-up/account centre, IndexedDB storage, Web Locks, memory-only E2E encryption key, and an Admin dashboard for `admin`/`superadmin` accounts.
 - **Sharing + multiplayer:** share an outline by username as editor or viewer; server-side memberships/ACL, read-only viewer mode, live WebSocket presence, remote cursors/selections, row presence badges and immediate update wakeups with `/wait` fallback.
-- **MCP:** local stdio server (`au-outline-mcp`) for coding agents with read tools/resources and opt-in writes (app bridge or locked standalone mode).
+- **MCP:** online MCP server hosted by your sync server (`/api/mcp`, Streamable HTTP with per-user MCP tokens) that relays agent requests to the running app over an authenticated WebSocket, so desktop, Android and web can all serve synced outlines without a desktop sidecar.
 
 Docs: [`docs/plan.md`](docs/plan.md) for architecture and milestones, [`docs/mcp.md`](docs/mcp.md) for MCP.
 
@@ -39,7 +39,7 @@ Docs: [`docs/plan.md`](docs/plan.md) for architecture and milestones, [`docs/mcp
 
 ## 🚀 Quick start
 
-Requirements: Rust stable with [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and WebView2 on Windows. Go 1.24+ / Postgres 17 (or Docker Compose) are needed for sync/web; Bun 1.5 only for building the standalone MCP sidecar. Android builds additionally need JDK 21, the Android SDK (platform 37 + build-tools 37.0.0) and NDK `27.0.12077973` — see [Android app](#-android-app).
+Requirements: Rust stable with [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and WebView2 on Windows. Go 1.24+ / Postgres 17 (or Docker Compose) are needed for sync/web and the online MCP server. Android builds additionally need JDK 21, the Android SDK (platform 37 + build-tools 37.0.0) and NDK `27.0.12077973` — see [Android app](#-android-app).
 
 ```bash
 pnpm install
@@ -71,7 +71,6 @@ pnpm dev                                # Vite on :1420, proxies /api to :8787
 | `pnpm test:go` | Go tests (`TEST_DATABASE_URL` enables Postgres integration) |
 | `pnpm e2e` | Playwright E2E tests |
 | `pnpm bench` / `pnpm bench:10k` | 100k-node / fast 10k-node performance gates |
-| `pnpm mcp` / `pnpm mcp:build` / `pnpm mcp:bench` | Run, build, or benchmark the MCP sidecar |
 | `pnpm tauri dev` / `pnpm tauri build` | Run or build the desktop app |
 | `pnpm android:dev` / `pnpm android:build` / `pnpm android:build:aab` | Run on Android, build a release APK, or build an Android App Bundle (`tauri android`) |
 
@@ -86,7 +85,7 @@ cargo test
 
 ## 🤖 Android app
 
-The Android target lives in the committed Tauri project under `src-tauri/gen/android` (package `com.auoutline.app`, minSdk 24, compile/targetSdk 37). It reuses the desktop local-first core and local file storage but uses the responsive mobile shell, Android Keystore-backed sync/E2E secrets (`AndroidBridge.kt` via JNI), Storage Access Framework import/export, and hides the desktop-only MCP settings.
+The Android target lives in the committed Tauri project under `src-tauri/gen/android` (package `com.auoutline.app`, minSdk 24, compile/targetSdk 37). It reuses the desktop local-first core and local file storage but uses the responsive mobile shell, Android Keystore-backed sync/E2E secrets (`AndroidBridge.kt` via JNI), Storage Access Framework import/export, and the same online MCP settings as desktop/web.
 
 Prerequisites: JDK 21, Android SDK platform 37 + build-tools 37.0.0 + platform-tools, NDK `27.0.12077973`, and Rust Android targets (`rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`).
 
@@ -109,7 +108,7 @@ Release AABs include native debug symbols for Play Console: the Gradle build set
 ## 🏗️ CI and releases
 
 - `ci.yml` runs typecheck, Vitest, the 10k benchmark gate, builds, Playwright E2E, Docker image build, and Rust fmt/clippy/tests.
-- `release.yml` runs on `v*` tags (or manual dispatch with a matching tag), verifies app versions, builds the MCP sidecar and unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server tarballs (`amd64`/`arm64`), and publishes a GitHub Release with `SHA256SUMS.txt`.
+- `release.yml` runs on `v*` tags (or manual dispatch with a matching tag), verifies app versions, builds unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server tarballs (`amd64`/`arm64`), and publishes a GitHub Release with `SHA256SUMS.txt`.
 - Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.3.1`](https://github.com/aurghya-0/au-outline/releases/tag/v0.3.1).
 
 ---
@@ -204,18 +203,18 @@ docker compose exec app au-outline-sync user role alice superadmin
 
 ## 🔌 MCP server
 
-`au-outline-mcp` is a local stdio MCP server for Codex, Claude Code, Antigravity, Pi and Oh My Pi. It never opens a public port; writes are opt-in and route through the authenticated app bridge or locked standalone mode.
+The sync server hosts an **online MCP server** at `<sync-url>/api/mcp` (MCP Streamable HTTP) for Codex, Claude Code, Antigravity, Pi and Oh My Pi. The app connects outbound to the server over an authenticated WebSocket (`/api/mcp/host`, single-use ticket) and executes MCP tool/resource requests locally, so E2E keys and plaintext outlines stay in the app. Desktop, Android and the web app can serve online MCP while signed in to sync and running; no desktop sidecar or public app listener is needed.
 
 ```bash
-pnpm mcp:build                                  # dist-mcp/au-outline-mcp(.exe) + installer copies
-./dist-mcp/au-outline-mcp.exe config claude     # setup command + exact snippet
-./dist-mcp/au-outline-mcp.exe --data-dir "$APPDATA/com.auoutline.app" --read-only
+# In app Settings -> MCP server: create an MCP token and copy a client config,
+# or from a logged-in browser/device session:
+curl -X POST <sync-url>/api/mcp/tokens   -H 'Authorization: Bearer <device-token>' -H 'Content-Type: application/json'   -d '{"name":"Claude Code"}'
 ```
 
 - **Reads:** `list_outlines`, `get_outline`, `get_node`, `search_outlines`, `export_outline`; resources `outline://{outlineId}` and `outline://{outlineId}/node/{nodeId}`.
-- **Opt-in writes:** create/rename/delete outlines, Markdown/paste append, node edits/moves/indentation/deletion, batch `apply_edits` (dryRun/idempotency/expectedVersion), history list/restore.
-- **Safety:** per-outline lock (app/sidecar, stale lease recovery), authenticated `127.0.0.1` bridge, expected-version conflicts, idempotency cache, pre-write checkpoints, limits and audit log; `--read-only` forces writes off.
-- **Settings → MCP server** (desktop only): sidecar path, copyable configs, write toggle, bridge status and stop/start controls. See [`docs/mcp.md`](docs/mcp.md) for compatibility, write semantics and measurements.
+- **Opt-in writes:** off by default; enable **Settings → MCP server → Allow MCP writes**. Tools cover create/rename/delete outlines, Markdown/paste append, node edits/moves/indentation/deletion, batch `apply_edits` (dryRun/idempotency/expectedVersion), and history list/restore. Writes route through the app's storage/live outline session and sync, with expected-version conflicts, pre-write checkpoints and limits.
+- **Auth & tokens:** MCP clients send `Authorization: Bearer aum_…`; tokens are created/revoked in Settings → MCP server (or `/api/mcp/tokens`), stored hashed in Postgres, and scoped only to the MCP endpoint. The app host connection uses the normal sync session/device auth.
+- **Settings → MCP server** (desktop, Android and web): online/offline app connection status, endpoint URL, write toggle, token create/revoke, and copyable client configs for HTTP transport. See [`docs/mcp.md`](docs/mcp.md) for protocol details, tool semantics and limits.
 
 ---
 
@@ -227,7 +226,7 @@ src-tauri/               Rust desktop shell: persistence, keychain, HTTP, Tauri 
 sync-server/             Go API + CLI, Postgres migrations, blob store, auth/account, sync protocol, tests
 src/ui/WebShell.tsx      responsive web shell
 Dockerfile, compose.yaml, .env.example, deploy/   web + sync server + Postgres + VPS/Caddy deploy
-scripts/                 benchmarks, test harness, MCP build/bench
+scripts/                 benchmarks and sync test harness
 tests/e2e/               Playwright end-to-end tests
 docs/                    plan.md (architecture/milestones) and mcp.md
 ```
@@ -238,11 +237,10 @@ docs/                    plan.md (architecture/milestones) and mcp.md
 
 | Suite | Coverage |
 |---|---|
-| `pnpm test` | **261 Vitest tests** (36 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, live presence/reconnect, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP |
-| `pnpm test:go` | Go sync server tests: auth/roles, rate limits, blobs, admin APIs, accounts/sessions/password/delete, cursor sync, snapshots/tombstones, static/security; Postgres integration with `TEST_DATABASE_URL` |
-| `pnpm e2e` | **87 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, home screenshots, writing fonts, account settings, admin dashboard/roles, mobile drawer/tree/header menu/edit bar, kanban board/tasks list, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, shared-outline presence/cursors/roles, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
+| `pnpm test` | **264 Vitest tests** (37 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, live presence/reconnect, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP server + online host |
+| `pnpm test:go` | Go sync server tests: auth/roles, rate limits, blobs, admin APIs, accounts/sessions/password/delete, cursor sync, snapshots/tombstones, online MCP tokens/host relay/Streamable HTTP gateway, static/security; Postgres integration with `TEST_DATABASE_URL` |
+| `pnpm e2e` | **88 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, home screenshots, writing fonts, account settings, admin dashboard/roles, mobile drawer/tree/header menu/edit bar, kanban board/tasks list, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, shared-outline presence/cursors/roles, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
 | `pnpm bench` | 100k-node gates: load ≤ 1.5 s, flatten ≤ 300 ms, collapse ≤ 5 ms, search ≤ 100 ms, RSS ≤ 500 MB (`bench:10k` in CI) |
-| `pnpm mcp:bench` | 100k MCP gates: first/second page ≤ 500 ms, warm search ≤ 100 ms |
 | Rust tests | **10 tests**: framed logs, shared MCP fixture parity, path/URL validation, keychain and settings/sync state |
 
 <div align="center">

@@ -29,6 +29,7 @@ type App struct {
 	testMu  sync.RWMutex
 	waiters *waitBroker
 	live    *liveHub
+	mcp     *mcpHub
 }
 
 func New(s *store.Store, b *blobs.Store, cfg config.Config) *App {
@@ -43,6 +44,7 @@ func New(s *store.Store, b *blobs.Store, cfg config.Config) *App {
 		gate:    newHashGate(2),
 		waiters: newWaitBroker(),
 		live:    newLiveHub(),
+		mcp:     newMcpHub(),
 	}
 }
 
@@ -75,7 +77,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if path == "/api" || strings.HasPrefix(path, "/api/") {
-		if a.Config.TestMode && !isLiveWebSocketPath(path) {
+		if a.Config.TestMode && !isLiveWebSocketPath(path) && !isMcpHostWebSocketPath(path) {
 			a.testMu.RLock()
 			defer a.testMu.RUnlock()
 		}
@@ -164,6 +166,8 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request, ip string) error 
 		return nil
 	case "auth":
 		return a.routeAuth(w, r, seg, ip)
+	case "mcp":
+		return a.routeMcp(w, r, seg)
 	case "devices":
 		auth, err := a.requireSession(r)
 		if err != nil {
@@ -194,6 +198,10 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request, ip string) error 
 
 func isLiveWebSocketPath(path string) bool {
 	return strings.HasPrefix(path, "/api/outlines/") && strings.HasSuffix(path, "/live")
+}
+
+func isMcpHostWebSocketPath(path string) bool {
+	return path == "/api/mcp/host"
 }
 
 // EnsureTestUser seeds tester/test-password when test mode starts against an empty DB.

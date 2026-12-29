@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-Tauri v2 + Rust shell + web SPA, React 19 + TypeScript + Vite, Loro CRDT, optional first-party self-hosted Go sync server (Go + Postgres + filesystem blobs, Docker Compose), stdio MCP sidecar (desktop only).
+Tauri v2 + Rust shell + web SPA, React 19 + TypeScript + Vite, Loro CRDT, optional first-party self-hosted Go sync server (Go + Postgres + filesystem blobs, Docker Compose), online MCP server hosted by the sync server, with app-hosted tool execution over WebSocket.
 
 ## Users
 
@@ -16,15 +16,15 @@ Individuals who keep outlines for notes, plans, reading lists, and work logs. Th
 
 ## Product Purpose
 
-A fast, private, local-first outline editor in the spirit of Workflowy and Dynalist. Nodes nest arbitrarily, edits save locally with undo/redo and history checkpoints, outlines can optionally sync through a self-hosted server, and local coding agents can read and edit desktop outlines through an stdio MCP server.
+A fast, private, local-first outline editor in the spirit of Workflowy and Dynalist. Nodes nest arbitrarily, edits save locally with undo/redo and history checkpoints, outlines can optionally sync through a self-hosted server, and coding agents can read and edit synced outlines through an online MCP server relayed to the running app.
 
 ## Positioning
 
-An outline editor that keeps the linear keyboard editing model instant while adding optional end-to-end encrypted sync and a local, opt-in MCP write bridge. The desktop app requires no account and stays local-only until you sign in; the web app is a login-gated desk served from your own server. No network listener is opened for MCP; data lives locally first.
+An outline editor that keeps the linear keyboard editing model instant while adding optional end-to-end encrypted sync and an opt-in online MCP server relayed through the self-hosted sync server. The desktop app requires no account and stays local-only until you sign in; the web app is a login-gated desk served from your own server. MCP clients authenticate to the sync server with scoped MCP tokens; outline data and E2E keys stay in the app.
 
 ## Operating Context
 
-Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux builds produced in CI. Users keep multiple outlines in a compact numbered sidebar index with a palette footer (no masthead icon or program name), write nested bullets, use inline Markdown, semantic date/time/reminder highlighting, MathJax math, inline clickable `#tags`, optional clickable progress/horizon status chips, mirrors, history checkpoints, full-text search, and a focused node-page view with a hierarchy banking line up to the root ancestor. Four palettes (blue, grey, red, purple), each with light and dark modes, are available from the sidebar footer and Settings Appearance. Coding agents use the MCP sidecar through an authenticated loopback bridge when the app is open, or standalone under a per-outline lock when closed.
+Desktop app on Windows ARM64 (currently verified), with Windows x64 and Linux builds produced in CI. Users keep multiple outlines in a compact numbered sidebar index with a palette footer (no masthead icon or program name), write nested bullets, use inline Markdown, semantic date/time/reminder highlighting, MathJax math, inline clickable `#tags`, optional clickable progress/horizon status chips, mirrors, history checkpoints, full-text search, and a focused node-page view with a hierarchy banking line up to the root ancestor. Four palettes (blue, grey, red, purple), each with light and dark modes, are available from the sidebar footer and Settings Appearance. Coding agents use the online MCP endpoint on the sync server while an app (desktop, Android or web) is connected and serving outlines.
 
 ## Capabilities and Constraints
 
@@ -49,7 +49,7 @@ The product name is `au-outline`. The repo ships a simple banner at `docs/assets
 
 - `README.md` — feature scope, shortcuts, setup, known limits.
 - `docs/plan.md` — architecture, data model, budgets, milestones, risks.
-- `docs/mcp.md` — MCP tools, bridge, storage and limits.
+- `docs/mcp.md` — online MCP protocol, tools, tokens and limits.
 - `docs/assets/banner.svg` — existing banner asset.
 - `src/` — incumbent implementation and tests; default app data includes real outline content.
 - No marketing screenshots, customer quotes, testimonials, or external imagery exist in the repo.

@@ -2,7 +2,10 @@ import { lstat, mkdir, open, readFile, realpath, rename, rm } from "node:fs/prom
 import os from "node:os";
 import path from "node:path";
 import { ToolError } from "./errors";
+import { requireOutlineId } from "./ids";
 import type { OpenOutlineData, OutlineStorage } from "../persistence";
+
+export { isValidOutlineId, requireOutlineId } from "./ids";
 
 export const MAX_RECORD_BYTES = 64 * 1024 * 1024;
 export const MAX_SNAPSHOT_BYTES = 256 * 1024 * 1024;
@@ -10,18 +13,7 @@ export const MAX_LOG_BYTES = 512 * 1024 * 1024;
 export const MAX_INDEX_BYTES = 4 * 1024 * 1024;
 export const MAX_LOCK_BYTES = 64 * 1024;
 
-const OUTLINE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HEADER_BYTES = 8;
-
-export function isValidOutlineId(id: string): boolean {
-  return OUTLINE_ID_RE.test(id);
-}
-
-export function requireOutlineId(id: string): void {
-  if (!isValidOutlineId(id)) {
-    throw new ToolError("invalid_outline_id", "Outline id must be 1-64 ASCII letters, digits, '-' or '_'");
-  }
-}
 
 /** Compile-time CRC32 table, same polynomial as crc32fast in Rust. */
 const CRC_TABLE = new Uint32Array(256);

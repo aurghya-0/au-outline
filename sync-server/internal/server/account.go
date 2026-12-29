@@ -212,6 +212,11 @@ func (a *App) handleChangePassword(w http.ResponseWriter, r *http.Request, actx 
 			now, actx.UserID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(r.Context(),
+			"UPDATE mcp_tokens SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL",
+			now, actx.UserID); err != nil {
+			return err
+		}
 		newToken, err = a.createSession(r.Context(), tx, actx.UserID, r)
 		return err
 	})

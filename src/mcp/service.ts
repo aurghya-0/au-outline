@@ -12,8 +12,7 @@ import type { GlobalSearchHit } from "../search/globalSearch";
 import type { OutlineStore } from "../store/outlineStore";
 import { ToolError } from "./errors";
 import { frontierOf } from "./operations";
-import { isValidOutlineId } from "./fsStorage";
-import type { FsOutlineStorage } from "./fsStorage";
+import { isValidOutlineId } from "./ids";
 
 export const DEFAULT_PAGE_LIMIT = 200;
 export const MAX_PAGE_LIMIT = 1000;
@@ -26,6 +25,13 @@ export const MAX_ROW_TEXT_CHARS = 16_000;
 export const MAX_SUMMARY_TEXT_CHARS = 200;
 
 const MAX_CACHED_OUTLINES = 3;
+
+export interface McpReadStorage extends OutlineStorage {
+  /** Cheap signature used to invalidate cached stores when storage changes. */
+  signature(id: string): Promise<string>;
+  /** Whether the outline has local sync state (used for the localOnly marker). */
+  hasSyncState(id: string): Promise<boolean>;
+}
 
 export interface OutlineServiceOptions {
   maxNodes?: number;
@@ -88,8 +94,28 @@ interface SearchCursor {
   o: number;
 }
 
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
 function encodeCursor(cursor: OutlineCursor | SearchCursor): string {
-  return Buffer.from(JSON.stringify(cursor), "utf8").toString("base64url");
+  return bytesToBase64Url(utf8Encoder.encode(JSON.stringify(cursor)));
 }
 
 function decodeBase64Json(cursor: string): unknown {
@@ -97,7 +123,7 @@ function decodeBase64Json(cursor: string): unknown {
     throw new ToolError("invalid_cursor", "Cursor is not a valid pagination cursor");
   }
   try {
-    return JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    return JSON.parse(utf8Decoder.decode(base64UrlToBytes(cursor)));
   } catch {
     throw new ToolError("invalid_cursor", "Cursor is not a valid pagination cursor");
   }
@@ -156,12 +182,16 @@ function clipRowText(text: string, maxChars: number): { text: string; truncated:
 }
 
 function byteLength(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8");
+  return utf8Encoder.encode(JSON.stringify(value)).length;
+}
+
+function byteLengthUtf8(value: string): number {
+  return utf8Encoder.encode(value).length;
 }
 
 /** Read-only view over local outlines shared by MCP tools and resources. */
 export class OutlineService {
-  readonly #storage: FsOutlineStorage;
+  readonly #storage: McpReadStorage;
   readonly #maxNodes: number;
   readonly #maxCachedOutlines: number;
   readonly #now: () => Date;
@@ -171,7 +201,7 @@ export class OutlineService {
   readonly #search: GlobalSearchIndex;
   #entriesCache: OutlineIndexEntry[] = [];
 
-  constructor(storage: FsOutlineStorage, options: OutlineServiceOptions = {}) {
+  constructor(storage: McpReadStorage, options: OutlineServiceOptions = {}) {
     this.#storage = storage;
     this.#maxNodes = options.maxNodes ?? MAX_OUTLINE_NODES;
     this.#maxCachedOutlines = options.maxCachedOutlines ?? MAX_CACHED_OUTLINES;
@@ -628,7 +658,7 @@ export class OutlineService {
         2,
       );
     }
-    const bytes = Buffer.byteLength(content, "utf8");
+    const bytes = byteLengthUtf8(content);
     if (bytes > MAX_EXPORT_BYTES) {
       throw new ToolError("outline_too_large", `Export is ${bytes} bytes (limit ${MAX_EXPORT_BYTES})`);
     }
@@ -664,10 +694,10 @@ export class OutlineService {
   }
 
   #capResource(content: string): string {
-    if (Buffer.byteLength(content, "utf8") <= MAX_EXPORT_BYTES) return content;
+    if (byteLengthUtf8(content) <= MAX_EXPORT_BYTES) return content;
     const warning = "\n\n<!-- truncated: outline exceeds 5 MB export limit -->\n";
     let text = content.slice(0, Math.floor(MAX_EXPORT_BYTES / 2));
-    while (Buffer.byteLength(text + warning, "utf8") > MAX_EXPORT_BYTES) text = text.slice(0, Math.floor(text.length * 0.9));
+    while (byteLengthUtf8(text + warning) > MAX_EXPORT_BYTES) text = text.slice(0, Math.floor(text.length * 0.9));
     return text + warning;
   }
 }

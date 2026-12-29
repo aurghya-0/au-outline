@@ -129,3 +129,87 @@ export function formatClientConfig(config: ClientConfig): string {
     `Note: ${clientNote(config.client)}`,
   ].join("\n");
 }
+
+export interface OnlineMcpEndpoint {
+  url: string;
+  token: string;
+}
+
+export interface OnlineClientConfig {
+  client: McpClient;
+  label: string;
+  configPath: string;
+  configFormat: "toml" | "json";
+  setupCommand: string;
+  snippet: string;
+  url: string;
+}
+
+export function generateOnlineClientConfig(
+  client: McpClient,
+  endpoint: OnlineMcpEndpoint,
+): OnlineClientConfig {
+  const info = CLIENT_INFO[client];
+  const token = endpoint.token || "<YOUR_MCP_TOKEN>";
+  const auth = `Bearer ${token}`;
+  const jsonPayload: Record<string, unknown> = {
+    mcpServers: {
+      "au-outline": {
+        type: "http",
+        url: endpoint.url,
+        headers: { Authorization: auth },
+      },
+    },
+  };
+  if (client === "pi") jsonPayload.$schema = "https://pi.dev/schemas/mcp.schema.json";
+  let setupCommand: string;
+  switch (client) {
+    case "codex":
+      setupCommand = `codex mcp add au-outline --url ${quoteArg(endpoint.url)} --header ${quoteArg(`Authorization: ${auth}`)}`;
+      break;
+    case "claude":
+      setupCommand = `claude mcp add --transport http --scope user au-outline ${quoteArg(endpoint.url)} --header ${quoteArg(`Authorization: ${auth}`)}`;
+      break;
+    case "antigravity":
+      setupCommand = `agy mcp add --transport http au-outline ${quoteArg(endpoint.url)}`;
+      break;
+    case "pi":
+      setupCommand = `pi mcp add --transport http au-outline ${quoteArg(endpoint.url)}`;
+      break;
+    case "omp":
+      setupCommand = `/mcp add --transport http au-outline ${quoteArg(endpoint.url)} --header ${quoteArg(`Authorization: ${auth}`)}`;
+      break;
+  }
+  const snippet =
+    info.format === "toml"
+      ? [
+          "[mcp_servers.au-outline]",
+          `url = ${tomlString(endpoint.url)}`,
+          `http_headers = { Authorization = ${tomlString(auth)} }`,
+        ].join("\n")
+      : JSON.stringify(jsonPayload, null, 2);
+  return {
+    client,
+    label: info.label,
+    configPath: info.configPath,
+    configFormat: info.format,
+    setupCommand,
+    snippet,
+    url: endpoint.url,
+  };
+}
+
+export function onlineClientNote(client: McpClient): string {
+  switch (client) {
+    case "codex":
+      return "Adds an HTTP [mcp_servers.au-outline] table with the Authorization header. Restart Codex after editing by hand.";
+    case "claude":
+      return "Uses the Streamable HTTP transport with an Authorization header; the JSON snippet works for .mcp.json or user scope.";
+    case "antigravity":
+      return "Antigravity shares mcp_config.json across App/IDE/CLI; add the Authorization header in the raw config if the CLI does not accept it.";
+    case "pi":
+      return "Pi validates the file against https://pi.dev/schemas/mcp.schema.json; run `pi mcp list` to verify.";
+    case "omp":
+      return "Run the /mcp add command inside an omp session, or edit the JSON file and run /mcp reload.";
+  }
+}

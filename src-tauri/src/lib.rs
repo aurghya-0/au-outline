@@ -1,6 +1,5 @@
 #[cfg(target_os = "android")]
 mod android;
-mod bridge;
 mod files;
 mod keychain;
 mod net;
@@ -126,12 +125,6 @@ pub fn run() {
             fs::create_dir_all(&dir)?;
             app.manage(files::DataDir(dir.clone()));
             app.manage(net::HttpClient::new()?);
-            app.manage(bridge::AppOutlineLock::default());
-            #[cfg(desktop)]
-            app.manage(
-                bridge::McpBridge::start(app.handle().clone(), dir.clone())
-                    .map_err(std::io::Error::other)?,
-            );
             let log_path = dir.join("startup.log");
             {
                 let mut f = OpenOptions::new()
@@ -175,14 +168,7 @@ pub fn run() {
             keychain::sync_e2e_key_read,
             keychain::sync_e2e_key_write,
             keychain::sync_e2e_key_delete,
-            net::sync_http,
-            bridge::mcp_bridge_status,
-            bridge::mcp_sidecar_path,
-            bridge::mcp_bridge_set_enabled,
-            bridge::mcp_bridge_respond,
-            bridge::outline_lock_acquire,
-            bridge::outline_lock_heartbeat,
-            bridge::outline_lock_release
+            net::sync_http
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
