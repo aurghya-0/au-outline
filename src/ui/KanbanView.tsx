@@ -1,7 +1,7 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import type { DragEvent } from "react";
 import { parseCheckboxPrefix } from "../model/checkbox";
-import type { HorizonStatus, ProgressStatus } from "../model/status";
+import type { ProgressStatus } from "../model/status";
 import type { NodeId, Row } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 import { Icon } from "./Icon";
@@ -16,48 +16,36 @@ interface KanbanViewProps {
   readOnly?: boolean;
 }
 
-type BoardDimension = "progress" | "horizon";
-
 interface BoardColumn {
   id: string;
   label: string;
-  value: ProgressStatus | HorizonStatus | null;
+  value: ProgressStatus;
 }
 
 const PROGRESS_COLUMNS: BoardColumn[] = [
-  { id: "unset", label: "Unassigned", value: null },
   { id: "todo", label: "TODO", value: "todo" },
   { id: "doing", label: "DOING", value: "doing" },
   { id: "done", label: "DONE", value: "done" },
 ];
 
-const HORIZON_COLUMNS: BoardColumn[] = [
-  { id: "unset", label: "Unscheduled", value: null },
-  { id: "now", label: "NOW", value: "now" },
-  { id: "later", label: "LATER", value: "later" },
-];
-
 export function KanbanView({ store, onOpenNode, onTagClick, readOnly = false }: KanbanViewProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   useSyncExternalStore(subscribe, () => store.revision());
-  const [dimension, setDimension] = useState<BoardDimension>("progress");
   const [draggingId, setDraggingId] = useState<NodeId | null>(null);
   const [overColumn, setOverColumn] = useState<string | null>(null);
 
-  const columns = dimension === "progress" ? PROGRESS_COLUMNS : HORIZON_COLUMNS;
+  const columns = PROGRESS_COLUMNS;
   const rows = store.allRows();
   const grouped = new Map<string, Row[]>();
   for (const column of columns) grouped.set(column.id, []);
   for (const row of rows) {
-    const value =
-      dimension === "progress" ? store.progressOf(row.id) : store.horizonOf(row.id);
-    grouped.get(value ?? "unset")?.push(row);
+    const value = store.progressOf(row.id);
+    if (value !== null) grouped.get(value)?.push(row);
   }
 
   const applyColumn = (id: NodeId, column: BoardColumn) => {
     if (readOnly || !store.state.isLive(id)) return;
-    if (dimension === "progress") store.setProgress(id, column.value as ProgressStatus | null);
-    else store.setHorizon(id, column.value as HorizonStatus | null);
+    store.setProgress(id, column.value);
   };
 
   const handleDrop = (event: DragEvent<HTMLElement>, column: BoardColumn) => {
@@ -75,29 +63,11 @@ export function KanbanView({ store, onOpenNode, onTagClick, readOnly = false }: 
         <div>
           <h2>Kanban</h2>
           <p className="hint">
-            All rows grouped by {dimension}. Drag cards between columns, or use the status chips.
+            Rows with TODO, DOING or DONE. Drag cards between columns, or use the status chips.
           </p>
         </div>
-        <div className="view-segment" role="group" aria-label="Kanban grouping">
-          <button
-            type="button"
-            className={dimension === "progress" ? "active" : ""}
-            aria-pressed={dimension === "progress"}
-            onClick={() => setDimension("progress")}
-          >
-            Progress
-          </button>
-          <button
-            type="button"
-            className={dimension === "horizon" ? "active" : ""}
-            aria-pressed={dimension === "horizon"}
-            onClick={() => setDimension("horizon")}
-          >
-            Horizon
-          </button>
-        </div>
       </div>
-      <div className="kanban-board" role="group" aria-label={`Kanban by ${dimension}`}>
+      <div className="kanban-board" role="group" aria-label="Kanban by progress">
         {columns.map((column) => {
           const cards = grouped.get(column.id) ?? [];
           return (

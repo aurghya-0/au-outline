@@ -1,6 +1,6 @@
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { parseCheckboxPrefix } from "../model/checkbox";
-import type { NodeId, Row } from "../model/types";
+import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
 import { Icon } from "./Icon";
 import { RichText } from "./RichText";
@@ -16,15 +16,6 @@ interface TasksViewProps {
 
 type TaskFilter = "all" | "open" | "done";
 
-function isTaskRow(store: OutlineStore, row: Row): boolean {
-  const text = store.getText(row.id);
-  return (
-    parseCheckboxPrefix(text) !== null ||
-    store.progressOf(row.id) !== null ||
-    store.horizonOf(row.id) !== null
-  );
-}
-
 function taskDone(store: OutlineStore, id: NodeId, text: string): boolean {
   const checkbox = parseCheckboxPrefix(text);
   return checkbox?.checked === true || store.progressOf(id) === "done";
@@ -35,7 +26,9 @@ export function TasksView({ store, onOpenNode, onTagClick, readOnly = false }: T
   useSyncExternalStore(subscribe, () => store.revision());
   const [filter, setFilter] = useState<TaskFilter>("all");
 
-  const tasks = store.allRows().filter((row) => isTaskRow(store, row));
+  const tasks = store
+    .allRows()
+    .filter((row) => store.progressOf(row.id) !== null || store.horizonOf(row.id) !== null);
   const doneCount = tasks.filter((row) => taskDone(store, row.id, store.getText(row.id))).length;
   const counts = { all: tasks.length, open: tasks.length - doneCount, done: doneCount };
   const visible = tasks.filter((row) => {
@@ -50,7 +43,7 @@ export function TasksView({ store, onOpenNode, onTagClick, readOnly = false }: T
         <div>
           <h2>Tasks</h2>
           <p className="hint">
-            Checkbox tasks and rows with TODO/DOING/DONE or NOW/LATER status.
+            Rows with TODO, DOING, DONE, NOW or LATER status.
           </p>
         </div>
         <div className="view-segment" role="group" aria-label="Task filter">
@@ -71,7 +64,7 @@ export function TasksView({ store, onOpenNode, onTagClick, readOnly = false }: T
       {visible.length === 0 ? (
         <p className="tasks-empty">
           {tasks.length === 0
-            ? "No tasks yet — add a [ ] checkbox or a TODO/DOING chip in the outline."
+            ? "No tasks yet — assign a TODO, DOING, DONE, NOW or LATER status in the outline."
             : filter === "done"
               ? "No completed tasks yet."
               : "No open tasks."}
