@@ -1,0 +1,135 @@
+name: android
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf \
+            libssl-dev pkg-config
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-37" \
+            "build-tools;37.0.0" \
+            "ndk;27.0.12077973"
+
+      - name: Configure Android toolchain environment
+        shell: bash
+        run: |
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          if [ ! -d "$sdk_root" ]; then
+            sdk_root="$HOME/.android/sdk"
+          fi
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$sdk_root/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk_root/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          test -d "$sdk_root/ndk/27.0.12077973"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Configure release signing
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AU_OUTLINE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.AU_OUTLINE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AU_OUTLINE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.AU_OUTLINE_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No AU_OUTLINE_KEYSTORE_BASE64 secret configured; artifacts will be unsigned."
+            {
+              echo "### Android signing"
+              echo "Artifacts are unsigned (no keystore secret configured)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::AU_OUTLINE_KEYSTORE_PASSWORD, AU_OUTLINE_KEY_ALIAS and AU_OUTLINE_KEY_PASSWORD must be set with AU_OUTLINE_KEYSTORE_BASE64"
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/au-outline-release.keystore"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          chmod 600 "$keystore"
+          echo "AU_OUTLINE_KEYSTORE_PATH=$keystore" >> "$GITHUB_ENV"
+          {
+            echo "### Android signing"
+            echo "Release keystore configured; APK and AAB will be signed."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build release APK and AAB
+        shell: bash
+        env:
+          AU_OUTLINE_KEYSTORE_PASSWORD: ${{ secrets.AU_OUTLINE_KEYSTORE_PASSWORD }}
+          AU_OUTLINE_KEY_ALIAS: ${{ secrets.AU_OUTLINE_KEY_ALIAS }}
+          AU_OUTLINE_KEY_PASSWORD: ${{ secrets.AU_OUTLINE_KEY_PASSWORD }}
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          chmod +x src-tauri/gen/android/gradlew
+          pnpm release:android
+          ls -lh dist-android
+
+      - name: Check build artifacts
+        shell: bash
+        run: |
+          apk_count="$(find dist-android -maxdepth 1 -name '*.apk' | wc -l)"
+          aab_count="$(find dist-android -maxdepth 1 -name '*.aab' | wc -l)"
+          test "$apk_count" -ge 1
+          test "$aab_count" -ge 1
+          cat dist-android/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-release
+          path: |
+            dist-android/*.apk
+            dist-android/*.aab
+            dist-android/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
