@@ -674,6 +674,21 @@ when E2E is enabled).
   drawer/search/settings/modal controls, and uses a scrollable settings tab row.
   Desktop web chrome and native desktop UI are unchanged.
 - **Sharing + multiplayer (implemented):** migration v4 moves outlines from per-user composite keys to global `outlines(id, owner_id, …)` plus `outline_members(outline_id, user_id, role, created_at)` and re-keys updates/snapshots by `outline_id`; existing rows become owner memberships. Every sync endpoint resolves membership with a shared `outlineAccess` helper (non-members 404, insufficient role 403, deleted 410 for sync); owners manage members via `GET/POST /api/outlines/:id/members` and `PATCH/DELETE /api/outlines/:id/members/:userId` (`me` for self-leave), editors write, viewers read only, only the owner deletes, and quota stays with the outline owner. Discovery adds shared outlines with `role/ownerId/ownerName` metadata, updates role changes, and removes revoked/missing shared copies; the sidebar shows Shared/View badges and Leave actions, the Share dialog manages roles, and views pass read-only mode through OutlineView/RowEditor/kanban/tasks (viewers pull but never push/compact; `remoteRequired` treats 404 as revoked). `POST /api/outlines/:id/live-ticket` issues a 30 s single-use ticket for WebSocket `/api/outlines/:id/live` (`coder/websocket`); a per-outline `liveHub` relays presence (`nodeId`, UTF-16 anchor/focus, view), update wakeups, role changes, revocation and deletion. `src/sync/live.ts` (`LiveSession`) owns ticket/reconnect, presence throttling and update wakeups; `OutlineView` publishes focused-row selection, `RemoteCursors` renders colored carets/selections (Range overlay on idle rows, textarea mirror on the focused row), and row badges show peers. Vite proxies `/api` with `ws: true`; Tauri CSP allows https/wss. Limits: single-node in-process hub (other instances fall back to `/wait`), E2E encrypted outlines cannot be shared until per-outline key envelopes land, and revoked offline copies disappear on next online discovery. Covered by Go ACL/quota/live tests, Vitest read-only/remote-required/live-session tests, and a multi-user Playwright flow (share, presence/cursors, simultaneous edits, viewer mode, leave).
+- **Public node links (implemented):** migration v7 adds
+  `outline_public_shares(token PK, outline_id FK, node_id, created_by, sha256, size,
+  created_at, updated_at, UNIQUE(outline_id, node_id))`; owners manage links with
+  `GET /api/outlines/:id/public-shares`, `PUT /api/outlines/:id/public-shares/:nodeId`
+  (raw JSON subtree snapshot, replaces old blob) and
+  `DELETE /api/outlines/:id/public-shares/:nodeId`. The client builds a subtree-only
+  snapshot (`root` plus flattened descendants with depth/text/progress/horizon) so
+  other branches never leave the owner device; a refresh effect re-uploads snapshots
+  while the owner’s outline is open and removes links for deleted nodes. Unauthenticated
+  `GET /api/public/shares/:token` serves the snapshot with `Cache-Control: no-store`
+  and returns 404 after revoke or outline deletion. `/share/:token` bypasses the
+  auth/IndexedDB gate and renders `PublicSharePage` read-only (no editor inputs);
+  node pages expose `Public link` / `NodeShareDialog` (create, copy, revoke). Public
+  share blobs are referenced by the orphan sweep, counted in owner quota, cleaned on
+  update/revoke/delete, and blocked for end-to-end encrypted outlines.
 - **Platform adapter:** one `Platform` boundary for storage, settings/secrets, dialogs
   and sync HTTP. Tauri keeps existing implementations; web uses IndexedDB, browser
   fetch, `<input type=file>`/Blob downloads (File System Access API optional where
@@ -995,6 +1010,7 @@ src/
     stateStorage.ts        IpcSyncStateStore (desktop commands / web IndexedDB sync store)
   openUrl.ts               safe http/https/mailto opener (Tauri open_url or window.open)
   routing.ts(+test)         hash routes for outline and node pages (#/outline/{id}/node/{nodeId})
+  publicShare.ts(+test)     node subtree share snapshots, validation, `/share/:token` path/URL helpers
   mathjax.ts, mathjaxEngine.ts(+test) lazy MathJax TeX-to-SVG renderer, cache and sanitization
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
@@ -1004,7 +1020,9 @@ src/
     OutlineView.tsx        view switch (Outline/Kanban/Tasks), virtualized rows, focus/keymap, node pages, search bar/results, rich text/tag/token clicks, checkbox toggles, progress/horizon chips, hierarchy banking line, multi-row selection, drag-drop, reminder scan, empty state
     KanbanView.tsx         progress-only kanban columns (TODO/DOING/DONE), draggable cards, status chips, parent crumbs, Open-in-outline
     TasksView.tsx          status task list (TODO/DOING/DONE/NOW/LATER rows), All/Open/Done filters and counts, completion toggles, Open-in-outline
-    NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering/tags/status chips, page-level keyboard shortcuts
+    NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering/tags/status chips, page-level shortcuts, Public link action
+    NodeShareDialog.tsx    owner public-link dialog: create/copy/revoke node snapshot links with focus trap
+    PublicSharePage.tsx    unauthenticated `/share/:token` read-only subtree page (rich text, status chips, read-only checkboxes)
     MathJax.tsx            lazy inline/display MathJax SVG component
     RichText.tsx           inline markdown + clickable #tag chips + semantic highlight + math renderer, safe links, editable token pills
     TaskCheckbox.tsx       square Markdown checkbox control
@@ -1033,7 +1051,7 @@ tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlin
  tests/e2e/views.spec.ts      kanban progress-only filter/drag/open, tasks status filter/toggle/open, mobile view fit
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts disposable Docker Postgres + Go sync server harness (`__reset`/`__dump` for E2E)
-sync-server/               Go API + CLI (`cmd/au-outline-sync`, `internal/{auth,blobs,config,ratelimit,server,store}`), embedded Postgres migrations, filesystem blobs, open signup/account APIs, cursor sync, hardening + tests
+sync-server/               Go API + CLI (`cmd/au-outline-sync`, `internal/{auth,blobs,config,ratelimit,server,store}`), embedded Postgres migrations, filesystem blobs, open signup/account APIs, cursor sync, public node share endpoints, hardening + tests
  Dockerfile, .dockerignore, compose.yaml, .env.example, deploy/deploy.sh, deploy/Caddyfile   web + sync-server + Postgres + prebuilt-binary/systemd or Docker VPS + Caddy
 src/mcp/                   online MCP host/session (`onlineHost.ts`), server API client (`onlineApi.ts`), app storage adapter (`appStorage.ts`), read service, shared MCP server/tool definitions, operations/errors
 sync-server/internal/server/mcp.go  online MCP gateway: MCP tokens, host tickets/WebSocket hub, Streamable HTTP `/api/mcp` relay
@@ -1046,6 +1064,7 @@ tests/e2e/fixtures.ts      auto-reset fixture (Go/Postgres /__reset before each 
 tests/e2e/account.spec.ts  open signup, account rename/password/device revoke/delete, mobile outline drawer
  tests/e2e/admin.spec.ts    superadmin storage insights/role/disable/enable, normal user hidden Admin, mobile fit
 tests/e2e/realtime.spec.ts two-client instant sync, offline/online conflict merge + recovery checkpoint
+tests/e2e/public-share.spec.ts node public link create/open/refresh/revoke and subtree-only payload
 ```
 
 ## Milestones
@@ -1501,10 +1520,10 @@ non-interactive session smoke still not recorded.
 
 ### Still out of scope after M10
 
-Mobile/iOS/Android clients, plugins, attachments/images, public links/invite
-acceptance/comments, per-outline encryption keys, and a rich-text block editor
-remain explicit non-goals (account-based sharing, permissions and live multiplayer
-are implemented above).
+Mobile/iOS/Android clients, plugins, attachments/images, invite acceptance, comments,
+per-outline encryption keys, and a rich-text block editor remain explicit non-goals
+(account-based sharing, permissions, live multiplayer and public node links are
+implemented above).
 The web client is implemented in v0.2.x; online MCP (HTTP endpoint + app relay) is
 implemented in M12/v0.4.1; OAuth 2.1 for `/api/mcp` (discovery metadata, PKCE
 code flow, per-account clients + dynamic registration, migration v6) followed in M13.
@@ -1514,7 +1533,7 @@ sync/deploy control remain out of scope.
 
 ## Testing
 
-**Current suite (v0.4.3 Go server + responsive web shell + admin dashboard + realtime sync + multiplayer + online MCP OAuth): 265 Vitest tests in 37 files, 88
+**Current suite (v0.4.3 Go server + responsive web shell + admin dashboard + realtime sync + multiplayer + public node links + online MCP OAuth): 268 Vitest tests in 38 files, 89
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
@@ -1556,7 +1575,8 @@ and include tests for the removed Cloudflare Worker where noted.
   rejection, update size/empty/limit checks, quota, outline scoping, cursor ordering and
   changes pagination, `(deviceId, seq)` idempotency + `409`, raw update/snapshot
   download with SHA-256, snapshot monotonicity/pruning/delta, tombstones blocking
-  writes, bounded long-poll wait, test-mode reset/dump and purge. `scripts/sync-test-server.ts`
+  writes, public node share create/update/revoke/ACL/quota and blob cleanup,
+  bounded long-poll wait, test-mode reset/dump and purge. `scripts/sync-test-server.ts`
   starts disposable Docker Postgres + the Go binary with `AU_OUTLINE_TEST_MODE=1`
   (`/__reset`, `/__dump`, `tester`/`test-password`); Playwright's auto fixture resets
   each test and the test-mode request gate serializes resets with in-flight API calls.

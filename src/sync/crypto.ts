@@ -1,6 +1,7 @@
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
 import { argon2id } from "@noble/hashes/argon2.js";
 import { base64ToBytes, bytesToBase64 } from "../ipc";
+import { SyncApiError } from "./transport";
 import type { SyncApi } from "./transport";
 
 const MAGIC = [0x41, 0x55, 0x4f, 0x31] as const;
@@ -205,6 +206,15 @@ export function wrapEncryptedApi(api: SyncApi, key: Uint8Array): SyncApi {
     waitForChanges: api.waitForChanges
       ? (outlineId, since, timeoutMs) => api.waitForChanges!(outlineId, since, timeoutMs)
       : undefined,
+    listPublicShares: () => {
+      throw new SyncApiError(403, "public sharing is not available for encrypted outlines");
+    },
+    putPublicShare: () => {
+      throw new SyncApiError(403, "public sharing is not available for encrypted outlines");
+    },
+    deletePublicShare: () => {
+      throw new SyncApiError(403, "public sharing is not available for encrypted outlines");
+    },
     listMembers: (outlineId) => api.listMembers(outlineId),
     addMember: (outlineId, username, role) => api.addMember(outlineId, username, role),
     updateMember: (outlineId, userId, role) => api.updateMember(outlineId, userId, role),

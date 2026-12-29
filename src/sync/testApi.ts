@@ -5,6 +5,7 @@ import type {
   DeleteResult,
   LiveTicket,
   OutlineMember,
+  PublicShareInfo,
   PutResult,
   RemoteOutline,
   RemoteSnapshot,
@@ -48,6 +49,7 @@ export class MemorySyncApi implements SyncApi {
   failPutSnapshot: ((outlineId: string) => Error | null) | null = null;
   failGetChanges: ((outlineId: string) => Error | null) | null = null;
   failGetUpdate: ((outlineId: string, cursor: number) => Error | null) | null = null;
+  publicShares = new Map<string, Map<string, PublicShareInfo>>();
   #waiters = new Map<string, Set<() => void>>();
 
   #notifyWaiters(outlineId: string): void {
@@ -194,6 +196,33 @@ export class MemorySyncApi implements SyncApi {
   async createLiveTicket(outlineId: string): Promise<LiveTicket> {
     this.calls.push({ method: "createLiveTicket", outlineId });
     return { ticket: "test-ticket", expiresAt: Date.now() + 30_000, role: "owner" };
+  }
+
+  async listPublicShares(outlineId: string): Promise<PublicShareInfo[]> {
+    this.calls.push({ method: "listPublicShares", outlineId });
+    return [...(this.publicShares.get(outlineId)?.values() ?? [])];
+  }
+
+  async putPublicShare(outlineId: string, nodeId: string, payload: Uint8Array): Promise<PublicShareInfo> {
+    this.calls.push({ method: "putPublicShare", outlineId, detail: `${nodeId}:${payload.length}` });
+    let shares = this.publicShares.get(outlineId);
+    if (!shares) {
+      shares = new Map();
+      this.publicShares.set(outlineId, shares);
+    }
+    const existing = shares.get(nodeId);
+    const info: PublicShareInfo = {
+      nodeId,
+      token: existing?.token ?? `testshare${nodeId}`.replace(/[^A-Za-z0-9_-]/g, "_"),
+      updatedAt: Date.now(),
+    };
+    shares.set(nodeId, info);
+    return info;
+  }
+
+  async deletePublicShare(outlineId: string, nodeId: string): Promise<void> {
+    this.calls.push({ method: "deletePublicShare", outlineId, detail: nodeId });
+    this.publicShares.get(outlineId)?.delete(nodeId);
   }
 
   async deleteOutline(outlineId: string): Promise<DeleteResult> {

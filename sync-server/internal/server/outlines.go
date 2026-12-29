@@ -144,6 +144,28 @@ func (a *App) routeOutlines(w http.ResponseWriter, r *http.Request, seg []string
 			return err
 		}
 		return a.handleLiveTicket(w, r, actx, outlineID)
+	case "public-shares":
+		if len(seg) == 4 {
+			if err := methodNotAllowed(r, http.MethodGet); err != nil {
+				return err
+			}
+			return a.handleListPublicShares(w, r, actx, outlineID)
+		}
+		if len(seg) == 5 {
+			nodeID := seg[4]
+			if !idRE.MatchString(nodeID) {
+				return httpErr(http.StatusBadRequest, "invalid node id")
+			}
+			switch r.Method {
+			case http.MethodPut:
+				return a.handlePutPublicShare(w, r, actx, outlineID, nodeID)
+			case http.MethodDelete:
+				return a.handleDeletePublicShare(w, r, actx, outlineID, nodeID)
+			default:
+				return httpErr(http.StatusMethodNotAllowed, "method not allowed")
+			}
+		}
+		return httpErr(http.StatusNotFound, "not found")
 	default:
 		return httpErr(http.StatusNotFound, "not found")
 	}
@@ -204,7 +226,8 @@ func (a *App) outlineUsedBytes(ctx context.Context, q store.Querier, ownerID str
 	var used int64
 	err := q.QueryRow(ctx, `SELECT
 		COALESCE((SELECT SUM(u.size) FROM outline_updates u JOIN outlines o ON o.id = u.outline_id WHERE o.owner_id = $1), 0) +
-		COALESCE((SELECT SUM(s.size) FROM snapshots s JOIN outlines o ON o.id = s.outline_id WHERE o.owner_id = $1), 0)`,
+		COALESCE((SELECT SUM(s.size) FROM snapshots s JOIN outlines o ON o.id = s.outline_id WHERE o.owner_id = $1), 0) +
+		COALESCE((SELECT SUM(p.size) FROM outline_public_shares p JOIN outlines o ON o.id = p.outline_id WHERE o.owner_id = $1), 0)`,
 		ownerID).Scan(&used)
 	return used, err
 }

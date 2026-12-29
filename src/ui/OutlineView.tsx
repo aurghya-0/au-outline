@@ -68,6 +68,7 @@ interface OutlineViewProps {
   onRemoteMergeConflict?: () => void | Promise<void>;
   readOnly?: boolean;
   live?: LiveSession | null;
+  onShareNode?: (nodeId: NodeId) => void;
 }
 
 const EMPTY_PEERS: LivePeer[] = [];
@@ -281,6 +282,7 @@ export function OutlineView({
   onRemoteMergeConflict,
   readOnly = false,
   live = null,
+  onShareNode,
 }: OutlineViewProps) {
   const subscribeStructure = useCallback((cb: () => void) => store.subscribeStructure(cb), [store]);
   const structVersion = useSyncExternalStore(subscribeStructure, () => store.structureVersion());
@@ -1396,6 +1398,11 @@ export function OutlineView({
           onZoomOut={zoomOut}
           onDeleteRoot={deletePageRoot}
           onTagClick={filterByTag}
+          onShareNode={
+            !readOnly && onShareNode && store.zoomRootId !== null
+              ? () => onShareNode(store.zoomRootId!)
+              : undefined
+          }
         />
       )}
       {searchOpen && (

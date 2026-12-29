@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { initCrdt } from "./crdt";
 import { invoke, isMobileApp, isTauri } from "./ipc";
+import { buildPublicShareSnapshot } from "./publicShare";
 import { readHistory, recordHistoryFrontiers, frontiersOfStore } from "./history";
 import {
   applyEdits,
@@ -86,7 +87,7 @@ import type { SyncEncryptionMeta } from "./sync/crypto";
 import { buildSyncApi } from "./sync/endpoint";
 import { LiveSession } from "./sync/live";
 import { normalizeSyncUrl } from "./sync/transport";
-import type { SyncApi } from "./sync/transport";
+import type { PublicShareInfo, SyncApi } from "./sync/transport";
 import {
   webStorage,
   acquireOutlineLock,
@@ -100,6 +101,7 @@ import { HomePage } from "./ui/HomePage";
 import { Icon } from "./ui/Icon";
 import { OutlineView } from "./ui/OutlineView";
 import type { OutlineRevealTarget } from "./ui/OutlineView";
+import { NodeShareDialog } from "./ui/NodeShareDialog";
 import { Settings } from "./ui/Settings";
 import { ShareDialog } from "./ui/ShareDialog";
 import { ShortcutHelp } from "./ui/ShortcutHelp";
@@ -123,6 +125,15 @@ interface ShareDialogState {
   role: OutlineRole;
   api: SyncApi;
   encryptionEnabled: boolean;
+}
+
+interface NodeShareDialogState {
+  outlineId: string;
+  nodeId: string;
+  nodeTitle: string;
+  api: SyncApi;
+  store: OutlineStore;
+  shareBaseUrl: string;
 }
 
 function systemTheme(): Theme {
@@ -174,6 +185,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [shareDialog, setShareDialog] = useState<ShareDialogState | null>(null);
+  const [nodeShareDialog, setNodeShareDialog] = useState<NodeShareDialogState | null>(null);
+  const [publicShareVersion, setPublicShareVersion] = useState(0);
   const [liveSession, setLiveSession] = useState<LiveSession | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
   const [allSearchOpen, setAllSearchOpen] = useState(false);
@@ -274,6 +287,10 @@ export default function App() {
     }
     if (historyOpen) {
       setHistoryOpen(false);
+      return true;
+    }
+    if (nodeShareDialog) {
+      setNodeShareDialog(null);
       return true;
     }
     if (shareDialog) {
@@ -750,6 +767,7 @@ export default function App() {
   const activate = useCallback(
     (opened: OpenedOutline, idx: OutlineIndexFile) => {
       setShareDialog(null);
+      setNodeShareDialog(null);
       titleUnsubRef.current?.();
       activateSessionState(opened, idx, { sessionRef, indexRef }, { setIndex, setSession, setTitle });
       const currentId = opened.session.id;
@@ -800,6 +818,9 @@ export default function App() {
       if (!idx) return;
       const removeSet = new Set(ids);
       setShareDialog((dialog) =>
+        dialog && removeSet.has(dialog.outlineId) ? null : dialog,
+      );
+      setNodeShareDialog((dialog) =>
         dialog && removeSet.has(dialog.outlineId) ? null : dialog,
       );
       const storage = storageRef.current;
@@ -936,6 +957,7 @@ export default function App() {
       setSettingsOpen(false);
       setHelpOpen(false);
       setShareDialog(null);
+      setNodeShareDialog(null);
       setAllSearchOpen(false);
       setHistoryOpen(false);
       setPendingReveal(null);
@@ -1502,6 +1524,115 @@ export default function App() {
       encryptionEnabled: Boolean(currentSettings.encryption),
     });
   }, [hasSyncAuth, pushToast]);
+
+  const openNodeShare = useCallback(
+    async (nodeId: string) => {
+      const current = sessionRef.current;
+      if (!current) return;
+      const currentSettings = settingsRef.current;
+      if (!currentSettings?.syncUrl || !hasSyncAuth()) {
+        pushToast("Connect to sync before sharing a node");
+        return;
+      }
+      if (currentSettings.encryption) {
+        pushToast("End-to-end encrypted outlines cannot be shared publicly yet");
+        return;
+      }
+      let api: SyncApi;
+      try {
+        api = buildSyncApi(currentSettings, tokenRef.current ?? "", syncKeyRef.current);
+      } catch (e) {
+        pushToast(`Share failed: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+      }
+      await engineRef.current?.syncNow();
+      if (sessionRef.current !== current) return;
+      setNodeShareDialog({
+        outlineId: current.id,
+        nodeId,
+        nodeTitle: current.store.getText(nodeId),
+        api,
+        store: current.store,
+        shareBaseUrl: currentSettings.syncUrl,
+      });
+    },
+    [hasSyncAuth, pushToast],
+  );
+
+  useEffect(() => {
+    if (!session || activeRole !== "owner" || encryptionEnabled) return;
+    const currentSettings = settingsRef.current;
+    const syncAuth = isTauri ? tokenPresent : webAuth === "authenticated" && webUser !== null;
+    if (!currentSettings?.syncUrl || !syncAuth) return;
+    let api: SyncApi;
+    try {
+      api = buildSyncApi(currentSettings, tokenRef.current ?? "", null);
+    } catch {
+      return;
+    }
+    const store = session.store;
+    const outlineId = session.id;
+    let cancelled = false;
+    let timer: number | null = null;
+    let unsubscribe: (() => void) | null = null;
+    let shares: PublicShareInfo[] = [];
+    const refresh = async (dropMissing: boolean) => {
+      for (const share of shares) {
+        if (cancelled) return;
+        if (!store.state.isLive(share.nodeId)) {
+          if (!dropMissing) continue;
+          try {
+            await api.deletePublicShare(outlineId, share.nodeId);
+          } catch {
+            // Retry on the next edit or when the outline is next opened.
+          }
+          shares = shares.filter((item) => item.nodeId !== share.nodeId);
+          continue;
+        }
+        const snapshot = buildPublicShareSnapshot(store, share.nodeId);
+        if (!snapshot) continue;
+        try {
+          await api.putPublicShare(
+            outlineId,
+            share.nodeId,
+            new TextEncoder().encode(JSON.stringify(snapshot)),
+          );
+        } catch {
+          // Offline or transient failure; the next edit or reload refreshes the link.
+        }
+      }
+    };
+    void (async () => {
+      try {
+        shares = await api.listPublicShares(outlineId);
+      } catch {
+        return;
+      }
+      if (cancelled || shares.length === 0) return;
+      void refresh(true);
+      unsubscribe = store.subscribe(() => {
+        if (timer !== null) clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = null;
+          void refresh(true);
+        }, 1500);
+      });
+    })();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer ?? undefined);
+      unsubscribe?.();
+    };
+  }, [
+    session,
+    activeRole,
+    encryptionEnabled,
+    settings?.syncUrl,
+    tokenPresent,
+    webAuth,
+    webUser,
+    publicShareVersion,
+  ]);
 
   const applySyncSettings = useCallback(
     async (url: string, tokenInput: string) => {
@@ -2519,6 +2650,18 @@ export default function App() {
         />
       )}
       {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
+      {nodeShareDialog && (
+        <NodeShareDialog
+          api={nodeShareDialog.api}
+          store={nodeShareDialog.store}
+          outlineId={nodeShareDialog.outlineId}
+          nodeId={nodeShareDialog.nodeId}
+          nodeTitle={nodeShareDialog.nodeTitle}
+          shareBaseUrl={nodeShareDialog.shareBaseUrl}
+          onClose={() => setNodeShareDialog(null)}
+          onChanged={() => setPublicShareVersion((value) => value + 1)}
+        />
+      )}
       {shareDialog && (
         <ShareDialog
           api={shareDialog.api}
@@ -2568,6 +2711,7 @@ export default function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenHelp={() => setHelpOpen(true)}
         onShare={() => void openShare()}
+        onShareNode={activeRole === "owner" ? (nodeId) => void openNodeShare(nodeId) : undefined}
         readOnly={activeReadOnly}
         live={liveSession}
         commitRef={commitRef}
@@ -2748,6 +2892,7 @@ export default function App() {
               onRemoteMergeConflict={reportMergeConflict}
               readOnly={activeReadOnly}
               live={liveSession}
+              onShareNode={activeRole === "owner" ? (nodeId) => void openNodeShare(nodeId) : undefined}
             />
           </>
         ) : (

@@ -9,12 +9,13 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// BlobReferencedByAny reports whether any outline_updates or snapshots row (for any user) references sha.
+// BlobReferencedByAny reports whether any update, snapshot or public share row references sha.
 func BlobReferencedByAny(ctx context.Context, q Querier, sha string) (bool, error) {
 	var count int64
 	err := q.QueryRow(ctx, `SELECT
 		(SELECT COUNT(*) FROM outline_updates WHERE sha256 = $1) +
-		(SELECT COUNT(*) FROM snapshots WHERE sha256 = $1)`, sha).Scan(&count)
+		(SELECT COUNT(*) FROM snapshots WHERE sha256 = $1) +
+		(SELECT COUNT(*) FROM outline_public_shares WHERE sha256 = $1)`, sha).Scan(&count)
 	if err != nil {
 		return false, err
 	}
@@ -80,6 +81,9 @@ func PurgeExpired(ctx context.Context, s *Store, b *blobs.Store, now time.Time) 
 				return err
 			}
 			if err := collect("SELECT sha256 FROM snapshots WHERE outline_id = $1"); err != nil {
+				return err
+			}
+			if err := collect("SELECT sha256 FROM outline_public_shares WHERE outline_id = $1"); err != nil {
 				return err
 			}
 			_, err := tx.Exec(ctx, "DELETE FROM outlines WHERE id = $1", id)

@@ -5,6 +5,7 @@ import { parseCheckboxPrefix, splitCheckboxText } from "../model/checkbox";
 import { clampOffset } from "../model/diff";
 import type { NodeId } from "../model/types";
 import type { OutlineStore } from "../store/outlineStore";
+import { Icon } from "./Icon";
 import { RichText } from "./RichText";
 import { RowStatusControls } from "./RowStatusControls";
 import { TaskCheckbox } from "./TaskCheckbox";
@@ -18,6 +19,7 @@ interface NodePageHeaderProps {
   onZoomOut: () => void;
   onDeleteRoot: () => void;
   onTagClick: (tag: string) => void;
+  onShareNode?: () => void;
 }
 
 export function NodePageHeader({
@@ -29,6 +31,7 @@ export function NodePageHeader({
   onZoomOut,
   onDeleteRoot,
   onTagClick,
+  onShareNode,
 }: NodePageHeaderProps) {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);
   useSyncExternalStore(subscribe, () => store.revision());
@@ -69,6 +72,18 @@ export function NodePageHeader({
           onTagClick={onTagClick}
         />
         <RowStatusControls store={store} id={rootId} />
+        {onShareNode && (
+          <button
+            type="button"
+            className="node-share-button"
+            aria-label="Share node publicly"
+            title="Create a public read-only link to this node"
+            onClick={onShareNode}
+          >
+            <Icon name="users" size={14} />
+            <span>Public link</span>
+          </button>
+        )}
       </div>
     </div>
   );

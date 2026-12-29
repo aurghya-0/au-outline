@@ -27,6 +27,12 @@ export interface LiveTicket {
   role: OutlineMemberRole;
 }
 
+export interface PublicShareInfo {
+  nodeId: string;
+  token: string;
+  updatedAt: number;
+}
+
 export interface RemoteUpdate {
   cursor: number;
   sha256: string;
@@ -78,6 +84,9 @@ export interface SyncApi {
   updateMember(outlineId: string, userId: string, role: Exclude<OutlineMemberRole, "owner">): Promise<OutlineMember>;
   removeMember(outlineId: string, userId: string): Promise<void>;
   createLiveTicket(outlineId: string): Promise<LiveTicket>;
+  listPublicShares(outlineId: string): Promise<PublicShareInfo[]>;
+  putPublicShare(outlineId: string, nodeId: string, payload: Uint8Array): Promise<PublicShareInfo>;
+  deletePublicShare(outlineId: string, nodeId: string): Promise<void>;
 }
 
 export interface SyncHttpRequest {
@@ -201,6 +210,13 @@ const LiveTicketSchema = z.object({
   expiresAt: z.number(),
   role: OutlineMemberRoleSchema,
 });
+const PublicShareSchema = z.object({
+  nodeId: z.string(),
+  token: z.string(),
+  updatedAt: z.number(),
+});
+const PublicShareListSchema = z.object({ shares: z.array(PublicShareSchema) });
+const PublicShareResultSchema = z.object({ share: PublicShareSchema });
 const UpdateSchema = z.object({
   cursor: z.number().int().nonnegative(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -408,6 +424,30 @@ export function createHttpSyncApi(
       const res = await request("POST", `/api/outlines/${encode(outlineId)}/live-ticket`);
       assertOk(res, "create live ticket");
       return LiveTicketSchema.parse(decodeJson(res.body));
+    },
+
+    async listPublicShares(outlineId) {
+      const res = await request("GET", `/api/outlines/${encode(outlineId)}/public-shares`);
+      assertOk(res, "list public shares");
+      return PublicShareListSchema.parse(decodeJson(res.body)).shares;
+    },
+
+    async putPublicShare(outlineId, nodeId, payload) {
+      const res = await request(
+        "PUT",
+        `/api/outlines/${encode(outlineId)}/public-shares/${encode(nodeId)}`,
+        { body: payload, contentType: "application/json" },
+      );
+      assertOk(res, "save public share");
+      return PublicShareResultSchema.parse(decodeJson(res.body)).share;
+    },
+
+    async deletePublicShare(outlineId, nodeId) {
+      const res = await request(
+        "DELETE",
+        `/api/outlines/${encode(outlineId)}/public-shares/${encode(nodeId)}`,
+      );
+      assertOk(res, "revoke public share");
     },
   };
 }

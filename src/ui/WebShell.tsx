@@ -38,6 +38,7 @@ interface WebShellProps {
   onOpenSettings: () => void;
   onOpenHelp: () => void;
   onShare?: () => void;
+  onShareNode?: (nodeId: string) => void;
   readOnly?: boolean;
   live?: LiveSession | null;
   commitRef: MutableRefObject<(() => void) | null>;
@@ -77,6 +78,7 @@ export function WebShell({
   onOpenSettings,
   onOpenHelp,
   onShare,
+  onShareNode,
   readOnly = false,
   live = null,
   commitRef,
@@ -534,6 +536,7 @@ export function WebShell({
                 onRemoteMergeConflict={onRemoteMergeConflict}
                 readOnly={readOnly}
                 live={live}
+                onShareNode={onShareNode}
               />
             </>
           ) : (

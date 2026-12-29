@@ -261,6 +261,22 @@ CREATE TABLE IF NOT EXISTS oauth_refresh_tokens (
 );
 CREATE INDEX IF NOT EXISTS oauth_refresh_user_idx ON oauth_refresh_tokens (user_id, client_id);`,
 	},
+	{
+		Version: 7,
+		SQL: `
+CREATE TABLE IF NOT EXISTS outline_public_shares (
+  token TEXT PRIMARY KEY,
+  outline_id TEXT NOT NULL REFERENCES outlines(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL,
+  created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL,
+  size BIGINT NOT NULL,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  UNIQUE (outline_id, node_id)
+);
+CREATE INDEX IF NOT EXISTS outline_public_shares_outline_idx ON outline_public_shares (outline_id);`,
+	},
 }
 
 const migrationLock = 8675309

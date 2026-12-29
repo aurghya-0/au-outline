@@ -5205,4 +5205,331 @@ kbd {
   .share-member {
     flex-wrap: wrap;
   }
+
+  .node-share-link-row {
+    flex-direction: column;
+  }
+
+  .node-share-link-row button {
+    width: 100%;
+  }
+}
+
+/* ---- public node share link -------------------------------------------- */
+
+.node-share-button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  margin-top: 4px;
+  padding: 0 9px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.node-share-button:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+  border-color: var(--border-strong);
+}
+
+.node-share-button:focus-visible,
+.node-share-link-row button:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.node-share-modal {
+  width: min(560px, 92vw);
+}
+
+.node-share-link-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+
+.node-share-link-row .share-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.node-share-link-row button {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.node-share-link-row button:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.node-share-link-row button:disabled,
+.node-share-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.node-share-note {
+  margin-bottom: 4px;
+}
+
+.node-share-actions {
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+.node-share-actions .share-remove {
+  margin-right: auto;
+}
+
+.public-share-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+.public-share-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px clamp(18px, 4vw, 48px);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.public-share-wordmark {
+  font-family: var(--font-prose);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.public-share-view-badge {
+  padding: 4px 8px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+}
+
+.public-share-sheet {
+  flex: 1;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: clamp(28px, 5vw, 56px) clamp(18px, 4vw, 48px) 64px;
+}
+
+.public-share-outline-name {
+  margin: 0 0 10px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.public-share-root {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px 12px;
+  padding: 0 0 20px 12px;
+  margin-bottom: 8px;
+  border-left: 1px solid var(--rule);
+  border-bottom: 1px solid var(--border);
+}
+
+.public-share-root .public-share-node {
+  flex: 1;
+  padding: 0;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  cursor: default;
+}
+
+.public-share-node {
+  cursor: default;
+}
+
+.public-share-node.is-complete .public-share-node-text {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-strong);
+}
+
+.public-share-root .task-checkbox {
+  margin-top: 8px;
+  cursor: default;
+}
+
+.public-share-row .task-checkbox {
+  cursor: default;
+}
+
+.public-share-empty {
+  color: var(--muted);
+}
+
+.public-share-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+}
+
+.public-share-status .status-chip {
+  cursor: default;
+}
+
+.public-share-rows {
+  display: flex;
+  flex-direction: column;
+  padding-left: 12px;
+  border-left: 1px solid var(--rule);
+}
+
+.public-share-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 10px 4px calc(8px + var(--depth, 0) * 20px);
+}
+
+.public-share-bullet {
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin: 9px 4px 0 0;
+  background: var(--border-strong);
+  border-radius: 50%;
+}
+
+.public-share-row .public-share-node {
+  flex: 1;
+  padding: 0;
+}
+
+.public-share-empty-children {
+  margin: 16px 0 0 12px;
+  padding-left: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  border-left: 1px solid var(--rule);
+}
+
+.public-share-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 16px clamp(18px, 4vw, 48px);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+.public-share-footer a {
+  color: var(--fg);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.public-share-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.public-share-state h1 {
+  margin: 0;
+  font-family: var(--font-prose);
+  font-size: 30px;
+  color: var(--fg);
+}
+
+.public-share-state p {
+  max-width: 46ch;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .node-share-button {
+    min-height: 34px;
+    padding: 0 8px;
+  }
+
+  .node-share-button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .public-share-root .public-share-node {
+    font-size: 24px;
+  }
+
+  .public-share-row {
+    padding-left: calc(4px + var(--depth, 0) * 14px);
+  }
 }
