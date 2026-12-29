@@ -3,6 +3,7 @@ package server
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -30,6 +31,14 @@ func TestRedirectURIMatching(t *testing.T) {
 		if validateRedirectURI(bad) == nil {
 			t.Errorf("validateRedirectURI(%q) accepted", bad)
 		}
+	}
+}
+
+func TestAuthorizePageSendsOriginOnSubmit(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeAuthorizeHTML(rec, http.StatusOK, authorizeTemplate, authorizePage{})
+	if !strings.Contains(rec.Body.String(), `<meta name="referrer" content="same-origin">`) {
+		t.Fatal("consent page must override no-referrer so the form POST carries an Origin")
 	}
 }
 

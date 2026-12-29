@@ -180,6 +180,7 @@ export function Settings({
   const [mcpTokensBusy, setMcpTokensBusy] = useState(false);
   const [oauthClients, setOauthClients] = useState<OAuthClientInfo[]>([]);
   const [oauthClientName, setOauthClientName] = useState("");
+  const [oauthRedirectUris, setOauthRedirectUris] = useState("");
   const [oauthClientSecret, setOauthClientSecret] = useState<{ id: string; secret: string } | null>(null);
   const [writesBusy, setWritesBusy] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -471,9 +472,11 @@ export function Settings({
     setError(null);
     setMessage(null);
     try {
-      const created = await createOAuthClient(mcpBaseUrl, mcpAuthToken, oauthClientName.trim());
+      const redirectUris = oauthRedirectUris.split(/\s+/).filter(Boolean);
+      const created = await createOAuthClient(mcpBaseUrl, mcpAuthToken, oauthClientName.trim(), redirectUris);
       setOauthClientSecret({ id: created.client.id, secret: created.secret });
       setOauthClientName("");
+      setOauthRedirectUris("");
       await refreshMcpTokens();
       setMessage(`Created OAuth client "${created.client.name}" — copy the secret now`);
     } catch (e) {
@@ -1437,10 +1440,11 @@ export function Settings({
               <div className="settings-subsection">
                 <h3>OAuth clients</h3>
                 <p className="hint">
-                  For clients that sign in with OAuth (Gemini CLI and similar). Give the client
+                  For clients that sign in with OAuth (Gemini and similar). Give the client
                   this id and secret; it opens a browser to sign in to this server. Clients that
-                  support dynamic registration need no setup. Redirects to http://localhost and
-                  http://127.0.0.1 (any port) are allowed.
+                  support dynamic registration need no setup. Leave redirect URIs empty for local
+                  apps such as Gemini CLI (http://localhost and http://127.0.0.1, any port). For
+                  hosted apps such as the Gemini web app, paste the exact redirect URL they show.
                 </p>
                 <div className="maintenance-row">
                   <label className="field">
@@ -1451,7 +1455,18 @@ export function Settings({
                       aria-label="OAuth client name"
                       placeholder="Gemini CLI"
                       value={oauthClientName}
-                      onChange={(e) => setOauthClientName(e.target.value)}
+                      disabled={mcpTokensBusy || !mcpBaseUrl}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Redirect URIs (optional)</span>
+                    <input
+                      type="text"
+                      name="oauthRedirectUris"
+                      aria-label="OAuth redirect URIs"
+                      placeholder="https://…"
+                      value={oauthRedirectUris}
+                      onChange={(e) => setOauthRedirectUris(e.target.value)}
                       disabled={mcpTokensBusy || !mcpBaseUrl}
                     />
                   </label>
