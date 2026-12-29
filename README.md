@@ -31,7 +31,8 @@ Local-first outline notes for desktop and web, with optional self-hosted sync (G
 - **Editing:** inline Markdown, MathJax TeX math, Markdown checkboxes (Enter continues with a new unchecked checkbox), semantic date/time/reminder highlighting, four high-contrast neutral light/dark palettes with vibrant accents (red, blue #1D5BFF, purple, grey), and serif/sans/monospace writing fonts.
 - **Web + sync:** responsive web shell with a mobile touch edit bar, overflow actions menu and cloud-check sync indicator, public landing page (including real product screenshot plates), sign-in/sign-up/account centre, IndexedDB storage, Web Locks, memory-only E2E encryption key, and an Admin dashboard for `admin`/`superadmin` accounts.
 - **Sharing + multiplayer:** share an outline by username as editor or viewer; server-side memberships/ACL, read-only viewer mode, live WebSocket presence, remote cursors/selections, row presence badges and immediate update wakeups with `/wait` fallback.
-- **MCP:** online MCP server hosted by your sync server (`/api/mcp`, Streamable HTTP with per-user MCP tokens) that relays agent requests to the running app over an authenticated WebSocket, so desktop, Android and web can all serve synced outlines without a desktop sidecar.
+- **MCP:** online MCP server hosted by your sync server (`/api/mcp`, Streamable HTTP with per-user MCP tokens and OAuth 2.1/PKCE for Gemini CLI and similar clients) that relays agent requests to the running app over an authenticated WebSocket, so desktop, Android and web can all serve synced outlines without a desktop sidecar.
+- **MCP OAuth limits:** OAuth currently grants the account-wide `mcp` scope; browser-based MCP clients are unsupported because the OAuth endpoints do not enable CORS.
 
 Docs: [`docs/plan.md`](docs/plan.md) for architecture and milestones, [`docs/mcp.md`](docs/mcp.md) for MCP.
 
@@ -110,7 +111,8 @@ Release AABs include native debug symbols for Play Console: the Gradle build set
 
 - `ci.yml` runs typecheck, Vitest, the 10k benchmark gate, builds, Playwright E2E, Docker image build, and Rust fmt/clippy/tests.
 - `release.yml` runs on `v*` tags (or manual dispatch with a matching tag), verifies app versions, builds unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server tarballs (`amd64`/`arm64`), and publishes a GitHub Release with `SHA256SUMS.txt`.
-- Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.4.2`](https://github.com/aurghya-0/au-outline/releases/tag/v0.4.2).
+- Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.4.3`](https://github.com/aurghya-0/au-outline/releases/tag/v0.4.3).
+- `v0.4.3`: OAuth 2.1/PKCE MCP authorization for Gemini and similar clients, including configurable hosted redirect URIs and the consent form Origin fix. Release assets are Windows x64/ARM64 MSI + NSIS, Linux x64 deb/AppImage, Linux server amd64/arm64 tarballs, and `SHA256SUMS.txt`.
 
 ---
 
