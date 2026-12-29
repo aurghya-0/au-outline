@@ -2107,8 +2107,6 @@ export default function App() {
         index={index}
         session={session}
         title={title}
-        status={status}
-        storageError={storageError}
         syncText={syncText}
         syncStatus={syncStatus}
         syncConfigured={syncConfigured}

@@ -1,10 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { MutableRefObject, ReactNode } from "react";
-import type {
-  OpenedOutline,
-  OutlineIndexFile,
-  SaveStatus,
-} from "../persistence";
+import type { OpenedOutline, OutlineIndexFile } from "../persistence";
 import type { ScheduledReminder } from "../remindersScheduler";
 import type { Theme, ThemePalette } from "../settings";
 import { Icon } from "./Icon";
@@ -18,8 +14,6 @@ interface WebShellProps {
   index: OutlineIndexFile | null;
   session: OpenedOutline["session"] | null;
   title: string;
-  status: SaveStatus;
-  storageError: string | null;
   syncText: string;
   syncStatus: { phase: string; error?: string } | null;
   syncConfigured: boolean;
@@ -56,8 +50,6 @@ export function WebShell({
   index,
   session,
   title,
-  status,
-  storageError,
   syncText,
   syncStatus,
   syncConfigured,
@@ -90,7 +82,46 @@ export function WebShell({
   children,
 }: WebShellProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const moreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMoreOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
+
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const root = document.documentElement;
+    const update = () => {
+      if (window.innerWidth > 640) {
+        root.style.removeProperty("--app-height");
+        return;
+      }
+      root.style.setProperty("--app-height", `${Math.round(viewport.height)}px`);
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    window.addEventListener("resize", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      window.removeEventListener("resize", update);
+      root.style.removeProperty("--app-height");
+    };
+  }, []);
 
   useEffect(() => {
     if (!drawerOpen) return;
@@ -113,14 +144,6 @@ export function WebShell({
   const deleteOutline = async (id: string) => {
     await onDelete(id);
   };
-
-  const storageText = storageError
-    ? `Storage error: ${storageError}`
-    : status === "saving"
-      ? "Saving…"
-      : status === "error"
-        ? "Save failed — retrying"
-        : "Saved locally";
 
   return (
     <div className={`web-app${drawerOpen ? " drawer-open" : ""}`}>
@@ -155,8 +178,17 @@ export function WebShell({
           )}
         </div>
         <div className="web-header-actions">
-          <span className="web-sync-chip" title={syncStatus?.error ?? undefined}>
-            {syncText}
+          <span
+            className="web-sync-chip"
+            data-testid="sync-status"
+            aria-label={`Sync status: ${syncText}`}
+            title={syncStatus?.error ?? syncText}
+          >
+            <Icon
+              name={syncStatus?.phase === "offline" ? "sync" : "cloudCheck"}
+              size={15}
+            />
+            <span className="web-sync-chip-text">{syncText}</span>
           </span>
           <button
             type="button"
@@ -191,14 +223,14 @@ export function WebShell({
         </button>
         <button
           type="button"
-          className="web-action"
+          className="web-action web-desktop-only"
           aria-label="History"
           onClick={() => void onOpenHistory()}
         >
           <Icon name="history" />
           <span>History</span>
         </button>
-        <span className="select-field web-select">
+        <span className="select-field web-select web-desktop-only">
           <select
             className="export-select"
             aria-label="Export outline"
@@ -216,7 +248,7 @@ export function WebShell({
           </select>
           <Icon name="chevronDown" size={12} />
         </span>
-        <span className="select-field web-select">
+        <span className="select-field web-select web-desktop-only">
           <select
             className="export-select"
             aria-label="Import outline"
@@ -245,7 +277,7 @@ export function WebShell({
         </button>
         <button
           type="button"
-          className="web-action"
+          className="web-action web-desktop-only"
           aria-label="Keyboard shortcuts"
           title="Keyboard shortcuts (F1)"
           onClick={onOpenHelp}
@@ -253,6 +285,78 @@ export function WebShell({
           <Icon name="help" />
           <span className="web-action-label">Shortcuts</span>
         </button>
+        <div className="web-more-wrap" ref={moreRef}>
+          <button
+            type="button"
+            className="web-action web-more-button"
+            aria-label="More actions"
+            aria-expanded={moreOpen}
+            aria-haspopup="true"
+            title="More actions"
+            onClick={() => setMoreOpen((open) => !open)}
+          >
+            <Icon name="more" />
+          </button>
+          {moreOpen && (
+            <div className="web-more-menu" aria-label="More actions">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  void onOpenHistory();
+                }}
+              >
+                <Icon name="history" size={15} />
+                <span>History</span>
+              </button>
+              <label className="web-more-field">
+                <span>Export</span>
+                <select
+                  aria-label="Export outline"
+                  value=""
+                  onChange={(event) => {
+                    const value = event.target.value as ExportFormat | "";
+                    event.target.value = "";
+                    setMoreOpen(false);
+                    if (value) void onExport(value);
+                  }}
+                >
+                  <option value="">Choose format…</option>
+                  <option value="markdown">Markdown</option>
+                  <option value="opml">OPML</option>
+                  <option value="json">JSON</option>
+                </select>
+              </label>
+              <label className="web-more-field">
+                <span>Import</span>
+                <select
+                  aria-label="Import outline"
+                  value=""
+                  onChange={(event) => {
+                    const value = event.target.value as "new" | "append" | "";
+                    event.target.value = "";
+                    setMoreOpen(false);
+                    if (value) void onImport(value);
+                  }}
+                >
+                  <option value="">Choose source…</option>
+                  <option value="new">Markdown/OPML as new outline</option>
+                  <option value="append">Append to open outline</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  onOpenHelp();
+                }}
+              >
+                <Icon name="help" size={15} />
+                <span>Keyboard shortcuts</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="web-workspace">
@@ -316,13 +420,6 @@ export function WebShell({
         </main>
       </div>
 
-      <footer className="status web-status" role="status" aria-live="polite">
-        <span className="storage-status">{storageText}</span>
-        {" · "}
-        <span className="sync-status" data-testid="sync-status" title={syncStatus?.error ?? undefined}>
-          {syncText}
-        </span>
-      </footer>
       {children}
     </div>
   );

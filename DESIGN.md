@@ -2,25 +2,25 @@
 name: au-outline
 description: A fast, local-first outline editor with a quiet ruled-page study desk.
 colors:
-  primary: "#b02a15"
-  primary-strong: "#7d1b0b"
-  primary-contrast: "#fffdf7"
-  paper: "#f7f2e7"
-  paper-raised: "#fffdf7"
-  paper-muted: "#eee7d8"
-  ink: "#17130d"
-  ink-muted: "#51483b"
-  rule: "#c8bca5"
-  rule-strong: "#988a72"
-  dark-primary: "#ff8062"
-  dark-paper: "#11100e"
-  dark-ink: "#f6f0e4"
-  blue: "#145b86"
-  blue-dark: "#79c7f5"
-  grey: "#35322c"
-  grey-dark: "#e5e0d7"
-  purple: "#742f92"
-  purple-dark: "#d69df0"
+  primary: "#e11d2e"
+  primary-strong: "#b91c1c"
+  primary-contrast: "#ffffff"
+  paper: "#f6f6f7"
+  paper-raised: "#ffffff"
+  paper-muted: "#eeeef0"
+  ink: "#111114"
+  ink-muted: "#52525b"
+  rule: "#d3d3d8"
+  rule-strong: "#8f8f98"
+  dark-primary: "#ff4d5a"
+  dark-paper: "#0e0f12"
+  dark-ink: "#f4f5f7"
+  blue: "#1d5bff"
+  blue-dark: "#1d5bff"
+  grey: "#27272a"
+  grey-dark: "#e4e4e7"
+  purple: "#7c3aed"
+  purple-dark: "#a855f7"
 typography:
   page-title:
     fontFamily: '"Sitka Text", Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif'
@@ -116,11 +116,11 @@ A quiet desk under a lamp: paper, ink and one accent for action, checkboxes and 
 - Paper ground, ink type, one accent for state/action.
 - 1px rules and square brackets; no cards or ambient shadows.
 - Serif writing by default vs tracked UI sans; user-selectable serif/sans/mono writing font in Settings → Appearance (`data-font`); mono for code, math, counts and keys.
-- Four palettes × light/dark with strong contrast: primary text ≥15.6:1, muted text ≥7:1, accent ≥5.9:1.
+- Four palettes × light/dark share one neutral paper/ink base with strong contrast (primary text ≥17:1, muted text ≥7.1:1, strong accent text ≥5.99:1, accent chip/button contrast ≥4.7:1); palettes differ only by vibrant accent family, not background tint.
 
 ## Colors
 
-**Primary:** Rubric Vermilion #b02a15 (#7d1b0b strong), Lamp Vermilion #ff8062 (#ffa188 strong), Bone Highlight #fffdf7; accents Blue #145b86/#79c7f5, Grey #35322c/#e5e0d7, Purple #742f92/#d69df0 (light/dark). **Neutral (red default):** #f7f2e7 paper, #fffdf7 raised, #eee7d8 muted, #17130d ink, #51483b muted ink, #c8bca5/#988a72 rules; dark #11100e/#1b1915/#151310/#f6f0e4/#c8bda9/#3d372e/#655b4d. Tokens in `src/styles.css` switch via `data-palette` + `data-theme`.
+**Neutral base (all palettes, light):** #f6f6f7 paper, #ffffff raised, #eeeef0 muted, #111114 ink, #52525b muted ink, #d3d3d8/#8f8f98 rules; dark #0e0f12/#17181d/#121317/#f4f5f7/#a9acb6/#2d2f36/#4b4d57. No warm/tinted backgrounds in either mode. **Vibrant accents (light/dark):** Red #e11d2e / #ff4d5a (strong #b91c1c / #ff9ba8), Blue #1d5bff / #1d5bff (strong #1145d6 / #9db8ff), Grey #27272a / #e4e4e7, Purple #7c3aed / #a855f7 (strong #5b21b6 / #d0b3ff). Tokens in `src/styles.css` switch via `data-palette` + `data-theme`.
 
 **The Rubric Accent Rule.** Accent marks action, selection and state only (checkboxes, focus brackets, active index, primary buttons, active palette/Settings markers, reminders); body copy, reading surfaces and large backgrounds stay paper and ink.
 
@@ -134,7 +134,7 @@ Prose `"Sitka Text", Charter, "Iowan Old Style", Georgia, serif`; UI `"Segoe UI 
 
 Public home/login gate: sticky full-width `--surface` header/rule with wordmark, dark-strong section nav (The page, Features, Sync, Self-host) and Account link; split ruled-paper hero columns inside a 1120px frame — left serif headline (clamp 42–68px, max 11ch) with lede and ruled fact rows with 6px accent square markers; right `--surface` auth sheet separated by a 1px left rule, covering Sign in / Create account tabs + form + server notes; single column under 760px. Below the hero: “The page itself.” screenshot plates (full-width desktop light, then dark desktop + mobile in a ruled pair; 1px `--border-strong` image borders, mono/uppercase captions with 6px accent squares, lazy-loaded PNGs from `public/screenshots/`), then feature/sync/self-host sections. No cards, ambient shadows or gradients.
 
-Web app shell (`WebShell`, distinct from desktop): full-width `--surface` header with menu icon (below 900px), serif `au-outline` wordmark, title input, sync chip and theme/account icon buttons; a second 1px-rule toolbar with search/history/export/import/sync/shortcuts (single-row compact icon actions + compact selects below 900px); 240px outline sidebar on desktop, off-canvas slide-in drawer (86vw max 300px, backdrop) below 900px; `--bg` editor main; compact status footer. Web account centre (`Settings` with web sections) uses Account (username, password, sessions, desktop devices, sync/sign-out, delete-account danger) + Appearance/Encryption/Maintenance; same full-screen sheet and focus trap.
+Web app shell (`WebShell`, distinct from desktop): full-width `--surface` header with menu icon (below 900px), serif `au-outline` wordmark, title input, cloud-check sync indicator (`data-testid=sync-status`) and theme/account icon buttons; a second 1px-rule toolbar with search/history/export/import/sync/shortcuts; 240px outline sidebar on desktop, off-canvas slide-in drawer (86vw max 300px, backdrop) below 900px; `--bg` editor main. The bottom footer is removed on web in favor of the header sync indicator. Below 640px the header/title use 44px icon targets, the brand hides, the toolbar keeps Search + Sync + a More popover (History, Export, Import, Keyboard shortcuts), rows use 14px per-level indents with subtle guide lines, 32px tree controls, 15px idle text / 16px editable text, stacked TODO/NOW badges under the row text, and a sticky 44px touch editing bar (outdent, indent, progress/horizon, move up/down, add child, delete) sits above the keyboard (`interactive-widget=resizes-content` + `--app-height`). Web account centre (`Settings` with web sections) uses Account (username, password, sessions, desktop devices, sync/sign-out, delete-account danger) + Appearance/Encryption/Maintenance; same full-screen sheet and focus trap.
 
 `252px` sidebar (no masthead icon or wordmark, New outline, Index + count, numbered list, palette footer) + main with full-width bottom status. Writing column max `920px`, `12px` left padding + 1px rail; Settings fixed full-screen (`220px` nav + `720px` panel); modals 460px (search 680px, history 780px). At 760px: sidebar 164px, topbar wraps, Settings nav horizontal, rows 15px, titles 24px; verified at 480px.
 

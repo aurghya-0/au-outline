@@ -1,9 +1,16 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ClipboardEvent, DragEvent, KeyboardEvent, MutableRefObject } from "react";
+import type {
+  ClipboardEvent,
+  CSSProperties,
+  DragEvent,
+  KeyboardEvent,
+  MutableRefObject,
+} from "react";
 import { parseCheckboxPrefix } from "../model/checkbox";
 import { SUBTREE_MIME } from "../model/clipboard";
 import { referencesNode } from "../model/refs";
+import { HORIZON_LABELS, PROGRESS_LABELS } from "../model/status";
 import { parseTags } from "../model/tags";
 import type { NodeId } from "../model/types";
 import {
@@ -116,6 +123,119 @@ function RowText({
           resolveMirror={resolveMirror}
         />
       </span>
+    </div>
+  );
+}
+
+function MobileEditBar({
+  store,
+  id,
+  onOutdent,
+  onIndent,
+  onMoveUp,
+  onMoveDown,
+  onAddChild,
+  onDelete,
+  onCycleProgress,
+  onCycleHorizon,
+}: {
+  store: OutlineStore;
+  id: NodeId;
+  onOutdent: () => void;
+  onIndent: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onAddChild: () => void;
+  onDelete: () => void;
+  onCycleProgress: () => void;
+  onCycleHorizon: () => void;
+}) {
+  const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
+  const progress = useSyncExternalStore(subscribe, () => store.progressOf(id));
+  const horizon = useSyncExternalStore(subscribe, () => store.horizonOf(id));
+  const progressText = progress ? PROGRESS_LABELS[progress] : "TODO";
+  const horizonText = horizon ? HORIZON_LABELS[horizon] : "NOW";
+  const nextProgress =
+    progress === null ? "TODO" : progress === "todo" ? "DOING" : progress === "doing" ? "DONE" : "unset";
+  const nextHorizon = horizon === null ? "NOW" : horizon === "now" ? "LATER" : "unset";
+  const keepFocus = (e: { preventDefault: () => void }) => e.preventDefault();
+
+  return (
+    <div className="mobile-edit-bar" role="toolbar" aria-label="Node editing actions">
+      <button
+        type="button"
+        aria-label="Outdent node"
+        title="Outdent"
+        onMouseDown={keepFocus}
+        onClick={onOutdent}
+      >
+        <Icon name="arrowLeft" size={18} />
+      </button>
+      <button
+        type="button"
+        aria-label="Indent node"
+        title="Indent"
+        onMouseDown={keepFocus}
+        onClick={onIndent}
+      >
+        <Icon name="arrowRight" size={18} />
+      </button>
+      <button
+        type="button"
+        className={`status-chip progress-${progress ?? "unset"}`}
+        aria-label={`Progress: ${progress ?? "unset"}. Click for ${nextProgress}`}
+        title={`Progress: ${progress ?? "unset"} → ${nextProgress}`}
+        onMouseDown={keepFocus}
+        onClick={onCycleProgress}
+      >
+        {progressText}
+      </button>
+      <button
+        type="button"
+        className={`status-chip horizon-${horizon ?? "unset"}`}
+        aria-label={`Horizon: ${horizon ?? "unset"}. Click for ${nextHorizon}`}
+        title={`Horizon: ${horizon ?? "unset"} → ${nextHorizon}`}
+        onMouseDown={keepFocus}
+        onClick={onCycleHorizon}
+      >
+        {horizonText}
+      </button>
+      <button
+        type="button"
+        aria-label="Move node up"
+        title="Move up"
+        onMouseDown={keepFocus}
+        onClick={onMoveUp}
+      >
+        <Icon name="arrowUp" size={18} />
+      </button>
+      <button
+        type="button"
+        aria-label="Move node down"
+        title="Move down"
+        onMouseDown={keepFocus}
+        onClick={onMoveDown}
+      >
+        <Icon name="arrowDown" size={18} />
+      </button>
+      <button
+        type="button"
+        aria-label="Add child node"
+        title="Add child"
+        onMouseDown={keepFocus}
+        onClick={onAddChild}
+      >
+        <Icon name="plus" size={18} />
+      </button>
+      <button
+        type="button"
+        aria-label="Delete node"
+        title="Delete"
+        onMouseDown={keepFocus}
+        onClick={onDelete}
+      >
+        <Icon name="trash" size={18} />
+      </button>
     </div>
   );
 }
@@ -655,6 +775,27 @@ export function OutlineView({
     if (!store.state.isLive(id)) navigatePage(null, parentId ?? undefined);
   }, [store, navigatePage]);
 
+  const withFocusedRow = useCallback(
+    (action: (id: NodeId) => void, keepCaret = true) => {
+      const id = focusedIdRef.current;
+      if (id === null || !store.state.isLive(id)) return;
+      apiRef.current?.commit();
+      action(id);
+      if (keepCaret) requestAnimationFrame(() => apiRef.current?.applyCaret({}));
+    },
+    [store],
+  );
+
+  const addFocusedChild = useCallback(() => {
+    const id = focusedIdRef.current;
+    if (id === null || !store.state.isLive(id)) return;
+    apiRef.current?.commit();
+    const node = store.state.liveNode(id);
+    if (node?.collapsed) store.toggleCollapse(id, false);
+    const child = store.insertNode({ parentId: id, text: "" });
+    if (child) focusNode(child, { offset: 0 });
+  }, [store, focusNode]);
+
   const deleteNodeFocused = useCallback(
     (id: NodeId) => {
       const before = store.rows();
@@ -1193,7 +1334,7 @@ export function OutlineView({
                       className="row search-result-row"
                       data-depth={hit.depth}
                       data-testid="search-result-row"
-                      style={{ paddingLeft: 8 + hit.depth * 20 }}
+                      style={{ "--depth": hit.depth } as CSSProperties}
                     >
                       <button
                         type="button"
@@ -1239,7 +1380,7 @@ export function OutlineView({
                     data-node-id={row.id}
                     data-testid="outline-row"
                     data-selected={selected ? "true" : undefined}
-                    style={{ paddingLeft: 8 + row.depth * 20 }}
+                    style={{ "--depth": row.depth } as CSSProperties}
                     onDragOver={(e) => onRowDragOver(e, row.id)}
                     onDrop={(e) => onRowDrop(e, row.id)}
                   >
@@ -1326,6 +1467,20 @@ export function OutlineView({
             })}
           </div>
         </div>
+      )}
+      {focusedId !== null && store.state.isLive(focusedId) && (
+        <MobileEditBar
+          store={store}
+          id={focusedId}
+          onOutdent={() => withFocusedRow((id) => store.outdent(id))}
+          onIndent={() => withFocusedRow((id) => store.indent(id))}
+          onMoveUp={() => withFocusedRow((id) => store.moveUp(id))}
+          onMoveDown={() => withFocusedRow((id) => store.moveDown(id))}
+          onAddChild={addFocusedChild}
+          onDelete={() => withFocusedRow(deleteNodeFocused, false)}
+          onCycleProgress={() => withFocusedRow((id) => store.cycleProgress(id))}
+          onCycleHorizon={() => withFocusedRow((id) => store.cycleHorizon(id))}
+        />
       )}
       {tokenEdit && (
         <TokenEditor

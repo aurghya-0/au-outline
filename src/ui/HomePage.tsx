@@ -273,14 +273,14 @@ export function HomePage({ onLogin, onSignup }: HomePageProps) {
               <figure className="home-shot home-shot-mobile">
                 <img
                   src="/screenshots/desk-mobile.png"
-                  alt="au-outline mobile web app showing an outline with the compact toolbar"
+                  alt="au-outline mobile web app showing an outline with the compact toolbar and touch editing bar"
                   width={390}
                   height={844}
                   loading="lazy"
                 />
                 <figcaption>
                   <span>Mobile · light</span>
-                  <span>Compact toolbar and drawer</span>
+                  <span>Compact header, metadata badges and touch edit bar</span>
                 </figcaption>
               </figure>
             </div>

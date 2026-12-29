@@ -58,7 +58,7 @@ beyond the repo name.
 | Hierarchy banking line | SVG overlay inside the outline canvas connects the focused row's bullet upward through rendered ancestors to its top-level root ancestor with a 1px accent stair-step line; recomputed on focus, virtualizer range, scroll and resize; hidden during search/drag | Makes the focused row's place in a deep hierarchy obvious without changing indentation or adding breadcrumbs to the writing surface; keeps DOM rows untouched and pointer-events off | CSS-only indent guides that vanish on row backgrounds, permanent rail lines on every row, breadcrumb duplication |
 | Row controls / banking motion | Drag handles bank in from the left on hover/focus, controls get paper-well hover/active backing, collapse chevrons rotate 90°, and dragged rows lift/bank (translate + subtle rotate + shadow); reduced-motion collapses transitions | Makes drag/collapse affordances legible without adding chrome; the tilt/lift communicates dragged state and row controls feel physically attached to the ruled page | Static icon swap, text buttons, always-visible handle clutter |
 | Inline tags | `#tag` tokens are parsed alongside rich text, rendered as clickable accent-wash chip buttons on idle rows and page titles (never inside code/math/URL fragments), and clicking filters search with `tag:<name>`; focused rows keep raw source | Makes the existing tag parser/filter/tag-chip bar discoverable and actionable on the writing surface; keeps plain text as the CRDT source; `#today` stays a tag instead of a date | Separate tag CRDT map, tag-editing widget per row, suppressing tags inside Markdown |
-| Theme palettes | Four complete token families (`blue`, `grey`, `red` default, `purple`) selected via `data-palette`, combined with `data-theme` light/dark (8 palettes total); persisted as `palette` in `settings.json`; all palette tokens defined in `src/styles.css`, switchable from sidebar footer and Settings → Appearance; minimum contrast 5.10:1 | User asked for blue/grey/red/purple themes in both modes; full palette tinting (paper, ink, rules, rows, semantic marks) feels like a real theme instead of a single accent swap; red preserves the existing identity | Accent-only swap on shared bone/charcoal tokens, CSS filters |
+| Theme palettes | One neutral paper/ink token base per mode (light #f6f6f7/#ffffff/#111114, dark #0e0f12/#17181d/#f4f5f7) plus vibrant accent families (`red` default #e11d2e/#ff4d5a, `blue` #1d5bff both modes, `purple` #7c3aed/#a855f7, monochrome `grey`) selected via `data-palette` + `data-theme` (8 combinations); persisted as `palette`; switchable from sidebar footer and Settings → Appearance; primary text ≥17:1, muted ≥7.1:1, accent button contrast ≥4.7:1 | User asked to remove warm/tinted backgrounds, set blue to #1d5bff, and make red/purple vibrant; neutral base keeps reading surfaces calm while accents stay saturated | Full palette tinting (paper/ink/rules per family), CSS filters |
 | Sidebar redesign | "Index ledger": no masthead icon or program wordmark, ink-filled New outline button, Index header with zero-padded count, numbered outline entries in prose face, selected paper band + accent-tinted ring, hover/focus delete control, bottom palette footer with split light/dark swatches; responsive 164px compact mode | Replaces the plain wordmark/underline/list with a legible index that matches the ruled-page world and puts the new palette control where outlines live; user asked to remove the sidebar program name and top icon | Keeping old square-detent list, moving outline list into a modal |
 | Visual direction | "Reference-setting ruled page": paper, ink and one rubric accent in four tonal families (blue/grey/red/purple, each light/dark), serif prose rows/titles (system Sitka/Charter stack) with system-sans chrome, index-ledger sidebar, hairline left rail, bracket focus marks, authored SVG icons, square checkboxes; see `PRODUCT.md` and `DESIGN.md` | Writing-first identity for an Operate-mode tool; the rail, focus brackets and numbered sidebar index are the signature moves; all palettes derive from the desk scene | Default neutral Workflowy-like chrome, color-handled dashboard look |
 | Tooling | pnpm, Vite, Vitest, Playwright, `tsc --noEmit`, clippy/fmt/test, Go 1.24 + Postgres + Docker Compose for `sync-server/`; Docker test harness starts disposable Postgres + Go server; no Cloudflare/wrangler | Standard; Docker makes the self-hosted web + sync stack reproducible and exercises the real Go server/Postgres SQL | Keeping the PGlite/TS server harness after the Go rewrite |
@@ -645,9 +645,25 @@ when E2E is enabled).
 - **Writing font + contrast refresh (implemented):** Settings → Appearance offers
   Serif / Sans / Monospace writing fonts (`font` in `settings.json`/web settings,
   root `data-font`; desktop and web both load it); the four light/dark palettes were
-  retuned for stronger contrast (primary text ≥15.6:1, muted text ≥7:1, accent
-  ≥5.9:1) and clearer surface/rule separation. The public home gained real product
-  screenshot plates and larger copy; default serif/UI/mono families stay unchanged.
+  retuned for stronger contrast (primary text ≥17:1, muted text ≥7.1:1, strong
+  accent text ≥5.99:1, accent chips/buttons ≥4.7:1) and clearer surface/rule
+  separation. The public home gained real product screenshot plates and larger copy;
+  default serif/UI/mono families stay unchanged.
+- **Neutral palettes + vibrant accents (implemented):** removed warm/colored paper
+  tints from every light/dark palette; all four palettes share neutral light
+  (#f6f6f7/#ffffff/#111114) and dark (#0e0f12/#17181d/#f4f5f7) surfaces and differ
+  only by accent family. Blue uses `#1d5bff` in both modes; red (`#e11d2e`/`#ff4d5a`),
+  purple (`#7c3aed`/`#a855f7`) and monochrome grey are brighter; swatches and smoke
+  tests updated.
+- **Mobile web UX (implemented, <640px):** the web toolbar keeps Search, Sync and a
+  More menu (History, Export, Import, Keyboard shortcuts) with 44px tap targets;
+  tree rows use 14px indents with subtle guide lines, 32px chevron/bullet targets,
+  stacked TODO/NOW chips below the text, 15px body text and 16px editable textareas
+  (prevents iOS zoom); dragging is replaced by a touch editing bar (outdent, indent,
+  progress/horizon cycles, move up/down, add child, delete) docked above the virtual
+  keyboard via `interactive-widget=resizes-content` and a `visualViewport` height
+  hook; the web footer (`Saved locally`) is removed in favor of a cloud-check sync
+  indicator in the header. Desktop web chrome and native desktop UI are unchanged.
 - **Platform adapter:** one `Platform` boundary for storage, settings/secrets, dialogs,
   outline locks and MCP bridge. Tauri keeps existing implementations; web uses
   IndexedDB, browser fetch, `<input type=file>`/Blob downloads (File System Access API
@@ -668,8 +684,9 @@ when E2E is enabled).
   landing (sticky header nav, hero + Sign in / Create account sheet, “The page itself.”
   screenshot plates from `public/screenshots/` in desktop light/dark and mobile, feature
   columns, online/offline/concurrent sync facts and self-host section); `src/ui/WebShell.tsx`
-  is the web-only app chrome (branded header, responsive toolbar, slide-in outline
-  drawer below 900px, account button) so the web app does not reuse the desktop
+  is the web-only app chrome (branded header with sync indicator, responsive toolbar
+  with a sub-640px overflow menu, slide-in outline drawer below 900px, account button)
+  so the web app does not reuse the desktop
   sidebar/topbar layout. `App` gates on `/api/auth/me` before opening IndexedDB,
   opening/creating an outline or starting sync; desktop bypasses the gate (`isTauri`)
   and keeps its existing UI untouched. The web Settings centre has Account/Admin (for
@@ -956,7 +973,7 @@ src/
   remindersScheduler.ts(+test) reminder collection, due-occurrence grace window, next scan time
   ui/
     HomePage.tsx           public ruled-paper landing + Sign in / Create account tabs for the web gate
-    WebShell.tsx           web-only responsive shell: branded header, compact toolbar, mobile outline drawer, web status footer
+    WebShell.tsx           web-only responsive shell: branded header with sync indicator, compact/overflow toolbar, mobile outline drawer
     Sidebar.tsx            index ledger: no masthead icon, new/select/delete outlines, numbered entries, palette footer
     OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/tag/token clicks, checkbox toggles, progress/horizon chips, hierarchy banking line, multi-row selection, drag-drop, reminder scan, empty state
     NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering/tags/status chips, page-level keyboard shortcuts
@@ -1439,7 +1456,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.3 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 80
+**Current suite (v0.2.3 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 83
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
