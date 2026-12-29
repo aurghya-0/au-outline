@@ -197,10 +197,15 @@ export function Settings({
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
-    const initial =
-      urlRef.current ??
-      screenRef.current?.querySelector<HTMLElement>(".settings-content input, .settings-content button");
-    initial?.focus();
+    if (isMobileApp) {
+      // Don't pop the soft keyboard just from opening Settings on a phone.
+      screenRef.current?.focus({ preventScroll: true });
+    } else {
+      const initial =
+        urlRef.current ??
+        screenRef.current?.querySelector<HTMLElement>(".settings-content input, .settings-content button");
+      initial?.focus();
+    }
     if (isTauri && !isMobileApp) {
       void invoke<BridgeStatus>("mcp_bridge_status").then(setBridge).catch(() => setBridge(null));
       void invoke<string>("mcp_sidecar_path").then(setSidecarPath).catch(() => {});

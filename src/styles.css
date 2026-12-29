@@ -178,6 +178,9 @@ body,
 
 html {
   scrollbar-color: var(--border-strong) transparent;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
 }
 
 body {
@@ -188,6 +191,29 @@ body {
   line-height: 1.45;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
+button,
+[role="button"],
+input,
+select,
+textarea,
+a {
+  touch-action: manipulation;
+}
+
+button,
+select {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 ::selection {
@@ -712,6 +738,7 @@ body {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 20px clamp(14px, 4vw, 48px) 72px;
   scrollbar-gutter: stable;
 }
@@ -1518,12 +1545,12 @@ button.tag-ref:focus-visible {
 
 .search-close {
   flex: none;
-  padding: 4px 7px;
-  font: inherit;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   color: var(--fg);
   background: transparent;
   border: 1px solid var(--border);
@@ -2346,8 +2373,10 @@ mark {
   margin-right: 6px;
   padding: 3px 6px;
   overflow: hidden;
+  font-family: var(--font-ui);
   font-size: 9px;
   font-weight: 600;
+  line-height: 1.2;
   letter-spacing: 0.06em;
   text-overflow: ellipsis;
   text-transform: uppercase;
@@ -2356,6 +2385,11 @@ mark {
   background: var(--surface-muted);
   border: 1px solid var(--border);
   border-radius: 2px;
+  cursor: default;
+}
+
+.web-sync-chip.is-clickable {
+  cursor: pointer;
 }
 
 .web-sync-chip-text {
@@ -2363,7 +2397,9 @@ mark {
   text-overflow: ellipsis;
 }
 
-.web-more-wrap {
+.web-more-wrap,
+.web-mobile-more-wrap,
+.web-mobile-only {
   display: none;
 }
 
@@ -3608,6 +3644,61 @@ kbd {
   }
 }
 
+@media (hover: none) {
+  .web-menu-button:hover,
+  .web-icon-button:hover {
+    color: var(--muted);
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .web-action:hover:not(:disabled) {
+    color: var(--muted);
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .web-more-menu > button:hover {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .view-switch button:not(.active):hover,
+  .view-segment button:hover {
+    color: var(--muted);
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .mobile-edit-bar > button:hover {
+    color: var(--muted);
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .search-close:hover,
+  .search-result-button:hover {
+    background: transparent;
+  }
+
+  .settings-nav-item:not(.active):hover {
+    color: var(--muted);
+    background: transparent;
+  }
+
+  .settings-back:hover:not(:disabled),
+  .settings-screen button.secondary:hover:not(:disabled),
+  .modal-actions button:hover:not(:disabled) {
+    background: transparent;
+  }
+
+  .settings-screen button.primary:hover:not(:disabled),
+  .modal-actions button.primary:hover:not(:disabled) {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -4397,37 +4488,17 @@ kbd {
     display: none;
   }
 
-  .web-toolbar {
-    flex-wrap: nowrap;
-    gap: 2px;
-    padding: 2px 6px;
-    overflow: visible;
-  }
-
-  .web-toolbar .web-desktop-only {
-    display: none;
-  }
-
-  .web-action {
-    justify-content: center;
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    font-size: 9px;
-  }
-
-  .web-action span {
-    display: none;
-  }
-
-  .web-more-wrap {
-    position: relative;
-    display: block;
-    margin-left: auto;
-  }
-
-  .web-more-button {
+  .web-mobile-only {
     display: inline-flex;
+  }
+
+  .web-theme-button,
+  .web-settings-button {
+    display: none;
+  }
+
+  .web-toolbar {
+    display: none;
   }
 
   .web-more-menu {
@@ -4443,6 +4514,19 @@ kbd {
     background: var(--surface);
     border: 1px solid var(--border-strong);
     box-shadow: 0 16px 30px -20px var(--fg);
+  }
+
+  .web-mobile-more-wrap {
+    position: relative;
+    display: block;
+  }
+
+  .web-mobile-more-menu {
+    top: calc(100% + 6px);
+    right: -4px;
+    width: min(280px, calc(100vw - 12px));
+    max-height: calc(var(--app-height, 100vh) - 64px);
+    overflow-y: auto;
   }
 
   .web-more-menu > button {
@@ -4658,7 +4742,7 @@ kbd {
     cursor: pointer;
   }
 
-  .mobile-edit-bar > button:hover {
+  .mobile-edit-bar > button:active {
     color: var(--fg);
     background: var(--row-hover);
     border-color: var(--border);
@@ -4669,6 +4753,118 @@ kbd {
     height: 44px;
     padding: 0;
     font-size: 9px;
+  }
+
+  .web-drawer-close {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .sidebar .new-outline {
+    min-height: 44px;
+  }
+
+  .outline-open {
+    min-height: 44px;
+  }
+
+  .outline-delete {
+    width: 40px;
+    height: 40px;
+  }
+
+  .sidebar-palette {
+    width: 36px;
+    height: 36px;
+  }
+
+  .search-bar {
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .search-input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .search-close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .search-count {
+    min-width: 0;
+    max-width: 66px;
+    font-size: 9px;
+  }
+
+  .settings-header {
+    gap: 10px;
+    padding: 8px 10px;
+  }
+
+  .settings-header h1 {
+    font-size: 20px;
+  }
+
+  .settings-back {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+  }
+
+  .settings-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 4px 8px;
+  }
+
+  .settings-nav-item {
+    flex: none;
+    min-height: 40px;
+    padding: 0 10px;
+  }
+
+  .settings-content {
+    padding: 14px 12px 28px;
+  }
+
+  .settings-screen button.secondary,
+  .settings-screen button.primary,
+  .modal-actions button {
+    min-height: 44px;
+    padding: 0 14px;
+    font-size: 11px;
+  }
+
+  .field input,
+  .field select,
+  .share-input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+  }
+
+  .modal {
+    max-height: calc(var(--app-height, 100vh) - 20px);
+    padding: 16px;
+  }
+
+  .toast-dismiss {
+    width: 36px;
+    height: 36px;
+  }
+
+  .toasts {
+    right: 10px;
+    bottom: 16px;
+    left: 10px;
+    width: auto;
   }
 }
 

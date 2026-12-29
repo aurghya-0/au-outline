@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent } from "react";
+import { isMobileApp } from "../ipc";
 import { parseCheckboxPrefix, splitCheckboxText } from "../model/checkbox";
 import { clampOffset } from "../model/diff";
 import type { NodeId } from "../model/types";
@@ -91,7 +92,9 @@ function NodePageTitle({
   const subscribe = useCallback((cb: () => void) => store.subscribeNode(id, cb), [store, id]);
   const text = useSyncExternalStore(subscribe, () => store.getText(id));
   const [value, setValue] = useState(text);
-  const [editing, setEditing] = useState(true);
+  // Opening a node page on a phone shouldn't immediately raise the keyboard;
+  // tapping the title switches to editing.
+  const [editing, setEditing] = useState(!isMobileApp);
   const valueRef = useRef(value);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingCaretRef = useRef<number | null>(null);

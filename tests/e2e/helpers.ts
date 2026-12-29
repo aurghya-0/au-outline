@@ -83,7 +83,16 @@ export async function startEmptyOutline(page: Page): Promise<void> {
 }
 
 export async function openSettings(page: Page): Promise<Locator> {
-  await page.getByRole("button", { name: "Settings" }).click();
+  const direct = page.getByRole("button", { name: "Settings" });
+  if (await direct.isVisible().catch(() => false)) {
+    await direct.click();
+  } else {
+    await page.locator(".web-header").getByRole("button", { name: "More actions" }).click();
+    await page
+      .locator(".web-mobile-more-menu")
+      .getByRole("button", { name: "Settings" })
+      .click();
+  }
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.waitFor();
   return dialog;

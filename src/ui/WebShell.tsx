@@ -92,11 +92,15 @@ export function WebShell({
   const [moreOpen, setMoreOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const moreRef = useRef<HTMLDivElement | null>(null);
+  const mobileMoreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!moreOpen) return;
     const onPointer = (event: PointerEvent) => {
-      if (!moreRef.current?.contains(event.target as Node)) setMoreOpen(false);
+      const target = event.target as Node;
+      if (!moreRef.current?.contains(target) && !mobileMoreRef.current?.contains(target)) {
+        setMoreOpen(false);
+      }
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setMoreOpen(false);
@@ -140,6 +144,22 @@ export function WebShell({
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen]);
 
+  useEffect(() => {
+    const onBack = (event: Event) => {
+      if (moreOpen) {
+        setMoreOpen(false);
+        event.preventDefault();
+        return;
+      }
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        event.preventDefault();
+      }
+    };
+    window.addEventListener("au-back", onBack);
+    return () => window.removeEventListener("au-back", onBack);
+  }, [drawerOpen, moreOpen]);
+
   const selectOutline = async (id: string) => {
     setDrawerOpen(false);
     await onSelect(id);
@@ -151,6 +171,117 @@ export function WebShell({
   const deleteOutline = async (id: string) => {
     await onDelete(id);
   };
+
+  const renderMoreMenu = (mobile: boolean) => (
+    <div
+      className={`web-more-menu${mobile ? " web-mobile-more-menu" : ""}`}
+      aria-label="More actions"
+    >
+      {mobile && (
+        <button
+          type="button"
+          onClick={() => {
+            setMoreOpen(false);
+            onSearchAll();
+          }}
+        >
+          <Icon name="search" size={15} />
+          <span>Search all outlines</span>
+        </button>
+      )}
+      {onShare && (
+        <button
+          type="button"
+          onClick={() => {
+            setMoreOpen(false);
+            onShare();
+          }}
+        >
+          <Icon name="users" size={15} />
+          <span>Share</span>
+        </button>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          setMoreOpen(false);
+          void onOpenHistory();
+        }}
+      >
+        <Icon name="history" size={15} />
+        <span>History</span>
+      </button>
+      <label className="web-more-field">
+        <span>Export</span>
+        <select
+          aria-label="Export outline"
+          value=""
+          onChange={(event) => {
+            const value = event.target.value as ExportFormat | "";
+            event.target.value = "";
+            setMoreOpen(false);
+            if (value) void onExport(value);
+          }}
+        >
+          <option value="">Choose format…</option>
+          <option value="markdown">Markdown</option>
+          <option value="opml">OPML</option>
+          <option value="json">JSON</option>
+        </select>
+      </label>
+      <label className="web-more-field">
+        <span>Import</span>
+        <select
+          aria-label="Import outline"
+          value=""
+          onChange={(event) => {
+            const value = event.target.value as "new" | "append" | "";
+            event.target.value = "";
+            setMoreOpen(false);
+            if (value) void onImport(value);
+          }}
+        >
+          <option value="">Choose source…</option>
+          <option value="new">Markdown/OPML as new outline</option>
+          <option value="append">Append to open outline</option>
+        </select>
+      </label>
+      {mobile && (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              onOpenSettings();
+            }}
+          >
+            <Icon name="settings" size={15} />
+            <span>Settings</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMoreOpen(false);
+              void onToggleTheme();
+            }}
+          >
+            <Icon name={theme === "dark" ? "sun" : "moon"} size={15} />
+            <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+          </button>
+        </>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          setMoreOpen(false);
+          onOpenHelp();
+        }}
+      >
+        <Icon name="help" size={15} />
+        <span>Keyboard shortcuts</span>
+      </button>
+    </div>
+  );
 
   return (
     <div className={`web-app${drawerOpen ? " drawer-open" : ""}`}>
@@ -186,21 +317,35 @@ export function WebShell({
           )}
         </div>
         <div className="web-header-actions">
-          <span
-            className="web-sync-chip"
+          <button
+            type="button"
+            className={`web-sync-chip${syncConfigured ? " is-clickable" : ""}`}
             data-testid="sync-status"
             aria-label={`Sync status: ${syncText}`}
+            aria-disabled={!syncConfigured || syncStatus?.phase === "syncing" ? "true" : undefined}
             title={syncStatus?.error ?? syncText}
+            onClick={() => {
+              if (syncConfigured && syncStatus?.phase !== "syncing") void onSyncNow();
+            }}
           >
             <Icon
               name={syncStatus?.phase === "offline" ? "sync" : "cloudCheck"}
               size={15}
             />
             <span className="web-sync-chip-text">{syncText}</span>
-          </span>
+          </button>
           <button
             type="button"
-            className="web-icon-button"
+            className="web-icon-button web-mobile-only"
+            aria-label="Find in outline"
+            title="Find in outline"
+            onClick={() => window.dispatchEvent(new Event("au-find-outline"))}
+          >
+            <Icon name="search" />
+          </button>
+          <button
+            type="button"
+            className="web-icon-button web-theme-button"
             aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
             title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
             onClick={() => void onToggleTheme()}
@@ -209,13 +354,27 @@ export function WebShell({
           </button>
           <button
             type="button"
-            className="web-icon-button"
+            className="web-icon-button web-settings-button"
             aria-label="Settings"
             title="Account & settings"
             onClick={onOpenSettings}
           >
             <Icon name="settings" />
           </button>
+          <div className="web-mobile-more-wrap" ref={mobileMoreRef}>
+            <button
+              type="button"
+              className="web-icon-button web-mobile-only"
+              aria-label="More actions"
+              aria-expanded={moreOpen}
+              aria-haspopup="true"
+              title="More actions"
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              <Icon name="more" />
+            </button>
+            {moreOpen && renderMoreMenu(true)}
+          </div>
         </div>
       </header>
 
@@ -316,77 +475,7 @@ export function WebShell({
           >
             <Icon name="more" />
           </button>
-          {moreOpen && (
-            <div className="web-more-menu" aria-label="More actions">
-              {onShare && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    onShare();
-                  }}
-                >
-                  <Icon name="users" size={15} />
-                  <span>Share</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen(false);
-                  void onOpenHistory();
-                }}
-              >
-                <Icon name="history" size={15} />
-                <span>History</span>
-              </button>
-              <label className="web-more-field">
-                <span>Export</span>
-                <select
-                  aria-label="Export outline"
-                  value=""
-                  onChange={(event) => {
-                    const value = event.target.value as ExportFormat | "";
-                    event.target.value = "";
-                    setMoreOpen(false);
-                    if (value) void onExport(value);
-                  }}
-                >
-                  <option value="">Choose format…</option>
-                  <option value="markdown">Markdown</option>
-                  <option value="opml">OPML</option>
-                  <option value="json">JSON</option>
-                </select>
-              </label>
-              <label className="web-more-field">
-                <span>Import</span>
-                <select
-                  aria-label="Import outline"
-                  value=""
-                  onChange={(event) => {
-                    const value = event.target.value as "new" | "append" | "";
-                    event.target.value = "";
-                    setMoreOpen(false);
-                    if (value) void onImport(value);
-                  }}
-                >
-                  <option value="">Choose source…</option>
-                  <option value="new">Markdown/OPML as new outline</option>
-                  <option value="append">Append to open outline</option>
-                </select>
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen(false);
-                  onOpenHelp();
-                }}
-              >
-                <Icon name="help" size={15} />
-                <span>Keyboard shortcuts</span>
-              </button>
-            </div>
-          )}
+          {moreOpen && renderMoreMenu(false)}
         </div>
       </div>
 

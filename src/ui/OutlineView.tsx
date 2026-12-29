@@ -7,6 +7,7 @@ import type {
   KeyboardEvent,
   MutableRefObject,
 } from "react";
+import { isMobileApp } from "../ipc";
 import { parseCheckboxPrefix } from "../model/checkbox";
 import { SUBTREE_MIME } from "../model/clipboard";
 import { referencesNode } from "../model/refs";
@@ -557,6 +558,7 @@ export function OutlineView({
     setSearchResults([]);
     setSearchSearched(false);
     setSearchActive(0);
+    if (isMobileApp) return;
     const target =
       focusedIdRef.current && store.state.isLive(focusedIdRef.current)
         ? focusedIdRef.current
@@ -706,6 +708,39 @@ export function OutlineView({
     },
     [clearSelection, focusNode, store, syncHash],
   );
+
+  useEffect(() => {
+    const onFind = () => openSearch();
+    const onBack = (event: Event) => {
+      if (searchOpen) {
+        event.preventDefault();
+        closeSearch();
+        return;
+      }
+      if (view !== "outline") {
+        event.preventDefault();
+        setView("outline");
+        return;
+      }
+      if (store.zoomRootId !== null && store.zoomChildrenOnly) {
+        event.preventDefault();
+        navigatePage(null);
+        return;
+      }
+      if (focusedIdRef.current !== null) {
+        event.preventDefault();
+        apiRef.current?.commit();
+        focusedIdRef.current = null;
+        setFocusedId(null);
+      }
+    };
+    window.addEventListener("au-find-outline", onFind);
+    window.addEventListener("au-back", onBack);
+    return () => {
+      window.removeEventListener("au-find-outline", onFind);
+      window.removeEventListener("au-back", onBack);
+    };
+  }, [closeSearch, navigatePage, openSearch, searchOpen, store, view]);
 
   useEffect(() => {
     const applyRoute = () => {
@@ -1298,7 +1333,15 @@ export function OutlineView({
     ) {
       return;
     }
-    if (focusedId === null || !currentRows.some((r) => r.id === focusedId)) {
+    if (focusedId === null) {
+      // On phones, wait for an explicit tap instead of auto-focusing the first
+      // row (which would raise the soft keyboard after page/outline switches).
+      if (isMobileApp) return;
+      const target = currentRows[0];
+      focusNode(target.id, { offset: store.getText(target.id).length });
+      return;
+    }
+    if (!currentRows.some((r) => r.id === focusedId)) {
       const target = currentRows[0];
       focusNode(target.id, { offset: store.getText(target.id).length });
     }
@@ -1375,8 +1418,14 @@ export function OutlineView({
           <span className="search-count" role="status" aria-live="polite">
             {searchCountText}
           </span>
-          <button type="button" className="search-close" onClick={closeSearch}>
-            Esc
+          <button
+            type="button"
+            className="search-close"
+            aria-label="Close search"
+            title="Close search (Esc)"
+            onClick={closeSearch}
+          >
+            <Icon name="close" size={14} />
           </button>
         </div>
       )}
@@ -1443,8 +1492,8 @@ export function OutlineView({
             <p>{pageMode ? "No child items" : "Empty outline"}</p>
             <p className="hint">
               {pageMode
-                ? "Click here or press Enter to add the first child"
-                : "Click here or press Enter to add the first item"}
+                ? "Click or tap to add the first child"
+                : "Click or tap to add the first item"}
             </p>
           </div>
         )

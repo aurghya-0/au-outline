@@ -251,6 +251,30 @@ export default function App() {
     async () => {},
   );
   const handleRemoteDeleteRef = useRef<(ids: string[]) => void>(() => {});
+  const backHandlerRef = useRef<() => boolean>(() => false);
+  backHandlerRef.current = () => {
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return true;
+    }
+    if (helpOpen) {
+      setHelpOpen(false);
+      return true;
+    }
+    if (allSearchOpen) {
+      setAllSearchOpen(false);
+      return true;
+    }
+    if (historyOpen) {
+      setHistoryOpen(false);
+      return true;
+    }
+    if (shareDialog) {
+      setShareDialog(null);
+      return true;
+    }
+    return false;
+  };
 
   const hasSyncAuth = useCallback(
     () => (isTauri ? tokenRef.current !== null && tokenRef.current.length > 0 : webUserRef.current !== null),
@@ -1133,6 +1157,30 @@ export default function App() {
       clearTimeout(indexTimerRef.current ?? undefined);
     };
   }, [discoverOutlines, flushLocal, releaseWebLock]);
+
+  useEffect(() => {
+    if (!isMobileApp) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void import("@tauri-apps/api/app")
+      .then(async ({ onBackButtonPress, exit }) => {
+        const listener = await onBackButtonPress(({ canGoBack }) => {
+          if (backHandlerRef.current()) return;
+          const event = new CustomEvent("au-back", { cancelable: true });
+          window.dispatchEvent(event);
+          if (event.defaultPrevented) return;
+          if (canGoBack) window.history.back();
+          else void exit(0);
+        });
+        if (disposed) void listener.unregister();
+        else unlisten = () => void listener.unregister();
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (!isTauri) return;

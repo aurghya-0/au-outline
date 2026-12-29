@@ -1,29 +1,37 @@
 import { expect, test } from "./fixtures";
 import { expectLines, openApp, startEmptyOutline } from "./helpers";
 
-test("mobile toolbar keeps core actions and moves extras into actions menu", async ({ page }) => {
+test("mobile header keeps core actions and moves extras into actions menu", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page);
-  const toolbar = page.getByRole("toolbar", { name: "Outline actions" });
-  const search = toolbar.getByRole("button", { name: "Search all outlines" });
-  const sync = toolbar.getByRole("button", { name: "Sync now" });
-  const more = toolbar.getByRole("button", { name: "More actions" });
-  for (const button of [search, sync, more]) {
+  const header = page.locator(".web-header");
+  const menuButton = header.getByRole("button", { name: "Outlines", exact: true });
+  const search = header.getByRole("button", { name: "Find in outline" });
+  const sync = header.getByTestId("sync-status");
+  const more = header.getByRole("button", { name: "More actions" });
+  for (const button of [menuButton, search, sync, more]) {
     await expect(button).toBeVisible();
     const box = await button.boundingBox();
     expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
     expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
   }
-  await expect(toolbar.getByRole("button", { name: "History" })).toBeHidden();
-  await expect(toolbar.getByRole("button", { name: "Keyboard shortcuts" })).toBeHidden();
-  await expect(toolbar.getByLabel("Export outline")).toBeHidden();
-  await expect(toolbar.getByLabel("Import outline")).toBeHidden();
+  await expect(page.getByRole("toolbar", { name: "Outline actions" })).toBeHidden();
+  await expect(header.getByRole("button", { name: "Settings" })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: /Switch to .* mode/ })).toHaveCount(0);
+
+  await search.click();
+  await expect(page.getByRole("textbox", { name: "Search outline" })).toBeVisible();
+  await page.getByRole("button", { name: "Close search" }).click();
+  await expect(page.getByRole("textbox", { name: "Search outline" })).toHaveCount(0);
 
   await more.click();
-  const menu = toolbar.locator(".web-more-menu");
+  const menu = header.locator(".web-more-menu");
   await expect(menu).toBeVisible();
+  await expect(menu.getByRole("button", { name: "Search all outlines" })).toBeVisible();
   await expect(menu.getByRole("button", { name: "History" })).toBeVisible();
   await expect(menu.getByRole("button", { name: "Keyboard shortcuts" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /mode$/ })).toBeVisible();
   await expect(menu.getByLabel("Export outline")).toBeVisible();
   await expect(menu.getByLabel("Import outline")).toBeVisible();
   await menu.getByRole("button", { name: "History" }).click();
