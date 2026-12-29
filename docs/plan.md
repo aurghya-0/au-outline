@@ -433,9 +433,9 @@ outline open):
   Failed push never drops local data; shard content is never rewritten at a published
   seq (state advances only after the index write).
 
-## Web version and first-party sync server (implemented in v0.2.0–v0.2.4; prebuilt binary deploy in v0.2.1+)
+## Web version and first-party sync server (implemented in v0.2.0–v0.3.0; prebuilt binary deploy in v0.2.1+)
 
-Implemented in v0.2.0–v0.2.4: a same-origin web client plus a first-party self-hosted sync
+Implemented in v0.2.0–v0.3.0: a same-origin web client plus a first-party self-hosted sync
 server (**Go** + Postgres + filesystem blobs; prebuilt Linux server tarballs + systemd/host
 PostgreSQL/Caddy for small VPS, or Docker Compose; the earlier Bun/TS
 server was rewritten in Go for public-exposure hardening and open signup). The
@@ -1283,6 +1283,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   - `v0.2.2` (tag `v0.2.2`) — bidirectional outline deletion (local deletes queue/call `DELETE /api/outlines/:id`; server tombstones, `410`s and `/wait` `deletedAt` remove local copies, including active outlines, via live and background sync), real product screenshot plates on the landing page, Serif/Sans/Monospace writing-font options in Appearance for desktop and web, high-contrast retuned palettes, and the expanded 79-test E2E suite. Same unsigned asset matrix: Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server amd64/arm64 tarballs and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.2`).
   - `v0.2.3` (tag `v0.2.3`) — row baseline alignment fix: drag handle, bullet/triangle controls, writing line, status chips and focused textarea now share the row's 24px line box across fonts and palettes, covered by an E2E alignment guard (80 E2E tests). Same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.3`).
   - `v0.2.4` (tag `v0.2.4`) — mobile web UX overhaul: 14px tree indents with subtle guides, 32px chevron/bullet controls, 15px idle / 16px editable text, stacked TODO/NOW badges, compact 44px header/toolbar targets with a More menu (History/Export/Import/Shortcuts), a touch editing bar above the keyboard (outdent, indent, status/horizon cycles, move up/down, add child, delete), and the web footer (`Saved locally`) replaced by a header cloud-check sync indicator. Palettes moved to shared neutral light/dark surfaces with vibrant red (`#e11d2e`/`#ff4d5a`), blue (`#1d5bff`), purple (`#7c3aed`/`#a855f7`) and grey accents; refreshed home screenshots, 83 E2E tests. Same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.4`).
+  - `v0.3.0` (tag `v0.3.0`) — Kanban and Tasks views for an outline (Kanban grouped by progress/horizon with drag/drop and status chips; Tasks list with All/Open/Done filters) plus account-based multiplayer: shared outlines by username with owner/editor/viewer roles and ACLs, member management/Share dialog, read-only viewers, live WebSocket presence, remote cursors/selections, row peer badges, immediate update wakeups with `/wait` fallback, and revocation/deletion propagation with the v4 membership migration; 261 Vitest tests / 36 files and 87 E2E tests. Same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.3.0`).
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1292,7 +1293,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   and real two-device smoke (no Cloudflare credentials/wrangler auth in this
   environment), automated Windows native smoke, macOS/Linux keychain/runtime
   validation, real installer install/launch, and the full OS IME/clipboard/a11y
-  matrix. GitHub Actions CI (web + Rust) is green and the `v0.1.0` / `v0.1.1` / `v0.1.2` / `v0.1.3` / `v0.2.0` / `v0.2.1` / `v0.2.2` / `v0.2.3`
+  matrix. GitHub Actions CI (web + Rust) is green and the `v0.1.0` / `v0.1.1` / `v0.1.2` / `v0.1.3` / `v0.2.0` / `v0.2.1` / `v0.2.2` / `v0.2.3` / `v0.2.4` / `v0.3.0`
   tags publish unsigned Windows x64/ARM64 and Linux x64 installers (plus Linux server tarballs from v0.2.1); the historical
   Cloudflare M8 milestone was superseded by the v0.2.0 self-hosted server cutover,
   while installer signing and platform validation remain pending.
@@ -1474,7 +1475,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.4 Go server + responsive web shell + admin dashboard + realtime sync + multiplayer): 261 Vitest tests in 36 files, 87
+**Current suite (v0.3.0 Go server + responsive web shell + admin dashboard + realtime sync + multiplayer): 261 Vitest tests in 36 files, 87
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
@@ -1659,7 +1660,7 @@ and include tests for the removed Cloudflare Worker where noted.
 | M8 OAuth/D1 deployment config | OAuth requires D1 binding + `OAUTH_CLIENT_ID/SECRET/STATE_SECRET` + `PUBLIC_URL` and a GitHub callback `<PUBLIC_URL>/auth/callback`; missing config returns 503 and legacy static-token mode remains available without D1. Token revoke deletes credentials only after server 204; device polling rows expire after 10 min. Real Cloudflare/D1 deployment still pending credentials |
 | M8 remote deletion semantics | `DELETE /api/outlines/:id` writes a server tombstone (`deleted_at`/`purge_after`); `GET /api/outlines` exposes it, writes return 410 Gone, and `wait` wakes with `deletedAt`. Clients remove local copies on tombstone/410 and switch away from an active deleted outline; local deletes call DELETE and queue the id in `hiddenRemoteIds` until confirmed. Tombstones purge after retention, after which clients already removed their copies. |
 | M8 background sync race/persistence | BackgroundSync persists pulls through `OutlineSession` — including partially applied pulls in `finally` before disposing — and propagates engine errors; pauses during outline switches and App waits for an in-flight job before opening that outline. Sequential per-outline loading bounds memory (one doc at a time), but large idle outlines can make a background pass slow; failures retry on the next 10 s interval/manual/focus/online sync. The open outline additionally uses the live `/wait` watcher (in-process broker, 500 ms fallback); if the process or network is unavailable, edits queue and the existing retry/focus/online hooks recover. Concurrent offline/online edits use CRDT convergence plus a pre-merge local history checkpoint and toast, and focused RowEditor commits three-way merge remote text into dirty buffers (`mergeRemoteText`); no manual conflict picker |
-| M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage plus prebuilt Linux `au-outline-sync` tarballs (`v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.2.3` with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, production two-device deploy/backup drill, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
+| M8 installer/platform validation | GitHub Actions release workflow builds unsigned Windows x64/ARM64 MSI/NSIS and Linux x64 deb/AppImage plus prebuilt Linux `au-outline-sync` tarballs (`v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3`, `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.2.3`, `v0.2.4`, `v0.3.0` with SHA256SUMS; CI green). Still pending: signing/notarization, actual install/launch, production two-device deploy/backup drill, macOS builds, non-Windows runtime validation, and native IME/clipboard/a11y matrix |
 | Web/sync server: snapshot/prune and cutover safety | Server assigns per-outline cursors in Postgres; snapshot upload must be monotonic, blob fsynced before pointer/prune transaction, covered updates deleted only with a durable committed snapshot (tests cover monotonic rejection/prune/delta). Sync state v1/old Cloudflare remote objects are not migrated; local outlines are preserved and re-uploaded after server URL/account setup. |
 | Web/sync server: Postgres + blob backup consistency | Back up Postgres (`pg_dump -Fc`) and blobs (`/var/lib/au-outline/blobs` for binary/systemd deploy, `/data/blobs` or `blob-data` volume for Compose) as one coordinated procedure (quiesce writes or manifest); restore both together and verify health + sync read. No in-process backup CLI; migrations are forward-only under Postgres advisory lock; backup before upgrades; restore drill still pending. |
 | Web: browser storage eviction and unload | Production web uses IndexedDB (`Uint8Array`, no base64) + Web Locks single-writer; requests `navigator.storage.persist()` and keeps a bounded localStorage emergency unload journal only. Browser site-data clear/eviction can still lose local-only outlines; quota/usage display and BroadcastChannel index invalidation remain deferred. |
