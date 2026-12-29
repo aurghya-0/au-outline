@@ -3,6 +3,7 @@ package server
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -30,6 +31,14 @@ func TestRedirectURIMatching(t *testing.T) {
 		if validateRedirectURI(bad) == nil {
 			t.Errorf("validateRedirectURI(%q) accepted", bad)
 		}
+	}
+}
+
+func TestAuthorizePageSendsOriginOnSubmit(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeAuthorizeHTML(rec, http.StatusOK, authorizeTemplate, authorizePage{})
+	if !strings.Contains(rec.Body.String(), `<meta name="referrer" content="same-origin">`) {
+		t.Fatal("consent page must override no-referrer so the form POST carries an Origin")
 	}
 }
 
@@ -224,6 +233,28 @@ func TestIntegrationOAuthAuthorizationCodeFlow(t *testing.T) {
 	res = doReq(t, http.MethodGet, base+"/api/oauth/authorize?"+authorize.Encode(), nil, auth)
 	if res.Status != http.StatusBadRequest {
 		t.Fatalf("revoked client authorize: %d", res.Status)
+	}
+}
+
+func TestIntegrationOAuthHostedRedirectURI(t *testing.T) {
+	_, ts := setupIntegration(t, nil)
+	base := ts.URL
+	resetState(t, base)
+	headers := map[string]string{"Cookie": signupUser(t, base, "alice", "password1234")}
+	const redirect = "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-example"
+
+	res := doJSON(t, http.MethodPost, base+"/api/mcp/oauth-clients",
+		map[string]any{"name": "Gemini", "redirectUris": []string{redirect}}, headers)
+	if res.Status != http.StatusCreated {
+		t.Fatalf("create client: %d %s", res.Status, res.Body)
+	}
+	query := url.Values{
+		"response_type": {"code"}, "client_id": {strField(t, decodeMap(t, res)["client"].(map[string]any), "id")},
+		"redirect_uri": {redirect}, "code_challenge": {pkceChallenge(testVerifier)}, "code_challenge_method": {"S256"},
+	}
+	res = doReq(t, http.MethodGet, base+"/api/oauth/authorize?"+query.Encode(), nil, headers)
+	if res.Status != http.StatusOK {
+		t.Fatalf("consent page: %d %s", res.Status, res.Body)
 	}
 }
 

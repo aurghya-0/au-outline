@@ -47,6 +47,8 @@ The app host reconnects automatically with exponential backoff (1 s → 30 s, 20
 | `POST /api/oauth/register` | RFC 7591 dynamic client registration (rate-limited; `https`, loopback `http` or custom-scheme redirect URIs). |
 | `GET/POST /api/mcp/oauth-clients`, `DELETE /api/mcp/oauth-clients/:id` | Per-account OAuth clients (session or device auth). Creation returns a one-time `secret` (`aos_…`, stored hashed); such clients can only be authorized by their owner. Revoking a client revokes its tokens. |
 
+Hosted clients such as the Gemini web app: create the OAuth client with the exact redirect URL the app shows (for example `https://oauth-redirect.googleusercontent.com/r/…`) in **Redirect URIs**, then enter the client id and secret in the app. Without it the client only allows localhost redirects and authorization fails with "redirect URI is not registered".
+
 Gemini CLI: create an OAuth client in **Settings → MCP server → OAuth clients**, then use the generated `settings.json` entry (`httpUrl` + `oauth.clientId/clientSecret`), and run `/mcp auth au-outline`. Password changes and client revocation invalidate OAuth tokens.
 
 Protocol notes:

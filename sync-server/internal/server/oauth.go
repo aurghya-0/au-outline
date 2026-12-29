@@ -471,8 +471,11 @@ type authorizePage struct {
 	SignedIn   bool
 }
 
+// The referrer meta tag overrides the server/proxy "no-referrer" header, under which browsers
+// send "Origin: null" on the form POST and originAllowed rejects it.
 var authorizeTemplate = template.Must(template.New("authorize").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="same-origin">
 <title>Authorize access · Au Outline</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;background:#f5f5f4;color:#1c1917;margin:0;display:grid;place-items:center;min-height:100vh}
