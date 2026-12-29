@@ -3969,6 +3969,358 @@ kbd {
   }
 }
 
+.view-switch {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 5px clamp(10px, 2.5vw, 26px);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.view-switch button,
+.view-segment button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.view-switch button:hover,
+.view-segment button:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+  border-color: var(--border);
+}
+
+.view-switch button.active {
+  color: var(--accent-contrast);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.view-segment {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.view-segment button {
+  border-color: var(--border);
+}
+
+.view-segment button.active {
+  color: var(--fg);
+  background: var(--accent-wash);
+  border-color: var(--accent);
+}
+
+.view-filter-count {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+
+.kanban-view,
+.tasks-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px clamp(12px, 3vw, 26px) 48px;
+  background: var(--bg);
+}
+
+.view-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 auto 12px;
+  max-width: 1280px;
+}
+
+.view-panel-head h2 {
+  margin: 0;
+  font-family: var(--font-prose);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.view-panel-head .hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.kanban-board {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(220px, 1fr);
+  align-items: start;
+  gap: 12px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding-bottom: 8px;
+  overflow-x: auto;
+}
+
+.kanban-column {
+  display: flex;
+  flex-direction: column;
+  min-height: 150px;
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--border-strong);
+}
+
+.kanban-column[data-column="doing"],
+.kanban-column[data-column="now"] {
+  border-top-color: var(--accent);
+}
+
+.kanban-column[data-column="done"] {
+  border-top-color: var(--fg);
+}
+
+.kanban-column.drop-target {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+.kanban-column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.kanban-column-head h3 {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--fg);
+}
+
+.kanban-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.kanban-column-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 64px;
+  padding: 8px;
+}
+
+.kanban-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--border-strong);
+  cursor: grab;
+  transition: border-color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+.kanban-card:hover {
+  border-color: var(--border-strong);
+  border-left-color: var(--accent);
+}
+
+.kanban-card.dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
+.kanban-card-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.kanban-card-text {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-prose);
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kanban-card.is-complete .kanban-card-text {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-strong);
+}
+
+.kanban-card-parent,
+.task-row-parent {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kanban-card-foot,
+.task-row-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.kanban-card .row-status,
+.task-row .row-status {
+  display: flex;
+  height: 22px;
+}
+
+.kanban-card .status-chip,
+.task-row .status-chip {
+  height: 20px;
+}
+
+.kanban-card .task-checkbox,
+.task-row .task-checkbox {
+  margin-top: 2px;
+}
+
+.kanban-empty,
+.tasks-empty {
+  margin: 4px 0;
+  font-family: var(--font-prose);
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.tasks-view .view-panel-head,
+.tasks-list {
+  max-width: 960px;
+}
+
+.tasks-list {
+  margin: 0 auto;
+  border-top: 1px solid var(--border);
+}
+
+.task-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-row-text {
+  font-family: var(--font-prose);
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.task-row.is-done .task-row-text {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--border-strong);
+}
+
+.task-bullet {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+}
+
+.task-bullet::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  background: var(--muted);
+  border-radius: 50%;
+}
+
+.view-open-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.view-open-button:hover {
+  color: var(--fg);
+  background: var(--row-hover);
+  border-color: var(--border-strong);
+}
+
+.view-open-button:focus-visible,
+.view-switch button:focus-visible,
+.view-segment button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .mobile-edit-bar {
   display: none;
 }
@@ -4182,7 +4534,7 @@ kbd {
     margin-top: 1px;
   }
 
-  .row-status {
+  .row > .row-status {
     flex-basis: 100%;
     order: 3;
     height: 28px;
@@ -4190,10 +4542,69 @@ kbd {
     gap: 6px;
   }
 
-  .row-status .status-chip {
+  .row > .row-status .status-chip {
     height: 28px;
     padding: 0 9px;
     font-size: 10px;
+  }
+
+  .view-switch {
+    padding: 2px 6px;
+  }
+
+  .view-switch button,
+  .view-segment button {
+    min-height: 44px;
+    padding: 0 10px;
+  }
+
+  .view-panel-head {
+    align-items: flex-start;
+  }
+
+  .view-panel-head h2 {
+    font-size: 20px;
+  }
+
+  .kanban-view,
+  .tasks-view {
+    padding: 12px 10px 24px;
+  }
+
+  .kanban-board {
+    grid-auto-columns: minmax(78vw, 1fr);
+    gap: 8px;
+  }
+
+  .kanban-column-cards {
+    padding: 6px;
+  }
+
+  .kanban-card .row-status .status-chip,
+  .task-row .row-status .status-chip {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 10px;
+  }
+
+  .task-row {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    padding: 8px 2px;
+  }
+
+  .task-row-main {
+    flex: 1 1 60%;
+  }
+
+  .task-row-actions {
+    flex-basis: 100%;
+    padding-left: 24px;
+  }
+
+  .view-open-button {
+    min-height: 32px;
+    padding: 0 9px;
   }
 
   .mobile-edit-bar {

@@ -26,7 +26,7 @@
 Local-first outline notes for desktop and web, with optional self-hosted sync (Go + Postgres) that also serves the web app.
 
 - **Desktop:** Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows and incremental row cache. Local-only by default, no account or telemetry.
-- **Outline tools:** multiple outlines, multi-row selection and bulk edits, drag-and-drop, subtree copy/cut/paste, undo/redo, node pages/deep links, cross-outline search, `#tags`, `((nodeId|alias))` mirrors/backlinks, history checkpoints, reminders, status chips, Markdown/OPML/JSON import/export.
+- **Outline tools:** multiple outlines, Outline / Kanban / Tasks views, multi-row selection and bulk edits, drag-and-drop, subtree copy/cut/paste, undo/redo, node pages/deep links, cross-outline search, `#tags`, `((nodeId|alias))` mirrors/backlinks, history checkpoints, reminders, status chips, Markdown/OPML/JSON import/export.
 - **Editing:** inline Markdown, MathJax TeX math, Markdown checkboxes (Enter continues with a new unchecked checkbox), semantic date/time/reminder highlighting, four high-contrast neutral light/dark palettes with vibrant accents (red, blue #1D5BFF, purple, grey), and serif/sans/monospace writing fonts.
 - **Web + sync:** responsive web shell with a mobile touch edit bar, overflow actions menu and cloud-check sync indicator, public landing page (including real product screenshot plates), sign-in/sign-up/account centre, IndexedDB storage, Web Locks, memory-only E2E encryption key, and an Admin dashboard for `admin`/`superadmin` accounts.
 - **MCP:** local stdio server (`au-outline-mcp`) for coding agents with read tools/resources and opt-in writes (app bridge or locked standalone mode).
@@ -208,9 +208,9 @@ docs/                    plan.md (architecture/milestones) and mcp.md
 
 | Suite | Coverage |
 |---|---|
-| `pnpm test` | **256 Vitest tests** (35 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP |
+| `pnpm test` | **257 Vitest tests** (35 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP |
 | `pnpm test:go` | Go sync server tests: auth/roles, rate limits, blobs, admin APIs, accounts/sessions/password/delete, cursor sync, snapshots/tombstones, static/security; Postgres integration with `TEST_DATABASE_URL` |
-| `pnpm e2e` | **83 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, home screenshots, writing fonts, account settings, admin dashboard/roles, mobile drawer/tree/toolbar/edit bar, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
+| `pnpm e2e` | **86 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, home screenshots, writing fonts, account settings, admin dashboard/roles, mobile drawer/tree/toolbar/edit bar, kanban board/tasks list, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
 | `pnpm bench` | 100k-node gates: load ≤ 1.5 s, flatten ≤ 300 ms, collapse ≤ 5 ms, search ≤ 100 ms, RSS ≤ 500 MB (`bench:10k` in CI) |
 | `pnpm mcp:bench` | 100k MCP gates: first/second page ≤ 500 ms, warm search ≤ 100 ms |
 | Rust tests | **10 tests**: framed logs, shared MCP fixture parity, path/URL validation, keychain and settings/sync state |

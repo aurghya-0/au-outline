@@ -24,6 +24,7 @@ import { OutlineSearch } from "../search/search";
 import type { SearchHit } from "../search/search";
 import type { OutlineStore } from "../store/outlineStore";
 import { Icon } from "./Icon";
+import { KanbanView } from "./KanbanView";
 import { NodePageHeader } from "./NodePageHeader";
 import { RichText } from "./RichText";
 import type { MirrorTarget, RichTokenClick } from "./RichText";
@@ -31,6 +32,7 @@ import { RowEditor } from "./RowEditor";
 import type { CaretRequest, EditorApi } from "./RowEditor";
 import { RowStatusControls } from "./RowStatusControls";
 import { TaskCheckbox } from "./TaskCheckbox";
+import { TasksView } from "./TasksView";
 import { TokenEditor } from "./TokenEditor";
 
 export interface OutlineRevealTarget {
@@ -39,6 +41,14 @@ export interface OutlineRevealTarget {
   offset: number;
   nonce: number;
 }
+
+export type OutlineViewMode = "outline" | "kanban" | "tasks";
+
+const VIEW_TABS: ReadonlyArray<{ id: OutlineViewMode; label: string }> = [
+  { id: "outline", label: "Outline" },
+  { id: "kanban", label: "Kanban" },
+  { id: "tasks", label: "Tasks" },
+];
 
 interface OutlineViewProps {
   store: OutlineStore;
@@ -255,6 +265,7 @@ export function OutlineView({
   const subscribeStructure = useCallback((cb: () => void) => store.subscribeStructure(cb), [store]);
   const structVersion = useSyncExternalStore(subscribeStructure, () => store.structureVersion());
 
+  const [view, setView] = useState<OutlineViewMode>("outline");
   const [focusedId, setFocusedId] = useState<NodeId | null>(null);
   const focusedIdRef = useRef<NodeId | null>(null);
   const caretRef = useRef<CaretRequest | null>(null);
@@ -405,8 +416,10 @@ export function OutlineView({
   );
 
   useEffect(() => {
-    if (rowCount === 0 && !searchOpen && !pageMode) emptyRef.current?.focus();
-  }, [rowCount, searchOpen, pageMode, structVersion, store, emptyRef]);
+    if (view === "outline" && rowCount === 0 && !searchOpen && !pageMode) {
+      emptyRef.current?.focus();
+    }
+  }, [rowCount, searchOpen, pageMode, structVersion, store, emptyRef, view]);
 
   useEffect(() => {
     const index = new OutlineSearch(store);
@@ -462,6 +475,7 @@ export function OutlineView({
   }, [onReminder, store]);
 
   const openSearch = useCallback(() => {
+    if (view !== "outline") setView("outline");
     if (searchOpen) {
       searchInputRef.current?.focus();
       searchInputRef.current?.select();
@@ -469,7 +483,7 @@ export function OutlineView({
     }
     apiRef.current?.commit();
     setSearchOpen(true);
-  }, [searchOpen]);
+  }, [searchOpen, view]);
 
   const closeSearch = useCallback(() => {
     setSearchOpen(false);
@@ -679,8 +693,29 @@ export function OutlineView({
     [store],
   );
 
+  const switchView = useCallback(
+    (next: OutlineViewMode) => {
+      if (next === view) return;
+      if (view === "outline") apiRef.current?.commit();
+      setView(next);
+    },
+    [view],
+  );
+
+  const openNodeFromView = useCallback(
+    (id: NodeId) => {
+      setView("outline");
+      openMirror(id);
+    },
+    [openMirror],
+  );
+
   useEffect(() => {
     if (!reveal) return;
+    if (view !== "outline") {
+      setView("outline");
+      return;
+    }
     if (store.state.isLive(reveal.nodeId)) {
       apiRef.current?.commit();
       store.revealNode(reveal.nodeId);
@@ -688,7 +723,7 @@ export function OutlineView({
       focusNode(reveal.nodeId, { offset: reveal.offset });
     }
     onRevealHandled?.();
-  }, [focusNode, onRevealHandled, reveal, store, syncHash]);
+  }, [focusNode, onRevealHandled, reveal, store, syncHash, view]);
 
   useEffect(() => {
     if (focusedId === null || !store.state.isLive(focusedId)) {
@@ -741,6 +776,11 @@ export function OutlineView({
   useEffect(() => {
     if (!focusRef) return;
     const focusOutline = () => {
+      if (view !== "outline") {
+        setView("outline");
+        requestAnimationFrame(() => focusRef.current?.());
+        return;
+      }
       const currentRows = store.rows();
       if (currentRows.length === 0) {
         emptyRef.current?.focus();
@@ -758,7 +798,7 @@ export function OutlineView({
     return () => {
       if (focusRef.current === focusOutline) focusRef.current = null;
     };
-  }, [focusRef, store, focusNode]);
+  }, [focusRef, store, focusNode, view]);
 
   const focusPageChildren = useCallback(() => {
     const first = store.rows()[0];
@@ -1150,10 +1190,10 @@ export function OutlineView({
 
   // Keep the focused row rendered and scrolled into view.
   useEffect(() => {
-    if (focusedId === null) return;
+    if (view !== "outline" || focusedId === null) return;
     const idx = store.rows().findIndex((r) => r.id === focusedId);
     if (idx >= 0) virtualizer.scrollToIndex(idx, { align: "auto" });
-  }, [focusedId, structVersion, store, virtualizer]);
+  }, [focusedId, structVersion, store, virtualizer, view]);
 
   // Drop a dead page root and recover focus when the focused row disappears.
   useEffect(() => {
@@ -1201,6 +1241,23 @@ export function OutlineView({
 
   return (
     <div className="outline-view">
+      <div className="view-switch" role="tablist" aria-label="Outline views">
+        {VIEW_TABS.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={view === tab.id}
+            className={view === tab.id ? "active" : ""}
+            data-view={tab.id}
+            onClick={() => switchView(tab.id)}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      {view === "outline" ? (
+        <>
       {pageMode && store.zoomRootId !== null && (
         <NodePageHeader
           key={store.zoomRootId}
@@ -1480,6 +1537,26 @@ export function OutlineView({
           onDelete={() => withFocusedRow(deleteNodeFocused, false)}
           onCycleProgress={() => withFocusedRow((id) => store.cycleProgress(id))}
           onCycleHorizon={() => withFocusedRow((id) => store.cycleHorizon(id))}
+        />
+      )}
+        </>
+      ) : view === "kanban" ? (
+        <KanbanView
+          store={store}
+          onOpenNode={openNodeFromView}
+          onTagClick={(tag) => {
+            setView("outline");
+            filterByTag(tag);
+          }}
+        />
+      ) : (
+        <TasksView
+          store={store}
+          onOpenNode={openNodeFromView}
+          onTagClick={(tag) => {
+            setView("outline");
+            filterByTag(tag);
+          }}
         />
       )}
       {tokenEdit && (

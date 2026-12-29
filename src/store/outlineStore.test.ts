@@ -156,6 +156,20 @@ describe("OutlineStore editing", () => {
     expect(s.rows()).toEqual([]);
   });
 
+  it("allRows walks collapsed subtrees and ignores node-page zoom", () => {
+    const s = OutlineStore.create();
+    const a = s.insertNode({ parentId: null, text: "A" })!;
+    s.insertNode({ parentId: a, text: "A1" });
+    s.insertNode({ parentId: null, text: "B" });
+    s.toggleCollapse(a);
+    s.setZoom(a, true);
+    expect(outline(s)).toEqual(["A1"]);
+    expect(
+      s.allRows().map((row) => `${"  ".repeat(row.depth)}${s.getText(row.id)}`),
+    ).toEqual(["A", "  A1", "B"]);
+    s.close();
+  });
+
   it("deletes: clears text on a parent first, then removes and promotes children", () => {
     const s = OutlineStore.create();
     const a = s.insertNode({ parentId: null, text: "A" })!;

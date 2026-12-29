@@ -71,6 +71,8 @@ export class OutlineStore {
   readonly #nodeVersions = new Map<NodeId, number>();
   readonly #unsubscribe: () => void;
   #rows: Row[] | null = null;
+  #allRows: Row[] | null = null;
+  #allRowsVersion = -1;
   #anomaly = false;
   #revision = 0;
   #structureVersion = 0;
@@ -269,6 +271,15 @@ export class OutlineStore {
       this.#anomaly = flags.anomaly === true;
     }
     return this.#rows;
+  }
+
+  /** Full outline in expanded document order, independent of collapse and node-page zoom. */
+  allRows(): Row[] {
+    if (this.#allRows === null || this.#allRowsVersion !== this.#structureVersion) {
+      this.#allRows = flattenRows(this.state, { ignoreCollapsed: true });
+      this.#allRowsVersion = this.#structureVersion;
+    }
+    return this.#allRows;
   }
 
   setZoom(id: NodeId | null, childrenOnly = false): void {

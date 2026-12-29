@@ -54,7 +54,7 @@ beyond the repo name.
 | Windows installer lifecycle | NSIS `installerHooks` (`NSIS_HOOK_PREINSTALL`/`PREUNINSTALL`) and WiX fragment custom action (`KillMcpSidecar` before `InstallValidate`) stop `au-outline-mcp.exe` before replacing/removing files | MCP clients can keep the stdio sidecar alive independently of the desktop app, locking the exe; killing it makes updates/uninstalls reliable | Renaming locked binaries, requiring clients to close MCP sessions manually |
 | Math rendering | MathJax 3 (`mathjax-full` source modules, `liteAdaptor`, TeX→SVG, `html` package excluded + SVG sanitization), lazy dynamic import and cache | Self-contained offline SVG under the Tauri CSP with no network/font fetch; lazy chunk keeps startup unaffected | KaTeX/remote CDN (user asked MathJax; offline requirement) |
 | Task checkboxes | Leading Markdown `[ ]` / `[x]` markers in node text render as square checkboxes on idle rows, page titles and the focused editor; the editor shows only the task body while checkboxes stay clickable/visible and typing a leading `[ ] ` converts live; click or `Ctrl/Cmd+Shift+Enter` toggles by minimal text splice (prefixes `[ ]` when absent); checked rows are muted/struck | User rejected the glyph-based tri-state todo status control as visually noisy and requires checkboxes to remain visible while editing; text markers keep CRDT sync, undo, history, search, import/export and MCP text tools; no extra map/schema | Boolean CRDT map + new MCP mutation |
-| Progress/horizon chips | Optional CRDT maps `progress` (`todo` / `doing` / `done`) and `horizon` (`now` / `later`); compact text chips on rows and page titles cycle on click (unset → next → … → unset), are hidden until row hover/focus when unset and always visible once set; undoable; exposed in MCP reads | Restores clickable TODO/DOING/DONE plus NOW/LATER without the noisy glyph/placeholder control; separate maps keep both axes independent for the planned kanban board; no extra text pollution | Embedding status words in node text, single combined status enum (loses independent progress/horizon), always-visible chips for every unset row |
+| Progress/horizon chips | Optional CRDT maps `progress` (`todo` / `doing` / `done`) and `horizon` (`now` / `later`); compact text chips on rows and page titles cycle on click (unset → next → … → unset), are hidden until row hover/focus when unset and always visible once set; undoable; exposed in MCP reads; drive the Kanban board grouping and Tasks completion/open filters | Keeps TODO/DOING/DONE plus NOW/LATER without noisy glyph/placeholder controls; separate maps keep both axes independent for the Kanban and Tasks views; no extra text pollution | Embedding status words in node text, single combined status enum (loses independent progress/horizon), always-visible chips for every unset row |
 | Hierarchy banking line | SVG overlay inside the outline canvas connects the focused row's bullet upward through rendered ancestors to its top-level root ancestor with a 1px accent stair-step line; recomputed on focus, virtualizer range, scroll and resize; hidden during search/drag | Makes the focused row's place in a deep hierarchy obvious without changing indentation or adding breadcrumbs to the writing surface; keeps DOM rows untouched and pointer-events off | CSS-only indent guides that vanish on row backgrounds, permanent rail lines on every row, breadcrumb duplication |
 | Row controls / banking motion | Drag handles bank in from the left on hover/focus, controls get paper-well hover/active backing, collapse chevrons rotate 90°, and dragged rows lift/bank (translate + subtle rotate + shadow); reduced-motion collapses transitions | Makes drag/collapse affordances legible without adding chrome; the tilt/lift communicates dragged state and row controls feel physically attached to the ruled page | Static icon swap, text buttons, always-visible handle clutter |
 | Inline tags | `#tag` tokens are parsed alongside rich text, rendered as clickable accent-wash chip buttons on idle rows and page titles (never inside code/math/URL fragments), and clicking filters search with `tag:<name>`; focused rows keep raw source | Makes the existing tag parser/filter/tag-chip bar discoverable and actionable on the writing surface; keeps plain text as the CRDT source; `#today` stays a tag instead of a date | Separate tag CRDT map, tag-editing widget per row, suppressing tags inside Markdown |
@@ -975,7 +975,9 @@ src/
     HomePage.tsx           public ruled-paper landing + Sign in / Create account tabs for the web gate
     WebShell.tsx           web-only responsive shell: branded header with sync indicator, compact/overflow toolbar, mobile outline drawer
     Sidebar.tsx            index ledger: no masthead icon, new/select/delete outlines, numbered entries, palette footer
-    OutlineView.tsx        virtualized rows, focus/keymap, node pages, search bar/results, rich text/tag/token clicks, checkbox toggles, progress/horizon chips, hierarchy banking line, multi-row selection, drag-drop, reminder scan, empty state
+    OutlineView.tsx        view switch (Outline/Kanban/Tasks), virtualized rows, focus/keymap, node pages, search bar/results, rich text/tag/token clicks, checkbox toggles, progress/horizon chips, hierarchy banking line, multi-row selection, drag-drop, reminder scan, empty state
+    KanbanView.tsx         progress/horizon kanban columns, draggable cards, status chips, parent crumbs, Open-in-outline
+    TasksView.tsx          checkbox/status task list, All/Open/Done filters and counts, completion toggles, Open-in-outline
     NodePageHeader.tsx     node page breadcrumb, editable title with inline rendering/tags/status chips, page-level keyboard shortcuts
     MathJax.tsx            lazy inline/display MathJax SVG component
     RichText.tsx           inline markdown + clickable #tag chips + semantic highlight + math renderer, safe links, editable token pills
@@ -1001,7 +1003,8 @@ tests/e2e/guardrails.spec.ts   failed web sign-in, synced-outline deletion, narr
 tests/e2e/m6.spec.ts       inline markdown/rich text + raw focus, checkbox tasks/undo/reload/bulk, multi-row bulk ops, drag-drop, Markdown/OPML import, token editor, reminder toast
 tests/e2e/math.spec.ts     inline/display MathJax rendering on blurred rows, raw focused TeX
 tests/e2e/m7.spec.ts       cross-outline search/open focus, node mirrors/backlinks/tags, history preview/restore
-tests/e2e/outline-system.spec.ts hierarchy banking line, clickable inline tags, progress/horizon cycles, no sidebar masthead
+ tests/e2e/outline-system.spec.ts hierarchy banking line, clickable inline tags, progress/horizon cycles, no sidebar masthead
+ tests/e2e/views.spec.ts      kanban grouping/drag/open, tasks list/filter/toggle/open, mobile view fit
 scripts/bench.ts           parameterized 100k (or --nodes=N) synthetic outlines and gates (incl. search warm/scan)
 scripts/sync-test-server.ts disposable Docker Postgres + Go sync server harness (`__reset`/`__dump` for E2E)
 sync-server/               Go API + CLI (`cmd/au-outline-sync`, `internal/{auth,blobs,config,ratelimit,server,store}`), embedded Postgres migrations, filesystem blobs, open signup/account APIs, cursor sync, hardening + tests
@@ -1085,12 +1088,23 @@ start token with optional finite `xN`; import is capped at 5 MB / 100k nodes / d
   toggles use one grouped undo. Replaces the earlier tri-state structured `status`
   map, status-cycle button, `status:` search filters, semantic status tokens and
   MCP `set_node_status` tool (removed as visually noisy).
-- **Progress/horizon chips and kanban plan**: optional separate CRDT maps store
-  `progress: todo | doing | done` and `horizon: now | later`; compact text chips on
-  rows and page titles cycle on click (unset → next → unset), appear on row hover/focus
-  when unset, stay visible when set, and undo via Loro. A kanban view grouping all
-  nodes by progress (`TODO`/`DOING`/`DONE`) or horizon (`NOW`/`LATER`) is explicitly
-  planned for later and is not implemented yet.
+- **Progress/horizon chips and view modes (implemented)**: optional separate CRDT maps
+  store `progress: todo | doing | done` and `horizon: now | later`; compact text chips
+  on rows and page titles cycle on click (unset → next → unset), appear on row
+  hover/focus when unset, stay visible when set, and undo via Loro. `OutlineView` has
+  a three-tab switch (`Outline` / `Kanban` / `Tasks`) shared by desktop and web:
+  - **Kanban** (`KanbanView.tsx`) groups `store.allRows()` (all live rows in expanded
+    order, ignoring collapse and node-page zoom) by progress (Unassigned/TODO/DOING/DONE)
+    or horizon (Unscheduled/NOW/LATER). Cards show rich text, checkbox where present,
+    status/horizon chips, parent crumb and Open; cards are draggable between columns
+    (sets/clears the status), and chips cycle on touch/mobile.
+  - **Tasks** (`TasksView.tsx`) lists checkbox rows plus rows with any status/horizon,
+    with All/Open/Done filters and counts, checkbox toggles, status chips, parent
+    context and Open-in-outline. A task is done when its Markdown checkbox is checked
+    or progress is `done`. Empty states explain how to create tasks.
+  - Opening a card/task reveals/focuses the row in Outline; tag clicks in views switch
+    to Outline search filtered by `tag:`. `OutlineStore.allRows()` caches the full
+    expanded flatten separately from the collapse/zoom-aware `rows()`.
 - **Inline tag chips**: idle rows and page titles render `#tag` tokens as clickable
   accent-wash chips that open `tag:<name>` search; focused rows keep raw text; tags in
   code/math/URLs stay literal.
@@ -1457,7 +1471,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.4 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 83
+**Current suite (v0.2.4 Go server + responsive web shell + admin dashboard + realtime sync): 257 Vitest tests in 35 files, 86
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
