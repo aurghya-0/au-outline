@@ -22,7 +22,8 @@
     "mcp:bench": "node --import tsx scripts/mcp-bench.ts",
     "tauri": "tauri",
     "android:dev": "tauri android dev",
-    "android:build": "tauri android build --apk"
+    "android:build": "tauri android build --apk",
+    "android:build:aab": "tauri android build --aab"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

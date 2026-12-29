@@ -49,6 +49,7 @@ pnpm tauri build --no-bundle            # release executable only
 
 pnpm tauri android dev                  # Android app on a device/emulator (dev)
 pnpm tauri android build --apk          # Android release APK (all ABIs)
+pnpm tauri android build --aab          # Android App Bundle for Play Console
 
 pnpm build:web                          # static web bundle in dist-web/
 pnpm sync:dev                           # Go sync server using DATABASE_URL
@@ -72,7 +73,7 @@ pnpm dev                                # Vite on :1420, proxies /api to :8787
 | `pnpm bench` / `pnpm bench:10k` | 100k-node / fast 10k-node performance gates |
 | `pnpm mcp` / `pnpm mcp:build` / `pnpm mcp:bench` | Run, build, or benchmark the MCP sidecar |
 | `pnpm tauri dev` / `pnpm tauri build` | Run or build the desktop app |
-| `pnpm android:dev` / `pnpm android:build` | Run on Android or build a release APK (`tauri android`) |
+| `pnpm android:dev` / `pnpm android:build` / `pnpm android:build:aab` | Run on Android, build a release APK, or build an Android App Bundle (`tauri android`) |
 
 Rust checks:
 
@@ -97,6 +98,7 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 
 pnpm android:dev                       # device/emulator debug run
 pnpm android:build                     # signed or unsigned release APK in src-tauri/gen/android/app/build/outputs/apk/universal/release/
+pnpm android:build:aab                 # signed or unsigned AAB in src-tauri/gen/android/app/build/outputs/bundle/universalRelease/
 pnpm tauri android build --debug --target x86_64 --apk   # emulator debug APK
 ```
 
