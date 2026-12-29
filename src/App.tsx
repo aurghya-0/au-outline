@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { initCrdt } from "./crdt";
-import { invoke, isTauri } from "./ipc";
+import { invoke, isMobileApp, isTauri } from "./ipc";
 import { readHistory, recordHistoryFrontiers, frontiersOfStore } from "./history";
 import {
   applyEdits,
@@ -943,17 +943,30 @@ export default function App() {
           loadedSettings = { ...loadedSettings, syncUrl: window.location.origin };
           await saveSettings(loadedSettings);
         }
-        const token = isTauri ? await readSyncToken() : null;
+        let token: string | null = null;
+        if (isTauri) {
+          try {
+            token = await readSyncToken();
+          } catch (e) {
+            pushToast(
+              `Secret storage unavailable: ${e instanceof Error ? e.message : String(e)}`,
+            );
+          }
+        }
         const currentWebUser = webUserRef.current;
         let syncKey: Uint8Array | null = null;
         if (loadedSettings.encryption) {
-          const rawKey = await readE2eKey();
-          if (rawKey) {
-            try {
-              syncKey = keyFromBase64(rawKey);
-            } catch {
-              syncKey = null;
+          try {
+            const rawKey = await readE2eKey();
+            if (rawKey) {
+              try {
+                syncKey = keyFromBase64(rawKey);
+              } catch {
+                syncKey = null;
+              }
             }
+          } catch {
+            syncKey = null;
           }
         }
         syncKeyRef.current = syncKey;
@@ -2113,7 +2126,10 @@ export default function App() {
         });
         if (!path || Array.isArray(path)) return;
         const content = await readTextFile(path);
-        const name = path.split(/[\\/]/).pop() || "import.md";
+        const name =
+          (await invoke<string>("file_display_name", { path }).catch(() => "")) ||
+          path.split(/[\\/]/).pop() ||
+          "import.md";
         await importParsed(content, name, target);
       } catch (e) {
         pushToast(`Import failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -2301,7 +2317,7 @@ export default function App() {
     </>
   );
 
-  if (!isTauri) {
+  if (!isTauri || isMobileApp) {
     return (
       <WebShell
         index={index}

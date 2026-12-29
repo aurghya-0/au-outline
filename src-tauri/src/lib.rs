@@ -1,3 +1,5 @@
+#[cfg(target_os = "android")]
+mod android;
 mod bridge;
 mod files;
 mod keychain;
@@ -51,7 +53,9 @@ fn open_url(url: String) -> Result<(), String> {
         .spawn();
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open").arg(&url).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "android")]
+    let result = crate::android::open_url(&url);
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
     let result = std::process::Command::new("xdg-open").arg(&url).spawn();
     result.map(|_| ()).map_err(|e| e.to_string())
 }
@@ -82,6 +86,7 @@ fn startup_mark(stage: String, frontend_ms: Option<f64>, state: State<'_, Startu
     state.t0.elapsed().as_millis() as u64
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let startup = Startup {
         t0: Instant::now(),
@@ -89,8 +94,9 @@ pub fn run() {
     };
     log_line(&startup, "main", "");
 
-    tauri::Builder::default()
-        .manage(startup)
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -98,7 +104,9 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_window_state::Builder::default().build());
+    builder
+        .manage(startup)
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
@@ -106,6 +114,7 @@ pub fn run() {
             app.manage(files::DataDir(dir.clone()));
             app.manage(net::HttpClient::new()?);
             app.manage(bridge::AppOutlineLock::default());
+            #[cfg(desktop)]
             app.manage(
                 bridge::McpBridge::start(app.handle().clone(), dir.clone())
                     .map_err(std::io::Error::other)?,
@@ -139,6 +148,7 @@ pub fn run() {
             files::index_write,
             files::write_text_file,
             files::read_text_file,
+            files::file_display_name,
             files::settings_read,
             files::settings_write,
             files::outline_history_read,

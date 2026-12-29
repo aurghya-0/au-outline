@@ -188,13 +188,48 @@ pub fn index_write(json: String, dir: State<'_, DataDir>) -> Result<(), String> 
 
 #[tauri::command]
 pub fn write_text_file(path: String, contents: String) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    if path.starts_with("content://") {
+        return crate::android::write_uri(&path, &B64.encode(contents.as_bytes()));
+    }
     fs::write(&path, contents).map_err(|e| format!("write {path}: {e}"))
+}
+
+/// Human-readable file name for paths returned by the open dialog. Android
+/// Storage Access Framework URIs expose it through OpenableColumns.
+#[tauri::command]
+pub fn file_display_name(path: String) -> String {
+    #[cfg(target_os = "android")]
+    if path.starts_with("content://") {
+        if let Ok(name) = crate::android::display_name(&path) {
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    let without_suffix = path.split(['?', '#']).next().unwrap_or(&path);
+    let name = without_suffix
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(without_suffix);
+    name.to_string()
 }
 
 const MAX_IMPORT_FILE_BYTES: u64 = 5 * 1024 * 1024;
 
 #[tauri::command]
 pub fn read_text_file(path: String) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    if path.starts_with("content://") {
+        let encoded = crate::android::read_uri(&path)?;
+        let bytes = B64
+            .decode(encoded)
+            .map_err(|e| format!("read {path}: {e}"))?;
+        if bytes.len() as u64 > MAX_IMPORT_FILE_BYTES {
+            return Err("import file is too large (limit 5 MB)".into());
+        }
+        return String::from_utf8(bytes).map_err(|e| format!("read {path}: {e}"));
+    }
     let meta = fs::metadata(&path).map_err(|e| format!("read {path}: {e}"))?;
     if meta.len() > MAX_IMPORT_FILE_BYTES {
         return Err("import file is too large (limit 5 MB)".into());

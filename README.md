@@ -26,6 +26,7 @@
 Local-first outline notes for desktop and web, with optional self-hosted sync (Go + Postgres) that also serves the web app.
 
 - **Desktop:** Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows and incremental row cache. Local-only by default, no account or telemetry.
+- **Android:** Tauri v2 Android app (`com.auoutline.app`) reusing the same React/Loro core with the mobile web shell (drawer, touch editing bar above the keyboard, overflow menu), Android Keystore-backed secrets and Storage Access Framework import/export. The desktop-only MCP sidecar is hidden on Android.
 - **Outline tools:** multiple outlines, Outline / Kanban / Tasks views, multi-row selection and bulk edits, drag-and-drop, subtree copy/cut/paste, undo/redo, node pages/deep links, cross-outline search, `#tags`, `((nodeId|alias))` mirrors/backlinks, history checkpoints, reminders, status chips, Markdown/OPML/JSON import/export.
 - **Editing:** inline Markdown, MathJax TeX math, Markdown checkboxes (Enter continues with a new unchecked checkbox), semantic date/time/reminder highlighting, four high-contrast neutral light/dark palettes with vibrant accents (red, blue #1D5BFF, purple, grey), and serif/sans/monospace writing fonts.
 - **Web + sync:** responsive web shell with a mobile touch edit bar, overflow actions menu and cloud-check sync indicator, public landing page (including real product screenshot plates), sign-in/sign-up/account centre, IndexedDB storage, Web Locks, memory-only E2E encryption key, and an Admin dashboard for `admin`/`superadmin` accounts.
@@ -38,13 +39,16 @@ Docs: [`docs/plan.md`](docs/plan.md) for architecture and milestones, [`docs/mcp
 
 ## 🚀 Quick start
 
-Requirements: Rust stable with [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and WebView2 on Windows. Go 1.24+ / Postgres 17 (or Docker Compose) are needed for sync/web; Bun 1.5 only for building the standalone MCP sidecar.
+Requirements: Rust stable with [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/), Node.js + pnpm, and WebView2 on Windows. Go 1.24+ / Postgres 17 (or Docker Compose) are needed for sync/web; Bun 1.5 only for building the standalone MCP sidecar. Android builds additionally need JDK 21, the Android SDK (platform 37 + build-tools 37.0.0) and NDK `27.0.12077973` — see [Android app](#-android-app).
 
 ```bash
 pnpm install
 pnpm tauri dev                          # desktop app (dev)
 pnpm tauri build                        # release build + installers
 pnpm tauri build --no-bundle            # release executable only
+
+pnpm tauri android dev                  # Android app on a device/emulator (dev)
+pnpm tauri android build --apk          # Android release APK (all ABIs)
 
 pnpm build:web                          # static web bundle in dist-web/
 pnpm sync:dev                           # Go sync server using DATABASE_URL
@@ -68,6 +72,7 @@ pnpm dev                                # Vite on :1420, proxies /api to :8787
 | `pnpm bench` / `pnpm bench:10k` | 100k-node / fast 10k-node performance gates |
 | `pnpm mcp` / `pnpm mcp:build` / `pnpm mcp:bench` | Run, build, or benchmark the MCP sidecar |
 | `pnpm tauri dev` / `pnpm tauri build` | Run or build the desktop app |
+| `pnpm android:dev` / `pnpm android:build` | Run on Android or build a release APK (`tauri android`) |
 
 Rust checks:
 
@@ -77,6 +82,25 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 ```
+
+## 🤖 Android app
+
+The Android target lives in the committed Tauri project under `src-tauri/gen/android` (package `com.auoutline.app`, minSdk 24, compile/targetSdk 37). It reuses the desktop local-first core and local file storage but uses the responsive mobile shell, Android Keystore-backed sync/E2E secrets (`AndroidBridge.kt` via JNI), Storage Access Framework import/export, and hides the desktop-only MCP settings.
+
+Prerequisites: JDK 21, Android SDK platform 37 + build-tools 37.0.0 + platform-tools, NDK `27.0.12077973`, and Rust Android targets (`rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`).
+
+```bash
+export JAVA_HOME=/path/to/jdk-21
+export ANDROID_HOME=/path/to/android-sdk
+export NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+pnpm android:dev                       # device/emulator debug run
+pnpm android:build                     # signed or unsigned release APK in src-tauri/gen/android/app/build/outputs/apk/universal/release/
+pnpm tauri android build --debug --target x86_64 --apk   # emulator debug APK
+```
+
+Release signing reads `src-tauri/gen/android/keystore.properties` (gitignored) or env vars `AU_OUTLINE_KEYSTORE_PATH`, `AU_OUTLINE_KEYSTORE_PASSWORD`, `AU_OUTLINE_KEY_ALIAS`, `AU_OUTLINE_KEY_PASSWORD`; without either, Gradle emits an unsigned release APK. Do not commit keystores or `keystore.properties`. The Android project is built from the same frontend `dist/` bundle (`build:web` and desktop builds are unaffected).
 
 ## 🏗️ CI and releases
 
@@ -117,7 +141,7 @@ Click a triangle to collapse/expand; click a bullet to open a node page. Inline 
 
 ## 💾 Local data
 
-Desktop app data lives in the OS app-data directory (Windows: `%APPDATA%\com.auoutline.app\`):
+Desktop app data lives in the OS app-data directory (Windows: `%APPDATA%\com.auoutline.app\`; Android: the app-private files directory under `/data/data/com.auoutline.app/files/`):
 
 ```text
 index.json                     outline list, last opened id, pending remote deletions
@@ -129,7 +153,7 @@ settings.json                  sync URL, device id, optional encryption metadata
 startup.log                    startup stage timings
 ```
 
-Desktop starts local-only with no login; Settings → Sync signs in via a device token stored in the OS keychain (never in files/logs). The web client requires an authenticated `HttpOnly` session cookie and keeps browser data owner-scoped. E2E encryption stores only the wrapped key/salt; desktop keeps the unwrapped key in the keychain while web keeps it in memory and asks for the passphrase after reload.
+Desktop and Android start local-only with no login; Settings → Sync signs in via a device token stored in the OS keychain (Android Keystore-backed AES-GCM on Android; never in files/logs). The web client requires an authenticated `HttpOnly` session cookie and keeps browser data owner-scoped. E2E encryption stores only the wrapped key/salt; desktop keeps the unwrapped key in the keychain while web keeps it in memory and asks for the passphrase after reload.
 
 ---
 

@@ -2248,7 +2248,7 @@ mark {
   justify-content: space-between;
   gap: 12px;
   min-height: 54px;
-  padding: 8px clamp(12px, 2.5vw, 26px);
+  padding: calc(8px + env(safe-area-inset-top, 0px)) clamp(12px, 2.5vw, 26px) 8px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -3418,7 +3418,7 @@ kbd {
   .web-header {
     gap: 8px;
     min-height: 50px;
-    padding: 7px 10px;
+    padding: calc(7px + env(safe-area-inset-top, 0px)) 10px 7px;
   }
 
   .web-header-main {
@@ -4353,7 +4353,7 @@ kbd {
   .web-header {
     gap: 4px;
     min-height: 52px;
-    padding: 4px 6px;
+    padding: calc(4px + env(safe-area-inset-top, 0px)) 6px 4px;
   }
 
   .web-header-main {

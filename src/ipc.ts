@@ -17,6 +17,12 @@ declare global {
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+/** Native Tauri shell running on a phone/tablet (currently Android). */
+export const isMobileApp =
+  isTauri &&
+  typeof navigator !== "undefined" &&
+  /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+
 export async function invoke<T>(
   cmd: string,
   args: Record<string, unknown> = {},

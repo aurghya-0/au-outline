@@ -7,7 +7,7 @@ import {
   parseClient,
 } from "../mcp/clientConfig";
 import type { McpClient } from "../mcp/clientConfig";
-import { invoke, isTauri } from "../ipc";
+import { invoke, isMobileApp, isTauri } from "../ipc";
 import { APP_FONTS, THEME_PALETTES } from "../settings";
 import type { AppFont, Theme, ThemePalette } from "../settings";
 import { isAdminUser } from "../sync/auth";
@@ -33,6 +33,8 @@ const SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "mcp", label: "MCP server" },
   { id: "maintenance", label: "Maintenance" },
 ];
+
+const MOBILE_SECTIONS = SECTIONS.filter((item) => item.id !== "mcp");
 
 const WEB_SECTIONS: Array<{ id: SettingsSection; label: string }> = [
   { id: "account", label: "Account" },
@@ -155,7 +157,9 @@ export function Settings({
     ? isAdminUser(webUser)
       ? WEB_ADMIN_SECTIONS
       : WEB_SECTIONS
-    : SECTIONS;
+    : isMobileApp
+      ? MOBILE_SECTIONS
+      : SECTIONS;
   const [newPassphrase, setNewPassphrase] = useState("");
   const [recovery, setRecovery] = useState("");
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
@@ -197,7 +201,7 @@ export function Settings({
       urlRef.current ??
       screenRef.current?.querySelector<HTMLElement>(".settings-content input, .settings-content button");
     initial?.focus();
-    if (isTauri) {
+    if (isTauri && !isMobileApp) {
       void invoke<BridgeStatus>("mcp_bridge_status").then(setBridge).catch(() => setBridge(null));
       void invoke<string>("mcp_sidecar_path").then(setSidecarPath).catch(() => {});
     }
