@@ -433,9 +433,9 @@ outline open):
   Failed push never drops local data; shard content is never rewritten at a published
   seq (state advances only after the index write).
 
-## Web version and first-party sync server (implemented in v0.2.0–v0.2.3; prebuilt binary deploy in v0.2.1+)
+## Web version and first-party sync server (implemented in v0.2.0–v0.2.4; prebuilt binary deploy in v0.2.1+)
 
-Implemented in v0.2.0–v0.2.3: a same-origin web client plus a first-party self-hosted sync
+Implemented in v0.2.0–v0.2.4: a same-origin web client plus a first-party self-hosted sync
 server (**Go** + Postgres + filesystem blobs; prebuilt Linux server tarballs + systemd/host
 PostgreSQL/Caddy for small VPS, or Docker Compose; the earlier Bun/TS
 server was rewritten in Go for public-exposure hardening and open signup). The
@@ -1267,6 +1267,7 @@ M8 implementation status (code complete; external deployment/CI pending):
   - `v0.2.1` (tag `v0.2.1`) — release workflow builds prebuilt static Linux server tarballs (`au-outline-sync-linux-amd64.tar.gz`, `au-outline-sync-linux-arm64.tar.gz` with `dist-web`) included in `SHA256SUMS.txt`; `deploy/deploy.sh` now deploys the prebuilt binary with systemd + host PostgreSQL + host Caddy (download + checksum verification, random DB password, role/database bootstrap, loopback systemd service, backups in `/var/lib/au-outline/blobs`), removing VPS-side Docker/Go/Node builds for small/low-RAM servers; Docker Compose remains an optional local/dedicated-host path. Also includes the web Admin dashboard (per-user storage insights, role and disable/enable controls in web Settings), instant cross-client sync (server `/wait` wakeups + 250 ms push debounce), CRDT conflict recovery checkpoints/toasts with focused-buffer three-way merge and unload journal fallback, the full public landing home page, and Enter continuation for checkbox rows. Release assets: unsigned Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage + Linux server amd64/arm64 tarballs + `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.1`).
   - `v0.2.2` (tag `v0.2.2`) — bidirectional outline deletion (local deletes queue/call `DELETE /api/outlines/:id`; server tombstones, `410`s and `/wait` `deletedAt` remove local copies, including active outlines, via live and background sync), real product screenshot plates on the landing page, Serif/Sans/Monospace writing-font options in Appearance for desktop and web, high-contrast retuned palettes, and the expanded 79-test E2E suite. Same unsigned asset matrix: Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server amd64/arm64 tarballs and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.2`).
   - `v0.2.3` (tag `v0.2.3`) — row baseline alignment fix: drag handle, bullet/triangle controls, writing line, status chips and focused textarea now share the row's 24px line box across fonts and palettes, covered by an E2E alignment guard (80 E2E tests). Same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.3`).
+  - `v0.2.4` (tag `v0.2.4`) — mobile web UX overhaul: 14px tree indents with subtle guides, 32px chevron/bullet controls, 15px idle / 16px editable text, stacked TODO/NOW badges, compact 44px header/toolbar targets with a More menu (History/Export/Import/Shortcuts), a touch editing bar above the keyboard (outdent, indent, status/horizon cycles, move up/down, add child, delete), and the web footer (`Saved locally`) replaced by a header cloud-check sync indicator. Palettes moved to shared neutral light/dark surfaces with vibrant red (`#e11d2e`/`#ff4d5a`), blue (`#1d5bff`), purple (`#7c3aed`/`#a855f7`) and grey accents; refreshed home screenshots, 83 E2E tests. Same unsigned asset matrix and `SHA256SUMS.txt` (`https://github.com/aurghya-0/au-outline/releases/tag/v0.2.4`).
 - **Evidence**: 182 Vitest tests (25 files) incl. crypto/recovery/wrong-key,
   background sync, OAuth device flow, Worker D1/revoke/CORS/delete; 50 Playwright
   tests including M8 two-device encrypted sync, OAuth sign-in/revoke, background
@@ -1456,7 +1457,7 @@ control remain out of scope. The MCP server is local stdio only (desktop).
 
 ## Testing
 
-**Current suite (v0.2.3 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 83
+**Current suite (v0.2.4 Go server + responsive web shell + admin dashboard + realtime sync): 256 Vitest tests in 35 files, 83
 Playwright E2E tests.** Earlier per-milestone counts below are historical snapshots
 and include tests for the removed Cloudflare Worker where noted.
 
