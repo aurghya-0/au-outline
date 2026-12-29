@@ -74,7 +74,7 @@ func serveFakeMcpHost(t *testing.T, conn *websocket.Conn, calls chan<- string) {
 					result = map[string]any{
 						"protocolVersion": "2025-06-18",
 						"capabilities":    map[string]any{"tools": map[string]any{}},
-						"serverInfo":      map[string]any{"name": "au-outline-mcp", "version": "0.4.1"},
+						"serverInfo":      map[string]any{"name": "au-outline-mcp", "version": "0.4.2"},
 					}
 				case "tools/list":
 					result = map[string]any{"tools": []any{map[string]any{"name": "list_outlines"}}}
