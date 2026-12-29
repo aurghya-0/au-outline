@@ -109,7 +109,7 @@ Release AABs include native debug symbols for Play Console: the Gradle build set
 
 - `ci.yml` runs typecheck, Vitest, the 10k benchmark gate, builds, Playwright E2E, Docker image build, and Rust fmt/clippy/tests.
 - `release.yml` runs on `v*` tags (or manual dispatch with a matching tag), verifies app versions, builds unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server tarballs (`amd64`/`arm64`), and publishes a GitHub Release with `SHA256SUMS.txt`.
-- Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.3.1`](https://github.com/aurghya-0/au-outline/releases/tag/v0.3.1).
+- Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.4.0`](https://github.com/aurghya-0/au-outline/releases/tag/v0.4.0).
 
 ---
 
