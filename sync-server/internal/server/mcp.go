@@ -365,6 +365,28 @@ func (a *App) routeMcp(w http.ResponseWriter, r *http.Request, seg []string) err
 		default:
 			return httpErr(http.StatusMethodNotAllowed, "method not allowed")
 		}
+	case len(seg) == 3 && seg[2] == "oauth-clients":
+		actx, err := a.requireAuth(r)
+		if err != nil {
+			return err
+		}
+		switch r.Method {
+		case http.MethodGet:
+			return a.handleListOAuthClients(w, r, actx)
+		case http.MethodPost:
+			return a.handleCreateOAuthClient(w, r, actx)
+		default:
+			return httpErr(http.StatusMethodNotAllowed, "method not allowed")
+		}
+	case len(seg) == 4 && seg[2] == "oauth-clients":
+		if err := methodNotAllowed(r, http.MethodDelete); err != nil {
+			return err
+		}
+		actx, err := a.requireAuth(r)
+		if err != nil {
+			return err
+		}
+		return a.handleRevokeOAuthClient(w, r, actx, seg[3])
 	case len(seg) == 4 && seg[2] == "tokens":
 		if err := methodNotAllowed(r, http.MethodDelete); err != nil {
 			return err
@@ -390,10 +412,12 @@ func (a *App) authenticateMcp(r *http.Request) (*authContext, error) {
 			hash := auth.HashToken(token)
 			var tokenID, userID, username, role string
 			var createdAt int64
+			nowMs := time.Now().UnixMilli()
 			err := a.Store.Pool.QueryRow(ctx, `
 				SELECT t.id, t.user_id, u.username, u.role, u.created_at
 				FROM mcp_tokens t JOIN users u ON u.id = t.user_id
-				WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND u.disabled_at IS NULL`, hash).
+				WHERE t.token_hash = $1 AND t.revoked_at IS NULL AND u.disabled_at IS NULL
+				  AND (t.expires_at IS NULL OR t.expires_at > $2)`, hash, nowMs).
 				Scan(&tokenID, &userID, &username, &role, &createdAt)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, httpErr(http.StatusUnauthorized, "authentication required")
@@ -517,6 +541,9 @@ func (h *mcpHub) writeLoop(ctx context.Context, host *mcpHost) {
 func (a *App) handleMcpEndpoint(w http.ResponseWriter, r *http.Request) error {
 	actx, err := a.authenticateMcp(r)
 	if err != nil {
+		if status, _ := errorFrom(err); status == http.StatusUnauthorized {
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+a.protectedResourceMetadataURL(r)+`"`)
+		}
 		return err
 	}
 	switch r.Method {
@@ -610,7 +637,7 @@ func (a *App) handleMcpDelete(w http.ResponseWriter, r *http.Request, actx *auth
 
 func (a *App) handleListMcpTokens(w http.ResponseWriter, r *http.Request, actx *authContext) error {
 	rows, err := a.Store.Pool.Query(r.Context(), `SELECT id, name, created_at, last_used_at, revoked_at
-		FROM mcp_tokens WHERE user_id = $1 ORDER BY created_at DESC, id ASC`, actx.UserID)
+		FROM mcp_tokens WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > $2) ORDER BY created_at DESC, id ASC`, actx.UserID, time.Now().UnixMilli())
 	if err != nil {
 		return err
 	}

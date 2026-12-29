@@ -1,4 +1,4 @@
-export const MCP_CLIENTS = ["codex", "claude", "antigravity", "pi", "omp"] as const;
+export const MCP_CLIENTS = ["codex", "claude", "gemini", "antigravity", "pi", "omp"] as const;
 export type McpClient = (typeof MCP_CLIENTS)[number];
 
 export interface LaunchCommand {
@@ -33,6 +33,13 @@ const CLIENT_INFO: Record<
     format: "json",
     setup: (cmd) => `claude mcp add --scope user au-outline -- ${cmd}`,
     note: "The JSON snippet is the mcpServers entry for .mcp.json or the user-scope section of ~/.claude.json.",
+  },
+  gemini: {
+    label: "Gemini CLI",
+    configPath: "~/.gemini/settings.json (user) or .gemini/settings.json (project)",
+    format: "json",
+    setup: (cmd) => `gemini mcp add au-outline ${cmd}`,
+    note: "Adds an mcpServers entry to settings.json; run `gemini mcp list` to verify.",
   },
   antigravity: {
     label: "Google Antigravity",
@@ -133,6 +140,8 @@ export function formatClientConfig(config: ClientConfig): string {
 export interface OnlineMcpEndpoint {
   url: string;
   token: string;
+  oauthClientId?: string;
+  oauthClientSecret?: string;
 }
 
 export interface OnlineClientConfig {
@@ -152,15 +161,30 @@ export function generateOnlineClientConfig(
   const info = CLIENT_INFO[client];
   const token = endpoint.token || "<YOUR_MCP_TOKEN>";
   const auth = `Bearer ${token}`;
-  const jsonPayload: Record<string, unknown> = {
-    mcpServers: {
-      "au-outline": {
-        type: "http",
-        url: endpoint.url,
-        headers: { Authorization: auth },
-      },
-    },
-  };
+  const jsonPayload: Record<string, unknown> =
+    client === "gemini"
+      ? {
+          mcpServers: {
+            "au-outline": {
+              httpUrl: endpoint.url,
+              oauth: {
+                enabled: true,
+                clientId: endpoint.oauthClientId || "<OAUTH_CLIENT_ID>",
+                clientSecret: endpoint.oauthClientSecret || "<OAUTH_CLIENT_SECRET>",
+                scopes: ["mcp"],
+              },
+            },
+          },
+        }
+      : {
+          mcpServers: {
+            "au-outline": {
+              type: "http",
+              url: endpoint.url,
+              headers: { Authorization: auth },
+            },
+          },
+        };
   if (client === "pi") jsonPayload.$schema = "https://pi.dev/schemas/mcp.schema.json";
   let setupCommand: string;
   switch (client) {
@@ -169,6 +193,9 @@ export function generateOnlineClientConfig(
       break;
     case "claude":
       setupCommand = `claude mcp add --transport http --scope user au-outline ${quoteArg(endpoint.url)} --header ${quoteArg(`Authorization: ${auth}`)}`;
+      break;
+    case "gemini":
+      setupCommand = `gemini mcp add --transport http au-outline ${quoteArg(endpoint.url)}`;
       break;
     case "antigravity":
       setupCommand = `agy mcp add --transport http au-outline ${quoteArg(endpoint.url)}`;
@@ -205,6 +232,8 @@ export function onlineClientNote(client: McpClient): string {
       return "Adds an HTTP [mcp_servers.au-outline] table with the Authorization header. Restart Codex after editing by hand.";
     case "claude":
       return "Uses the Streamable HTTP transport with an Authorization header; the JSON snippet works for .mcp.json or user scope.";
+    case "gemini":
+      return "Uses OAuth: create an OAuth client under Settings → MCP server, put its id/secret in settings.json, then run /mcp auth au-outline in Gemini CLI (or run `gemini mcp add` and let it discover OAuth via dynamic registration).";
     case "antigravity":
       return "Antigravity shares mcp_config.json across App/IDE/CLI; add the Authorization header in the raw config if the CLI does not accept it.";
     case "pi":

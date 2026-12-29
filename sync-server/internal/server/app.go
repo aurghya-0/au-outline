@@ -84,6 +84,10 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.serveAPI(w, r)
 		return
 	}
+	if isWellKnownOAuthPath(path) {
+		a.serveWellKnown(w, r)
+		return
+	}
 	a.serveStatic(w, r)
 }
 
@@ -168,6 +172,8 @@ func (a *App) routeAPI(w http.ResponseWriter, r *http.Request, ip string) error 
 		return a.routeAuth(w, r, seg, ip)
 	case "mcp":
 		return a.routeMcp(w, r, seg)
+	case "oauth":
+		return a.routeOAuth(w, r, seg, ip)
 	case "devices":
 		auth, err := a.requireSession(r)
 		if err != nil {

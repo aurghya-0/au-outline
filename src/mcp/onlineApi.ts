@@ -115,3 +115,46 @@ export async function createMcpToken(
 export async function revokeMcpToken(baseUrl: string, token: string, id: string): Promise<void> {
   await request(baseUrl, token, "DELETE", `/api/mcp/tokens/${encodeURIComponent(id)}`);
 }
+
+export interface OAuthClientInfo {
+  id: string;
+  name: string;
+  redirectUris: string[];
+  hasSecret: boolean;
+  createdAt: number;
+}
+
+function asOAuthClient(value: unknown): OAuthClientInfo {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  return {
+    id: typeof raw.id === "string" ? raw.id : "",
+    name: typeof raw.name === "string" ? raw.name : "",
+    redirectUris: Array.isArray(raw.redirectUris) ? raw.redirectUris.filter((u): u is string => typeof u === "string") : [],
+    hasSecret: raw.hasSecret === true,
+    createdAt: typeof raw.createdAt === "number" ? raw.createdAt : 0,
+  };
+}
+
+export async function listOAuthClients(baseUrl: string, token: string): Promise<OAuthClientInfo[]> {
+  const data = (await request(baseUrl, token, "GET", "/api/mcp/oauth-clients")) as Record<string, unknown> | null;
+  if (!data || !Array.isArray(data.clients)) return [];
+  return data.clients.map(asOAuthClient);
+}
+
+export async function createOAuthClient(
+  baseUrl: string,
+  token: string,
+  name: string,
+  redirectUris?: string[],
+): Promise<{ client: OAuthClientInfo; secret: string }> {
+  const data = (await request(baseUrl, token, "POST", "/api/mcp/oauth-clients", {
+    name,
+    ...(redirectUris && redirectUris.length > 0 ? { redirectUris } : {}),
+  })) as Record<string, unknown> | null;
+  if (!data || typeof data.secret !== "string") throw new Error("invalid OAuth client response");
+  return { client: asOAuthClient(data.client), secret: data.secret };
+}
+
+export async function revokeOAuthClient(baseUrl: string, token: string, id: string): Promise<void> {
+  await request(baseUrl, token, "DELETE", `/api/mcp/oauth-clients/${encodeURIComponent(id)}`);
+}

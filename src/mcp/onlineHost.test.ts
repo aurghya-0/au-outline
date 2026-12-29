@@ -211,5 +211,15 @@ describe("online MCP host", () => {
     });
     expect(codex.snippet).toContain("[mcp_servers.au-outline]");
     expect(codex.snippet).toContain("http_headers");
+    const gemini = generateOnlineClientConfig("gemini", {
+      url: "https://sync.example.com/api/mcp",
+      token: "",
+      oauthClientId: "aoc_abc",
+      oauthClientSecret: "aos_def",
+    });
+    expect(JSON.parse(gemini.snippet).mcpServers["au-outline"]).toEqual({
+      httpUrl: "https://sync.example.com/api/mcp",
+      oauth: { enabled: true, clientId: "aoc_abc", clientSecret: "aos_def", scopes: ["mcp"] },
+    });
   });
 });

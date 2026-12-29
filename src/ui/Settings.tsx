@@ -7,8 +7,16 @@ import {
   parseClient,
 } from "../mcp/clientConfig";
 import type { McpClient } from "../mcp/clientConfig";
-import { createMcpToken, listMcpTokens, onlineMcpUrl, revokeMcpToken } from "../mcp/onlineApi";
-import type { McpTokenInfo } from "../mcp/onlineApi";
+import {
+  createMcpToken,
+  createOAuthClient,
+  listMcpTokens,
+  listOAuthClients,
+  onlineMcpUrl,
+  revokeMcpToken,
+  revokeOAuthClient,
+} from "../mcp/onlineApi";
+import type { McpTokenInfo, OAuthClientInfo } from "../mcp/onlineApi";
 import type { OnlineMcpStatusInfo } from "../mcp/onlineHost";
 import { isMobileApp } from "../ipc";
 import { APP_FONTS, THEME_PALETTES } from "../settings";
@@ -170,6 +178,9 @@ export function Settings({
   const [mcpTokenName, setMcpTokenName] = useState("");
   const [mcpTokenValue, setMcpTokenValue] = useState<string | null>(null);
   const [mcpTokensBusy, setMcpTokensBusy] = useState(false);
+  const [oauthClients, setOauthClients] = useState<OAuthClientInfo[]>([]);
+  const [oauthClientName, setOauthClientName] = useState("");
+  const [oauthClientSecret, setOauthClientSecret] = useState<{ id: string; secret: string } | null>(null);
   const [writesBusy, setWritesBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -179,6 +190,8 @@ export function Settings({
   const mcpConfig = generateOnlineClientConfig(mcpClient, {
     url: mcpEndpoint || "https://your-sync-server/api/mcp",
     token: mcpTokenValue ?? "",
+    oauthClientId: oauthClientSecret?.id ?? oauthClients[0]?.id,
+    oauthClientSecret: oauthClientSecret?.secret,
   });
   const mcpText = [
     `Client: ${mcpConfig.label}`,
@@ -438,12 +451,51 @@ export function Settings({
   const refreshMcpTokens = async () => {
     if (!mcpBaseUrl) {
       setMcpTokens([]);
+      setOauthClients([]);
       return;
     }
     try {
       setMcpTokens(await listMcpTokens(mcpBaseUrl, mcpAuthToken));
+      setOauthClients(await listOAuthClients(mcpBaseUrl, mcpAuthToken));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const runCreateOAuthClient = async () => {
+    if (!mcpBaseUrl) {
+      setError("Connect to sync before creating an OAuth client");
+      return;
+    }
+    setMcpTokensBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const created = await createOAuthClient(mcpBaseUrl, mcpAuthToken, oauthClientName.trim());
+      setOauthClientSecret({ id: created.client.id, secret: created.secret });
+      setOauthClientName("");
+      await refreshMcpTokens();
+      setMessage(`Created OAuth client "${created.client.name}" — copy the secret now`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMcpTokensBusy(false);
+    }
+  };
+
+  const runRevokeOAuthClient = async (id: string) => {
+    setMcpTokensBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      await revokeOAuthClient(mcpBaseUrl, mcpAuthToken, id);
+      if (oauthClientSecret?.id === id) setOauthClientSecret(null);
+      await refreshMcpTokens();
+      setMessage("OAuth client revoked");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setMcpTokensBusy(false);
     }
   };
 
@@ -1379,6 +1431,64 @@ export function Settings({
                           </button>
                         </li>
                       ))}
+                  </ul>
+                )}
+              </div>
+              <div className="settings-subsection">
+                <h3>OAuth clients</h3>
+                <p className="hint">
+                  For clients that sign in with OAuth (Gemini CLI and similar). Give the client
+                  this id and secret; it opens a browser to sign in to this server. Clients that
+                  support dynamic registration need no setup. Redirects to http://localhost and
+                  http://127.0.0.1 (any port) are allowed.
+                </p>
+                <div className="maintenance-row">
+                  <label className="field">
+                    <span>Client name</span>
+                    <input
+                      type="text"
+                      name="oauthClientName"
+                      aria-label="OAuth client name"
+                      placeholder="Gemini CLI"
+                      value={oauthClientName}
+                      onChange={(e) => setOauthClientName(e.target.value)}
+                      disabled={mcpTokensBusy || !mcpBaseUrl}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={mcpTokensBusy || !mcpBaseUrl}
+                    onClick={() => void runCreateOAuthClient()}
+                  >
+                    Create OAuth client
+                  </button>
+                </div>
+                {oauthClientSecret && (
+                  <p className="hint" data-testid="oauth-client-secret">
+                    Client id: <code>{oauthClientSecret.id}</code> · secret (copy it now):{" "}
+                    <code>{oauthClientSecret.secret}</code>
+                  </p>
+                )}
+                {oauthClients.length === 0 ? (
+                  <p className="hint">No OAuth clients yet.</p>
+                ) : (
+                  <ul className="mcp-token-list">
+                    {oauthClients.map((client) => (
+                      <li key={client.id}>
+                        <span>
+                          <strong>{client.name}</strong> · <code>{client.id}</code>
+                        </span>
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={mcpTokensBusy}
+                          onClick={() => void runRevokeOAuthClient(client.id)}
+                        >
+                          Revoke
+                        </button>
+                      </li>
+                    ))}
                   </ul>
                 )}
               </div>
