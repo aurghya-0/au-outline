@@ -378,6 +378,12 @@ export class OutlineStore {
     this.doc.import(bytes);
   }
 
+  /** Import several remote updates as one Loro batch (one mirror/UI notification). */
+  importUpdates(updates: readonly Uint8Array[]): void {
+    if (updates.length === 0) return;
+    this.doc.importBatch(updates as Uint8Array[]);
+  }
+
   // ---- clipboard / export helpers -----------------------------------------
 
   subtreeJson(ids: readonly NodeId[]): string {

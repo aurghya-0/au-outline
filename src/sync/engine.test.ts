@@ -456,6 +456,48 @@ describe("OutlineSyncEngine (cursor feed)", () => {
     expect(shared.engine.status().error).toBeUndefined();
   });
 
+  it("pulls multi-chunk update feeds concurrently with batched imports and state writes", async () => {
+    const api = new MemorySyncApi();
+    const a = makeDevice(api, "dev-a", { snapshotUpdates: 1000 });
+    const b = makeDevice(api, "dev-b", { snapshotUpdates: 1000 });
+    await a.engine.start();
+    await b.engine.start();
+    for (let i = 0; i < 120; i++) {
+      a.store.insertNode({ parentId: null, text: `row ${i}` });
+      await a.engine.pushNow();
+    }
+    expect(api.outlines.get(OUTLINE)?.updates).toHaveLength(120);
+
+    api.clearCalls();
+    let notifications = 0;
+    const off = b.store.subscribe(() => notifications++);
+    let active = 0;
+    let maxActive = 0;
+    const originalGetUpdate = api.getUpdate.bind(api);
+    api.getUpdate = async (outlineId, cursor, expectedSha256) => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        return await originalGetUpdate(outlineId, cursor, expectedSha256);
+      } finally {
+        active--;
+      }
+    };
+    const writesBefore = b.stateStore.writes;
+    await b.engine.syncNow();
+    off();
+
+    expect(lines(b.store)).toEqual(Array.from({ length: 120 }, (_, i) => `row ${i}`));
+    expect(stateOf(b.stateStore).cursor).toBe(120);
+    expect(api.calls.filter((call) => call.method === "getChanges")).toHaveLength(1);
+    expect(api.calls.filter((call) => call.method === "getUpdate")).toHaveLength(120);
+    expect(maxActive).toBeGreaterThan(1);
+    expect(maxActive).toBeLessThanOrEqual(6);
+    expect(b.stateStore.writes - writesBefore).toBe(3);
+    expect(notifications).toBeLessThanOrEqual(3);
+  });
+
   it("reports status changes and compactNow snapshots at the applied cursor", async () => {
     const api = new MemorySyncApi();
     const statuses: SyncStatus[] = [];

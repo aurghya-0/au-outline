@@ -237,7 +237,7 @@ docs/                    plan.md (architecture/milestones) and mcp.md
 
 | Suite | Coverage |
 |---|---|
-| `pnpm test` | **264 Vitest tests** (37 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, live presence/reconnect, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP server + online host |
+| `pnpm test` | **265 Vitest tests** (37 files): model/store/CRDT, persistence/history, search, tags/mirrors, sync engine/merge/deletion/crypto/background/transport/auth client, live presence/reconnect, highlighting, Markdown/TeX/MathJax, checkboxes, routing/importers/reminders, MCP server + online host |
 | `pnpm test:go` | Go sync server tests: auth/roles, rate limits, blobs, admin APIs, accounts/sessions/password/delete, cursor sync, snapshots/tombstones, online MCP tokens/host relay/Streamable HTTP gateway, static/security; Postgres integration with `TEST_DATABASE_URL` |
 | `pnpm e2e` | **88 Playwright tests**: editing/keymap, node pages, MathJax, reload/storage, Web Locks, landing/login/sign-up, home screenshots, writing fonts, account settings, admin dashboard/roles, mobile drawer/tree/header menu/edit bar, kanban board/tasks list, search, mirrors/backlinks/tags, history, IME, realtime sync, offline/online conflict merge + checkpoint, bidirectional delete propagation, shared-outline presence/cursors/roles, devices/revocation, E2E encryption, background sync, accessibility and responsive checks |
 | `pnpm bench` | 100k-node gates: load ≤ 1.5 s, flatten ≤ 300 ms, collapse ≤ 5 ms, search ≤ 100 ms, RSS ≤ 500 MB (`bench:10k` in CI) |

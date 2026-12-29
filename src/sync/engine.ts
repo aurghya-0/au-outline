@@ -2,7 +2,7 @@ import { VersionVector } from "loro-crdt";
 import type { OutlineStore } from "../store/outlineStore";
 import { frameBlob, unframeBlob } from "./blob";
 import { SyncApiError } from "./transport";
-import type { RemoteOutline, SyncApi, WaitResult } from "./transport";
+import type { RemoteOutline, RemoteUpdate, SyncApi, WaitResult } from "./transport";
 
 export interface SyncStateStore {
   read(): Promise<string | null>;
@@ -133,6 +133,46 @@ function recordFromVV(vv: VersionVector): Record<string, number> {
 /** Remote outline ids present on the server (active or tombstoned). */
 export async function listRemoteOutlines(api: SyncApi): Promise<RemoteOutline[]> {
   return api.listOutlines();
+}
+
+/** Updates fetched concurrently per pull chunk; imports stay cursor-ordered. */
+const PULL_FETCH_CONCURRENCY = 6;
+/** Max updates merged/state-saved in one pull chunk (bounds memory and UI/fsync work). */
+const PULL_IMPORT_BATCH = 50;
+
+interface UpdateBatchResult {
+  blobs: Array<Uint8Array | undefined>;
+  error: unknown;
+}
+
+async function fetchUpdateBatch(
+  api: SyncApi,
+  outlineId: string,
+  updates: readonly RemoteUpdate[],
+): Promise<UpdateBatchResult> {
+  const results: Array<Uint8Array | undefined> = new Array(updates.length);
+  let next = 0;
+  let failure: unknown = null;
+  const workers = Array.from(
+    { length: Math.min(PULL_FETCH_CONCURRENCY, updates.length) },
+    async () => {
+      while (failure === null) {
+        const index = next++;
+        if (index >= updates.length) return;
+        const update = updates[index]!;
+        try {
+          const raw = await api.getUpdate(outlineId, update.cursor, update.sha256);
+          if (raw === null) throw new Error(`missing sync update ${update.cursor}`);
+          results[index] = raw;
+        } catch (error) {
+          failure ??= error;
+          return;
+        }
+      }
+    },
+  );
+  await Promise.all(workers);
+  return { blobs: results, error: failure };
 }
 
 /**
@@ -506,6 +546,16 @@ export class OutlineSyncEngine {
     }
   }
 
+  async #importRemoteBatch(blobs: Uint8Array[]): Promise<void> {
+    const payloads = blobs.map((blob) => unframeBlob(blob));
+    this.#applyingRemote = true;
+    try {
+      this.#store.importUpdates(payloads);
+    } finally {
+      this.#applyingRemote = false;
+    }
+  }
+
   async #notifyConflict(already: boolean, localPending: boolean): Promise<boolean> {
     if (already || !localPending || !this.#onConflictMerge) return already;
     try {
@@ -551,6 +601,7 @@ export class OutlineSyncEngine {
         progressed = true;
       }
 
+      const pending: RemoteUpdate[] = [];
       let expectedCursor = state.cursor + 1;
       for (const update of page.updates) {
         if (update.cursor <= state.cursor) continue;
@@ -559,19 +610,34 @@ export class OutlineSyncEngine {
             `missing sync update cursor ${expectedCursor} (received ${update.cursor})`,
           );
         }
-        const isOwnPush =
-          update.cursor === ownCursor || this.#ownPushCursors.has(update.cursor);
-        if (!isOwnPush) {
+        pending.push(update);
+        expectedCursor = update.cursor + 1;
+      }
+      for (let offset = 0; offset < pending.length; offset += PULL_IMPORT_BATCH) {
+        const chunk = pending.slice(offset, offset + PULL_IMPORT_BATCH);
+        const hasForeign = chunk.some(
+          (update) =>
+            update.cursor !== ownCursor && !this.#ownPushCursors.has(update.cursor),
+        );
+        if (hasForeign) {
           conflictNotified = await this.#notifyConflict(conflictNotified, mergeRisk);
         }
-        const raw = await this.#api.getUpdate(this.outlineId, update.cursor, update.sha256);
-        if (raw === null) throw new Error(`missing sync update ${update.cursor}`);
-        await this.#importRemote(raw);
-        state.cursor = update.cursor;
-        this.#mergeRemoteVV();
-        await this.#saveState();
-        expectedCursor = state.cursor + 1;
-        progressed = true;
+        const fetched = await fetchUpdateBatch(this.#api, this.outlineId, chunk);
+        // Apply the contiguous downloaded prefix even if a later fetch failed, so a
+        // mid-page network error still keeps progress up to the failed cursor.
+        const ready: Uint8Array[] = [];
+        for (const blob of fetched.blobs) {
+          if (blob === undefined) break;
+          ready.push(blob);
+        }
+        if (ready.length > 0) {
+          await this.#importRemoteBatch(ready);
+          state.cursor = chunk[ready.length - 1]!.cursor;
+          this.#mergeRemoteVV();
+          await this.#saveState();
+          progressed = true;
+        }
+        if (fetched.error !== null) throw fetched.error;
       }
 
       if (state.cursor >= page.cursor) break;
