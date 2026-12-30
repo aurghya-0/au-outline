@@ -30,7 +30,7 @@ Steps for a release:
    `RELEASE_TAG=vX.Y.Z node scripts/check-release-version.mjs`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
 2. Commit the bump (e.g. `chore: bump version to X.Y.Z`).
 3. Create an annotated tag: `git tag -a vX.Y.Z -m "vX.Y.Z"`.
-4. Only when the user explicitly authorizes publishing, push `master` and the tag: `git push origin master vX.Y.Z`. The tag runs `.github/workflows/release.yml` (version check, Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage builds, GitHub Release with `SHA256SUMS.txt`; unsigned). Manual workflow dispatch requires a `tag` input matching the app version.
+4. Only when the user explicitly authorizes publishing, push `master` and the tag: `git push origin master vX.Y.Z`. The tag runs `.github/workflows/release.yml` (version check, Windows x64/ARM64 MSI/NSIS + Linux x64 deb/AppImage builds with Tauri updater signatures, GitHub Release with `latest.json` and `SHA256SUMS.txt`; unsigned). Desktop builds require the `TAURI_SIGNING_PRIVATE_KEY` repository secret (never commit the matching private key). Manual workflow dispatch requires a `tag` input matching the app version.
 5. After the release is published, update `README.md` and `docs/plan.md` with the release URL, included changes and asset details.
 
 ## Working norms

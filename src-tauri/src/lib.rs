@@ -3,6 +3,8 @@ mod android;
 mod files;
 mod keychain;
 mod net;
+#[cfg(desktop)]
+mod updater;
 
 use std::{
     fs::{self, OpenOptions},
@@ -109,6 +111,7 @@ pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(desktop)]
     let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -140,6 +143,8 @@ pub fn run() {
             let state = app.state::<Startup>();
             *state.log_path.lock().unwrap() = Some(log_path);
             log_line(&state, "window_created", "");
+            #[cfg(desktop)]
+            updater::spawn(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

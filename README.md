@@ -25,7 +25,7 @@
 
 Local-first outline notes for desktop and web, with optional self-hosted sync (Go + Postgres) that also serves the web app.
 
-- **Desktop:** Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows and incremental row cache. Local-only by default, no account or telemetry.
+- **Desktop:** Tauri v2 + Rust shell, React + TypeScript UI, Loro CRDT, virtualized rows and incremental row cache. Local-only by default, no account or telemetry. Desktop releases update automatically: the app checks the latest GitHub Release shortly after launch and every 30 minutes, downloads and signature-verifies a newer build, installs it and relaunches (Windows NSIS/MSI passive install; Linux AppImage/deb). Web and Android are not auto-updated by the app.
 - **Android:** Tauri v2 Android app (`com.auoutline.app`) reusing the same React/Loro core with the mobile shell (compact header with Find/More menu, drawer, touch editing bar above the keyboard, hardware back closes menus/search/pages/settings, no auto-keyboard on load/settings/node pages), Android Keystore-backed secrets, Storage Access Framework import/export, and system status/navigation bar backgrounds + icon contrast that follow the active light/dark theme (`#f6f6f7` / `#0e0f12`). The online MCP server works from Android too when signed in to sync.
 - **Outline tools:** multiple outlines, Outline / Kanban / Tasks views, multi-row selection and bulk edits, drag-and-drop, subtree copy/cut/paste, undo/redo, node pages/deep links, cross-outline search, `#tags`, `((nodeId|alias))` mirrors/backlinks, history checkpoints, reminders, status chips, Markdown/OPML/JSON import/export.
 - **Editing:** inline Markdown, MathJax TeX math, Markdown checkboxes (Enter continues with a new unchecked checkbox), semantic date/time/reminder highlighting, four high-contrast neutral light/dark palettes with vibrant accents (red, blue #1D5BFF, purple, grey), and serif/sans/monospace writing fonts.
@@ -46,7 +46,7 @@ Requirements: Rust stable with [Tauri v2 prerequisites](https://v2.tauri.app/sta
 ```bash
 pnpm install
 pnpm tauri dev                          # desktop app (dev)
-pnpm tauri build                        # release build + installers
+pnpm tauri build                        # release build + installers (+ signed updater artifacts)
 pnpm tauri build --no-bundle            # release executable only
 
 pnpm tauri android dev                  # Android app on a device/emulator (dev)
@@ -114,9 +114,9 @@ Release AABs include native debug symbols for Play Console: the Gradle build set
 
 - `android.yml` runs on manual dispatch and when called by `release.yml`, builds release APK + AAB with JDK 21/SDK 37/NDK 27.0.12077973, and uploads `android-release` (`*.apk`, `*.aab`, `SHA256SUMS.txt`). It signs with `AU_OUTLINE_KEYSTORE_BASE64` + password/alias/key-password secrets when configured, otherwise uploads unsigned artifacts.
 - `ci.yml` runs typecheck, Vitest, the 10k benchmark gate, builds, Playwright E2E, Docker image build, and Rust fmt/clippy/tests.
-- `release.yml` runs on `v*` tags (or manual dispatch with a matching tag), verifies app versions, builds unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server tarballs (`amd64`/`arm64`), the Android APK/AAB (signed only if the keystore secrets are set), and publishes a GitHub Release with `SHA256SUMS.txt`.
+- `release.yml` runs on `v*` tags (or manual dispatch with a matching tag), verifies app versions, builds unsigned Windows x64/ARM64 MSI/NSIS, Linux x64 deb/AppImage, Linux server tarballs (`amd64`/`arm64`), the Android APK/AAB (signed only if the keystore secrets are set), generates the updater `latest.json` manifest, and publishes a GitHub Release with `SHA256SUMS.txt`. Desktop auto-updates require the `TAURI_SIGNING_PRIVATE_KEY` repository secret (Tauri updater minisign private key; keep it out of the repo); the workflow publishes matched `.sig` files and `latest.json`, and desktop builds fail early if the secret is missing. Local release builds need the same env var.
 - Releases: [all releases](https://github.com/aurghya-0/au-outline/releases) · [latest `v0.4.5`](https://github.com/aurghya-0/au-outline/releases/tag/v0.4.5).
-- `v0.4.6` (upcoming): fixes the blank Android Settings screen when sync is not configured.
+- `v0.4.6` (upcoming): fixes the blank Android Settings screen when sync is not configured; adds automatic desktop updates (download, verify, install and relaunch on the next published release).
 - `v0.4.5`: the Android APK and AAB are now attached to the GitHub Release alongside the other binaries (unsigned, and so not installable, unless the keystore secrets are set), and the Android build uses the `platforms;android-37.0` SDK package. Release assets are Windows x64/ARM64 MSI + NSIS, Linux x64 deb/AppImage, Linux server amd64/arm64 tarballs, Android APK/AAB, and `SHA256SUMS.txt`.
 - `v0.4.4`: public read-only node links at `/share/<token>`, private account-wide People directory and `@` mentions with cross-outline rename/delete propagation, and the Android APK/AAB GitHub Actions workflow. Release assets are Windows x64/ARM64 MSI + NSIS, Linux x64 deb/AppImage, Linux server amd64/arm64 tarballs, and `SHA256SUMS.txt`; the Android workflow uploads the `android-release` artifact with APK, AAB, and `SHA256SUMS.txt` on the tag.
 - `v0.4.3`: OAuth 2.1/PKCE MCP authorization for Gemini and similar clients, including configurable hosted redirect URIs and the consent form Origin fix. Release assets are Windows x64/ARM64 MSI + NSIS, Linux x64 deb/AppImage, Linux server amd64/arm64 tarballs, and `SHA256SUMS.txt`.
@@ -240,7 +240,7 @@ src-tauri/               Rust desktop shell: persistence, keychain, HTTP, Tauri 
 sync-server/             Go API + CLI, Postgres migrations, blob store, auth/account, sync protocol, tests
 src/ui/WebShell.tsx      responsive web shell
 Dockerfile, compose.yaml, .env.example, deploy/   web + sync server + Postgres + VPS/Caddy deploy
-scripts/                 benchmarks and sync test harness
+scripts/                 benchmarks, sync test harness, updater release manifest generator
 tests/e2e/               Playwright end-to-end tests
 docs/                    plan.md (architecture/milestones) and mcp.md
 ```
