@@ -1,6 +1,6 @@
 [package]
 name = "au-outline"
-version = "0.4.4"
+version = "0.4.5"
 description = "Local-first outline notes"
 edition = "2021"
 
