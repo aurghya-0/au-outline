@@ -2,9 +2,8 @@ name: android
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
+  # Called by release.yml so the APK/AAB are published with each release.
+  workflow_call:
 
 permissions:
   contents: read

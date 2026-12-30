@@ -138,8 +138,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  android:
+    needs: check-version
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
   release:
-    needs: [check-version, build, server]
+    needs: [check-version, build, server, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -153,6 +158,8 @@ jobs:
       - name: Generate checksums
         run: |
           cd artifacts
+          # The Android artifact ships its own list; publish only the combined one.
+          rm -f SHA256SUMS.txt
           sha256sum * > ../SHA256SUMS.txt
           cat ../SHA256SUMS.txt
       - name: Create or update GitHub release
