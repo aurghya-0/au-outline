@@ -162,6 +162,59 @@ describe("HTTP cursor sync API", () => {
     await expect(badHash.getSnapshot("o", ABC_SHA)).rejects.toThrow(/hash mismatch/);
   });
 
+  it("downloads contiguous update ranges in one request and verifies sizes and hashes", async () => {
+    const abc = utf8Encode("abc");
+    const def = utf8Encode("def");
+    const abcSha = await sha256Hex(abc);
+    const defSha = await sha256Hex(def);
+    const updates = [
+      { cursor: 1, sha256: abcSha, size: abc.length },
+      { cursor: 2, sha256: defSha, size: def.length },
+    ];
+    const combined = new Uint8Array([...abc, ...def]);
+    const { requests, http } = requestRecorder(async (req) => {
+      if (
+        req.url.endsWith("/api/outlines/o%2Fa/updates?from=1&to=2") ||
+        req.url.endsWith("/api/people/updates?from=1&to=2")
+      ) {
+        return { status: 200, body: combined };
+      }
+      return { status: 404 };
+    });
+    const api = createHttpSyncApi("https://sync.example.com/base", "tok", http);
+
+    expect(await api.getUpdates!("o/a", updates)).toEqual([abc, def]);
+    expect(await api.getPeopleUpdates!(updates)).toEqual([abc, def]);
+    expect(requests.map((r) => r.url)).toEqual([
+      "https://sync.example.com/base/api/outlines/o%2Fa/updates?from=1&to=2",
+      "https://sync.example.com/base/api/people/updates?from=1&to=2",
+    ]);
+
+    const badSize = createHttpSyncApi("https://sync.example.com", "tok", async () => ({
+      status: 200,
+      body: abc,
+    }));
+    await expect(badSize.getUpdates!("o", updates)).rejects.toThrow(/size mismatch/);
+
+    const badHash = createHttpSyncApi("https://sync.example.com", "tok", async () => ({
+      status: 200,
+      body: combined,
+    }));
+    await expect(
+      badHash.getUpdates!("o", [
+        { cursor: 1, sha256: defSha, size: abc.length },
+        updates[1]!,
+      ]),
+    ).rejects.toThrow(/hash mismatch/);
+
+    await expect(
+      api.getUpdates!("o", [
+        { cursor: 1, sha256: abcSha, size: abc.length },
+        { cursor: 3, sha256: defSha, size: def.length },
+      ]),
+    ).rejects.toThrow(/contiguous/);
+  });
+
   it("validates base URL and response shapes and allows cookie auth with an empty token", async () => {
     expect(() => createHttpSyncApi("  ", "t")).toThrow(/URL/);
     const cookieAuth = createHttpSyncApi("https://x", "");

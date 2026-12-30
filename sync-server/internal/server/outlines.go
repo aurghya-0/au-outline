@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -85,6 +86,12 @@ func (a *App) routeOutlines(w http.ResponseWriter, r *http.Request, seg []string
 		}
 		return a.handleWait(w, r, actx, outlineID)
 	case "updates":
+		if len(seg) == 4 {
+			if err := methodNotAllowed(r, http.MethodGet); err != nil {
+				return err
+			}
+			return a.handleGetUpdateRange(w, r, actx, outlineID)
+		}
 		if len(seg) == 5 {
 			if err := methodNotAllowed(r, http.MethodGet); err != nil {
 				return err
@@ -421,6 +428,103 @@ func (a *App) serveBlob(w http.ResponseWriter, sha string, size int64, snapshotC
 	buf := make([]byte, 64*1024)
 	_, _ = io.CopyBuffer(w, f, buf)
 	return nil
+}
+
+const maxUpdateRangeCount = 200
+
+func parseUpdateRange(r *http.Request) (from, to int64, err error) {
+	q := r.URL.Query()
+	from, err = parsePositive(q.Get("from"))
+	if err != nil {
+		return 0, 0, err
+	}
+	to, err = parsePositive(q.Get("to"))
+	if err != nil {
+		return 0, 0, err
+	}
+	if to < from || to-from+1 > maxUpdateRangeCount {
+		return 0, 0, httpErr(http.StatusBadRequest, "update range must be contiguous and at most 200 updates")
+	}
+	return from, to, nil
+}
+
+func scanUpdateMetas(rows pgx.Rows) ([]updateMeta, error) {
+	defer rows.Close()
+	updates := make([]updateMeta, 0)
+	for rows.Next() {
+		var u updateMeta
+		if err := rows.Scan(&u.Cursor, &u.SHA256, &u.Size); err != nil {
+			return nil, err
+		}
+		updates = append(updates, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return updates, nil
+}
+
+// serveUpdateRange writes concatenated update frames for one contiguous cursor
+// range so a new device can pull history in one request instead of one per update.
+func (a *App) serveUpdateRange(w http.ResponseWriter, updates []updateMeta, from, to int64) error {
+	if int64(len(updates)) != to-from+1 {
+		return httpErr(http.StatusConflict, "updates no longer available; refresh changes")
+	}
+	for i := range updates {
+		if updates[i].Cursor != from+int64(i) {
+			return httpErr(http.StatusConflict, "updates no longer available; refresh changes")
+		}
+	}
+	files := make([]*os.File, 0, len(updates))
+	defer func() {
+		for _, f := range files {
+			_ = f.Close()
+		}
+	}()
+	var total int64
+	for _, u := range updates {
+		f, err := a.Blobs.Open(u.SHA256)
+		if errors.Is(err, blobs.ErrNotFound) {
+			return httpErr(http.StatusConflict, "updates no longer available; refresh changes")
+		}
+		if err != nil {
+			return err
+		}
+		files = append(files, f)
+		total += u.Size
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(total, 10))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	buf := make([]byte, 64*1024)
+	for _, f := range files {
+		if _, err := io.CopyBuffer(w, f, buf); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) handleGetUpdateRange(w http.ResponseWriter, r *http.Request, actx *authContext, outlineID string) error {
+	if _, err := a.requireOutlineAccess(r.Context(), a.Store.Pool, actx.UserID, outlineID, memberRoleViewer); err != nil {
+		return err
+	}
+	from, to, err := parseUpdateRange(r)
+	if err != nil {
+		return err
+	}
+	rows, err := a.Store.Pool.Query(r.Context(), `SELECT cursor, sha256, size FROM outline_updates
+		WHERE outline_id = $1 AND cursor BETWEEN $2 AND $3
+		ORDER BY cursor ASC`, outlineID, from, to)
+	if err != nil {
+		return err
+	}
+	updates, err := scanUpdateMetas(rows)
+	if err != nil {
+		return err
+	}
+	return a.serveUpdateRange(w, updates, from, to)
 }
 
 func (a *App) handleGetUpdate(w http.ResponseWriter, r *http.Request, actx *authContext, outlineID string, cursor int64) error {

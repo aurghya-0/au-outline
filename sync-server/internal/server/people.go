@@ -83,6 +83,12 @@ func (a *App) routePeople(w http.ResponseWriter, r *http.Request, seg []string, 
 			return httpErr(http.StatusMethodNotAllowed, "method not allowed")
 		}
 	case "updates":
+		if len(seg) == 3 {
+			if err := methodNotAllowed(r, http.MethodGet); err != nil {
+				return err
+			}
+			return a.handleGetPeopleUpdateRange(w, r, actx)
+		}
 		if len(seg) == 4 {
 			if err := methodNotAllowed(r, http.MethodGet); err != nil {
 				return err
@@ -263,6 +269,24 @@ func (a *App) handlePeopleChanges(w http.ResponseWriter, r *http.Request, actx *
 		"nextCursor": nextCursor,
 	})
 	return nil
+}
+
+func (a *App) handleGetPeopleUpdateRange(w http.ResponseWriter, r *http.Request, actx *authContext) error {
+	from, to, err := parseUpdateRange(r)
+	if err != nil {
+		return err
+	}
+	rows, err := a.Store.Pool.Query(r.Context(), `SELECT cursor, sha256, size FROM people_updates
+		WHERE user_id = $1 AND cursor BETWEEN $2 AND $3
+		ORDER BY cursor ASC`, actx.UserID, from, to)
+	if err != nil {
+		return err
+	}
+	updates, err := scanUpdateMetas(rows)
+	if err != nil {
+		return err
+	}
+	return a.serveUpdateRange(w, updates, from, to)
 }
 
 func (a *App) handleGetPeopleUpdate(w http.ResponseWriter, r *http.Request, actx *authContext, cursor int64) error {

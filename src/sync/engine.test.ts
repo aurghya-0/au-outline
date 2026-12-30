@@ -9,6 +9,7 @@ import {
 } from "./engine";
 import type { SyncEngineOptions, SyncState, SyncStateStore, SyncStatus } from "./engine";
 import { MemorySyncApi } from "./testApi";
+import { SyncApiError } from "./transport";
 
 class MemoryStateStore implements SyncStateStore {
   raw: string | null = null;
@@ -468,6 +469,8 @@ describe("OutlineSyncEngine (cursor feed)", () => {
     }
     expect(api.outlines.get(OUTLINE)?.updates).toHaveLength(120);
 
+    // Exercise the per-update fallback used with servers before the range endpoint.
+    Object.defineProperty(api, "getUpdates", { value: undefined });
     api.clearCalls();
     let notifications = 0;
     const off = b.store.subscribe(() => notifications++);
@@ -496,6 +499,53 @@ describe("OutlineSyncEngine (cursor feed)", () => {
     expect(maxActive).toBeLessThanOrEqual(6);
     expect(b.stateStore.writes - writesBefore).toBe(3);
     expect(notifications).toBeLessThanOrEqual(3);
+  });
+
+  it("pulls a page through batched update-range requests", async () => {
+    const api = new MemorySyncApi();
+    const a = makeDevice(api, "dev-a", { snapshotUpdates: 1000 });
+    const b = makeDevice(api, "dev-b", { snapshotUpdates: 1000 });
+    await a.engine.start();
+    await b.engine.start();
+    for (let i = 0; i < 120; i++) {
+      a.store.insertNode({ parentId: null, text: `row ${i}` });
+      await a.engine.pushNow();
+    }
+    expect(api.outlines.get(OUTLINE)?.updates).toHaveLength(120);
+
+    api.clearCalls();
+    const writesBefore = b.stateStore.writes;
+    await b.engine.syncNow();
+
+    expect(lines(b.store)).toEqual(Array.from({ length: 120 }, (_, i) => `row ${i}`));
+    expect(stateOf(b.stateStore).cursor).toBe(120);
+    expect(api.calls.filter((call) => call.method === "getChanges")).toHaveLength(1);
+    expect(api.calls.filter((call) => call.method === "getUpdates")).toHaveLength(3);
+    expect(api.calls.filter((call) => call.method === "getUpdate")).toHaveLength(0);
+    expect(b.stateStore.writes - writesBefore).toBe(3);
+  });
+
+  it("falls back to single-update downloads when the batch route returns 404", async () => {
+    const api = new MemorySyncApi();
+    const a = makeDevice(api, "dev-a", { snapshotUpdates: 1000 });
+    const b = makeDevice(api, "dev-b", { snapshotUpdates: 1000 });
+    await a.engine.start();
+    await b.engine.start();
+    a.store.insertNode({ parentId: null, text: "first" });
+    await a.engine.pushNow();
+    a.store.insertNode({ parentId: null, text: "second" });
+    await a.engine.pushNow();
+
+    api.clearCalls();
+    api.getUpdates = async () => {
+      api.calls.push({ method: "getUpdates", outlineId: OUTLINE });
+      throw new SyncApiError(404, "not found");
+    };
+    await b.engine.syncNow();
+
+    expect(lines(b.store)).toEqual(["first", "second"]);
+    expect(api.calls.filter((call) => call.method === "getUpdates")).toHaveLength(1);
+    expect(api.calls.filter((call) => call.method === "getUpdate")).toHaveLength(2);
   });
 
   it("reports status changes and compactNow snapshots at the applied cursor", async () => {

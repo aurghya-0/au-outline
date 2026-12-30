@@ -149,6 +149,34 @@ export class MemorySyncApi implements SyncApi {
     return new Uint8Array(update.bytes);
   }
 
+  async getUpdates(outlineId: string, updates: readonly RemoteUpdate[]): Promise<Uint8Array[]> {
+    this.calls.push({
+      method: "getUpdates",
+      outlineId,
+      detail: `${updates[0]?.cursor ?? 0}-${updates[updates.length - 1]?.cursor ?? 0}`,
+    });
+    return this.#getUpdateBatch(this.#existing(outlineId), outlineId, updates);
+  }
+
+  async #getUpdateBatch(
+    record: OutlineRecord,
+    outlineId: string,
+    updates: readonly RemoteUpdate[],
+  ): Promise<Uint8Array[]> {
+    const blobs: Uint8Array[] = [];
+    for (const meta of updates) {
+      const failure = this.failGetUpdate?.(outlineId, meta.cursor);
+      if (failure) throw failure;
+      const update = record.updates.find((u) => u.cursor === meta.cursor);
+      if (!update) throw new SyncApiError(404, "update not found");
+      if (update.sha256 !== meta.sha256 || (await sha256Hex(update.bytes)) !== meta.sha256) {
+        throw new Error("update hash mismatch");
+      }
+      blobs.push(new Uint8Array(update.bytes));
+    }
+    return blobs;
+  }
+
   async getSnapshot(outlineId: string, expectedSha256: string): Promise<Uint8Array | null> {
     this.calls.push({ method: "getSnapshot", outlineId });
     const snapshot = this.outlines.get(outlineId)?.snapshot;
@@ -283,6 +311,15 @@ export class MemorySyncApi implements SyncApi {
     if (update.sha256 !== expectedSha256) throw new Error("update hash mismatch");
     if ((await sha256Hex(update.bytes)) !== expectedSha256) throw new Error("update hash mismatch");
     return new Uint8Array(update.bytes);
+  }
+
+  async getPeopleUpdates(updates: readonly RemoteUpdate[]): Promise<Uint8Array[]> {
+    this.calls.push({
+      method: "getPeopleUpdates",
+      outlineId: "people",
+      detail: `${updates[0]?.cursor ?? 0}-${updates[updates.length - 1]?.cursor ?? 0}`,
+    });
+    return this.#getUpdateBatch(this.peopleRecord, "people", updates);
   }
 
   async getPeopleSnapshot(expectedSha256: string): Promise<Uint8Array | null> {

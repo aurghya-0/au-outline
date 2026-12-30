@@ -283,6 +283,33 @@ func TestIntegrationOutlineSyncFlow(t *testing.T) {
 		t.Fatalf("invalid cursor text: %d", res.Status)
 	}
 
+	// Batched update range for new-device pulls (one request for a contiguous page).
+	res = doReq(t, http.MethodGet, base+"/api/outlines/outline1/updates?from=1&to=3", nil, authed)
+	if res.Status != 200 || string(res.Body) != "helloworldhello" ||
+		res.Header.Get("Content-Type") != "application/octet-stream" || res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("get update range: %d %q headers=%v", res.Status, res.Body, res.Header)
+	}
+	res = doReq(t, http.MethodGet, base+"/api/outlines/outline1/updates?from=2&to=3", nil, authed)
+	if res.Status != 200 || string(res.Body) != "worldhello" {
+		t.Fatalf("get partial update range: %d %q", res.Status, res.Body)
+	}
+	for _, query := range []string{
+		"",
+		"?from=0&to=2",
+		"?from=3&to=1",
+		"?from=1&to=201",
+		"?from=abc&to=2",
+	} {
+		res = doReq(t, http.MethodGet, base+"/api/outlines/outline1/updates"+query, nil, authed)
+		if res.Status != http.StatusBadRequest {
+			t.Fatalf("invalid update range %q: %d %s", query, res.Status, res.Body)
+		}
+	}
+	res = doReq(t, http.MethodGet, base+"/api/outlines/outline1/updates?from=1&to=99", nil, authed)
+	if res.Status != http.StatusConflict {
+		t.Fatalf("missing update range: %d %s", res.Status, res.Body)
+	}
+
 	// Snapshot lifecycle.
 	snap1 := []byte("snapshot-v1")
 	snap1SHA := shaHex(snap1)
@@ -316,6 +343,14 @@ func TestIntegrationOutlineSyncFlow(t *testing.T) {
 	changes = decodeMap(t, res)
 	if changes["snapshot"] != nil || len(decodeSlice(t, changes, "updates")) != 1 {
 		t.Fatalf("changes since snapshot cursor: %v", changes)
+	}
+	res = doReq(t, http.MethodGet, base+"/api/outlines/outline1/updates?from=1&to=2", nil, authed)
+	if res.Status != http.StatusConflict {
+		t.Fatalf("pruned update range: %d %s", res.Status, res.Body)
+	}
+	res = doReq(t, http.MethodGet, base+"/api/outlines/outline1/updates?from=3&to=3", nil, authed)
+	if res.Status != 200 || string(res.Body) != "hello" {
+		t.Fatalf("remaining update range: %d %q", res.Status, res.Body)
 	}
 
 	// Snapshot at cursor 3 prunes remaining update.

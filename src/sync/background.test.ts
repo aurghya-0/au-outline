@@ -255,6 +255,8 @@ describe("BackgroundSync", () => {
       onError: (id, error) => errors.push([id, error.message]),
     });
     cleanups.push(() => manager.dispose());
+    // Simulate a server without the batch range endpoint so partial-prefix behavior is exercised.
+    Object.defineProperty(api, "getUpdates", { value: undefined });
     api.failGetUpdate = (outlineId, cursor) =>
       outlineId === "partial" && cursor === 2 ? new Error("network down") : null;
     await manager.syncAllNow();

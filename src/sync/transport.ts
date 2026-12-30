@@ -81,6 +81,8 @@ export interface SyncApi {
   putUpdate(outlineId: string, deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult>;
   getChanges(outlineId: string, since: number, limit?: number): Promise<ChangesPage>;
   getUpdate(outlineId: string, cursor: number, expectedSha256: string): Promise<Uint8Array | null>;
+  /** Batch download for a contiguous cursor range; older servers return 404 and callers fall back. */
+  getUpdates?(outlineId: string, updates: readonly RemoteUpdate[]): Promise<Uint8Array[]>;
   getSnapshot(outlineId: string, expectedSha256: string): Promise<Uint8Array | null>;
   putSnapshot(outlineId: string, coversCursor: number, bytes: Uint8Array): Promise<PutResult>;
   deleteOutline(outlineId: string): Promise<DeleteResult>;
@@ -99,6 +101,7 @@ export interface SyncApi {
   putPeopleUpdate(deviceId: string, seq: number, bytes: Uint8Array): Promise<PutResult>;
   getPeopleChanges(since: number, limit?: number): Promise<ChangesPage>;
   getPeopleUpdate(cursor: number, expectedSha256: string): Promise<Uint8Array | null>;
+  getPeopleUpdates?(updates: readonly RemoteUpdate[]): Promise<Uint8Array[]>;
   getPeopleSnapshot(expectedSha256: string): Promise<Uint8Array | null>;
   putPeopleSnapshot(coversCursor: number, bytes: Uint8Array): Promise<PutResult>;
   waitForPeopleChanges?(since: number, timeoutMs: number): Promise<WaitResult>;
@@ -340,6 +343,38 @@ export function createHttpSyncApi(
     return body;
   }
 
+  async function fetchUpdateRange(
+    path: string,
+    updates: readonly RemoteUpdate[],
+  ): Promise<Uint8Array[]> {
+    if (updates.length === 0) return [];
+    const first = updates[0]!;
+    for (let i = 0; i < updates.length; i++) {
+      if (updates[i]!.cursor !== first.cursor + i) {
+        throw new Error("update range must be contiguous");
+      }
+    }
+    const last = updates[updates.length - 1]!;
+    const res = await request("GET", `${path}?from=${first.cursor}&to=${last.cursor}`);
+    assertOk(res, "download updates");
+    const body = res.body ?? new Uint8Array(0);
+    const expectedLength = updates.reduce((sum, update) => sum + update.size, 0);
+    if (body.length !== expectedLength) {
+      throw new SyncApiError(502, "download updates failed: size mismatch");
+    }
+    const blobs: Uint8Array[] = [];
+    let offset = 0;
+    for (const update of updates) {
+      const bytes = body.subarray(offset, offset + update.size);
+      offset += update.size;
+      if ((await sha256Hex(bytes)) !== update.sha256) {
+        throw new SyncApiError(502, "download update failed: hash mismatch");
+      }
+      blobs.push(bytes);
+    }
+    return blobs;
+  }
+
   return {
     async listOutlines() {
       const res = await request("GET", "/api/outlines");
@@ -372,6 +407,10 @@ export function createHttpSyncApi(
         expectedSha256,
         "download update",
       );
+    },
+
+    async getUpdates(outlineId, updates) {
+      return fetchUpdateRange(`/api/outlines/${encode(outlineId)}/updates`, updates);
     },
 
     async getSnapshot(outlineId, expectedSha256) {
@@ -500,6 +539,10 @@ export function createHttpSyncApi(
         expectedSha256,
         "download people update",
       );
+    },
+
+    async getPeopleUpdates(updates) {
+      return fetchUpdateRange("/api/people/updates", updates);
     },
 
     async getPeopleSnapshot(expectedSha256) {

@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	globalRateLimit  = 600
+	globalRateLimit  = 3000
 	globalRateWindow = time.Minute
 )
 

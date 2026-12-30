@@ -97,6 +97,17 @@ func TestIntegrationPeopleDocumentSyncAndIsolation(t *testing.T) {
 			t.Fatalf("get update %s: %d %q", cursor, res.Status, res.Body)
 		}
 	}
+	res = doReq(t, http.MethodGet, base+"/api/people/updates?from=1&to=2", nil, alice)
+	if res.Status != http.StatusOK || !bytes.Equal(res.Body, append(append([]byte{}, updateA...), updateB...)) {
+		t.Fatalf("get people update range: %d %q", res.Status, res.Body)
+	}
+	if res := doReq(t, http.MethodGet, base+"/api/people/updates?from=2&to=1", nil, alice); res.Status != http.StatusBadRequest {
+		t.Fatalf("invalid people update range: %d %s", res.Status, res.Body)
+	}
+	res = doReq(t, http.MethodGet, base+"/api/people/updates?from=1&to=9", nil, alice)
+	if res.Status != http.StatusConflict {
+		t.Fatalf("missing people update range: %d %s", res.Status, res.Body)
+	}
 	if res := doReq(t, http.MethodGet, base+"/api/people/changes?since=3", nil, alice); res.Status != http.StatusConflict {
 		t.Fatalf("cursor ahead: %d %s", res.Status, res.Body)
 	}
@@ -114,6 +125,9 @@ func TestIntegrationPeopleDocumentSyncAndIsolation(t *testing.T) {
 	}
 	if res := doReq(t, http.MethodGet, base+"/api/people/updates/1", nil, alice); res.Status != http.StatusNotFound {
 		t.Fatalf("covered update still present: %d", res.Status)
+	}
+	if res := doReq(t, http.MethodGet, base+"/api/people/updates?from=1&to=1", nil, alice); res.Status != http.StatusConflict {
+		t.Fatalf("pruned people update range: %d %s", res.Status, res.Body)
 	}
 	if res := doReq(t, http.MethodGet, base+"/api/people/snapshot", nil, alice); res.Status != http.StatusOK || string(res.Body) != string(snapBytes) {
 		t.Fatalf("get snapshot: %d %q", res.Status, res.Body)

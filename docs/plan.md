@@ -545,6 +545,7 @@ when E2E is enabled).
 | `GET /api/outlines` | List `{id, cursor, updatedAt, deletedAt?}` for the authenticated user. No object-key listing; titles stay inside the CRDT document. |
 | `PUT /api/outlines/:id/updates/:deviceId/:seq` | Upload one framed Loro update (≤ 8 MiB default; covers 5 MB imports/pastes). Idempotent on `(deviceId, seq)` with same hash; same seq + different hash → `409`. Server assigns the next cursor and returns it. |
 | `GET /api/outlines/:id/changes?since=C` | Return current cursor, latest snapshot metadata if `snapshot.coversCursor > C`, and updates after the snapshot/cursor (cursor-ordered, bounded page). Binary payloads fetched/stored raw. |
+| `GET /api/outlines/:id/updates?from=A&to=B` | Return a contiguous range of raw update payloads concatenated in cursor order (≤ 200 updates, validated against requested range/access). New-device pulls use one request per page instead of one request per update. |
 | `PUT /api/outlines/:id/snapshot` | Upload a client snapshot with `coversCursor` (≤ 20 MB). Accept only monotonically newer snapshots; after durable blob write, update the pointer and prune updates `cursor <= coversCursor` in one transaction. Never prune without a committed snapshot; optional retention grace before deleting blobs. |
 | `DELETE /api/outlines/:id` | Write a tombstone (rows + blobs purged after retention); outline list exposes tombstones so other devices hide/trash the local copy instead of resurrecting it. |
 | `GET /api/outlines/:id/wait?since=C&timeout=25` | Optional long-poll: resolves when the cursor advances or timeout expires. Baseline cursor polling (10–20 s) works first; long-poll is an optimization, not a correctness requirement. |
@@ -553,12 +554,13 @@ when E2E is enabled).
   Push exports the Loro update since `lastPushedVV`, uploads under the next device seq
   and advances `lastPushedVV` only after ack (concurrent edits stay pending). Pull
   applies the newer snapshot if `coversCursor > local cursor`, then pulls update
-  pages in cursor order with concurrent blob downloads (6 at a time), batched Loro
-  imports (≤ 50 updates per batch / one mirror notification and sync-state fsync per
-  batch; a failed download still applies the contiguous downloaded prefix), and
-  cursor persisted per batch. Compact after the existing ~512 updates / ~2 MB
-  thresholds. `BackgroundSync` and discovery use
-  `GET /api/outlines` rather than listing storage keys.
+  pages in cursor order, preferring batched range downloads (one request per 50
+  updates, falling back to concurrent per-update downloads for servers without the
+  range route), with batched Loro imports (≤ 50 updates per batch / one mirror
+  notification and sync-state fsync per batch; a failed per-update fallback still
+  applies the contiguous downloaded prefix), and cursor persisted per batch. Compact
+  after the existing ~512 updates / ~2 MB thresholds. `BackgroundSync` and discovery
+  use `GET /api/outlines` rather than listing storage keys.
 - Same-outline writes serialize in a Postgres transaction: lock/update the outline
   cursor (`SELECT … FOR UPDATE` or `UPDATE … SET cursor = cursor + 1 RETURNING cursor`)
   then insert the update. Snapshot pointer swap + covered-update delete happen in one
@@ -713,9 +715,9 @@ when E2E is enabled).
   resolved through `outlines`/`outline_members`, `/api/outlines`, public links or MCP.
   Endpoints: `POST /api/people/ensure` (atomic `INSERT … ON CONFLICT DO NOTHING`),
   `GET /api/people/changes`, `PUT /api/people/updates/:device/:seq`,
-  `GET /api/people/updates/:cursor`, `GET/PUT /api/people/snapshot`, and
-  `GET /api/people/wait`, matching outline cursor/device-idempotence/snapshot/retry
-  semantics. People blobs count toward account quota, are included in
+  `GET /api/people/updates/:cursor`, `GET /api/people/updates?from=A&to=B`,
+  `GET/PUT /api/people/snapshot`, and `GET /api/people/wait`, matching outline
+  cursor/device-idempotence/snapshot/retry semantics. People blobs count toward account quota, are included in
   `BlobReferencedByAny`/account-deletion cleanup, and are encrypted by
   `wrapEncryptedApi` when E2E encryption is unlocked. Local persistence reuses
   `OutlineStorage` under `people-<scope-hash>` (and `people-local` for desktop-only
@@ -1803,4 +1805,4 @@ and include tests for the removed Cloudflare Worker where noted.
 | Web: auth, XSS and E2E key | Web auth is same-origin `HttpOnly; Secure; SameSite=Lax` session cookie + Origin/CSRF checks + per-IP/account rate limits; no sync token in JS/IndexedDB. Open signup is rate-limited (5/10min/IP) and can be closed; no email recovery (admin reset). Account password change revokes other sessions + all devices. E2E master key is memory-only on web (passphrase/recovery on reload), keychain on desktop; server sees metadata/ciphertext sizes only. CSP allows self-hosted scripts/styles + `wasm-unsafe-eval`, no third-party scripts; local IndexedDB remains plaintext under browser-profile compromise. |
 | Private people plaintext at rest / on server | The people document is encrypted only when E2E encryption is enabled/unlocked; with E2E off the server stores opaque CRDT blobs containing profile contact fields, and local desktop files/IndexedDB remain plaintext. Documented in README, the directory privacy note and this plan. Contact fields never enter outline text, URLs, clipboard payloads, logs, MCP outline responses or shared outline documents. |
 | Docker/Postgres operations | Lightweight VPS path: prebuilt static Linux server tarball (`au-outline-sync-linux-amd64/arm64.tar.gz` from release) installed to `/opt/au-outline`, systemd `au-outline.service`, host PostgreSQL on loopback, blobs in `/var/lib/au-outline/blobs`, host Caddy drop-in/import; no Docker/Go/Node build on VPS, `SHA256SUMS.txt` verified, `.env` mode 600, logs omit tokens/cookies/payloads, backups `pg_dump -Fc` + blobs. Docker/Compose path remains for local/dedicated hosts (app container + Postgres + blob volume + Compose Caddy profile or direct TLS). Binary path verified in an Ubuntu resolute container with real PostgreSQL, systemd unit generation, API signup/health, web SPA and Caddy config validation; local Docker image + Compose stack smoke verified via PowerShell; direct Go TLS self-signed listener tested (HSTS/secure cookie). Still pending: live public VPS DNS/ACME rollout and backup/restore drill, Compose Caddy TLS live test, GHCR publish (explicit release only); single-node v1 (horizontal scaling needs shared/object blobs + Postgres notifications; rate limits are per-process in-memory). |
-| Public exposure with open signup | Argon2id (64 MiB/t=2/p=4) with 2-slot hash gate, dummy verify for unknown users, login 10/5min IP+user + 30/5min IP, signup 5/10min IP (close with `AU_OUTLINE_SIGNUP=closed`), global 600/min/IP API cap, bounded streaming bodies, per-user quota locked on user row, orphan blob/temp sweep, security headers/CSP/HSTS, Origin checks, optional direct TLS or Caddy profile, trusted-proxy opt-in for XFF/XFP. Behind hostile traffic, add the reverse proxy's own rate limiting/WAF; no email verification/recovery or MFA yet. |
+| Public exposure with open signup | Argon2id (64 MiB/t=2/p=4) with 2-slot hash gate, dummy verify for unknown users, login 10/5min IP+user + 30/5min IP, signup 5/10min IP (close with `AU_OUTLINE_SIGNUP=closed`), global 3000/min/IP API cap (raised from 600 so new-device pulls do not trip it; batched range downloads keep normal sync far below it), bounded streaming bodies, per-user quota locked on user row, orphan blob/temp sweep, security headers/CSP/HSTS, Origin checks, optional direct TLS or Caddy profile, trusted-proxy opt-in for XFF/XFP. Behind hostile traffic, add the reverse proxy's own rate limiting/WAF; no email verification/recovery or MFA yet. |

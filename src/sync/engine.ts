@@ -153,6 +153,8 @@ export async function listRemoteOutlines(api: SyncApi): Promise<RemoteOutline[]>
 const PULL_FETCH_CONCURRENCY = 6;
 /** Max updates merged/state-saved in one pull chunk (bounds memory and UI/fsync work). */
 const PULL_IMPORT_BATCH = 50;
+/** Keep a batch response well under the Rust/browser response cap. */
+const MAX_UPDATE_BATCH_BYTES = 32 * 1024 * 1024;
 
 interface UpdateBatchResult {
   blobs: Array<Uint8Array | undefined>;
@@ -165,6 +167,25 @@ async function fetchUpdateBatch(
   updates: readonly RemoteUpdate[],
   people: boolean,
 ): Promise<UpdateBatchResult> {
+  if (updates.length === 0) return { blobs: [], error: null };
+  const totalBytes = updates.reduce((sum, update) => sum + update.size, 0);
+  const getUpdates = people ? api.getPeopleUpdates : api.getUpdates;
+  if (typeof getUpdates === "function" && totalBytes <= MAX_UPDATE_BATCH_BYTES) {
+    try {
+      const blobs = people
+        ? await api.getPeopleUpdates!(updates)
+        : await api.getUpdates!(outlineId, updates);
+      if (blobs.length !== updates.length) {
+        throw new SyncApiError(502, "download updates failed: incomplete batch");
+      }
+      return { blobs, error: null };
+    } catch (error) {
+      // Servers before batched update downloads return 404/405 for the range route.
+      if (!(error instanceof SyncApiError) || (error.status !== 404 && error.status !== 405)) {
+        return { blobs: new Array(updates.length).fill(undefined), error };
+      }
+    }
+  }
   const results: Array<Uint8Array | undefined> = new Array(updates.length);
   let next = 0;
   let failure: unknown = null;

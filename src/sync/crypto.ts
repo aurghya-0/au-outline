@@ -226,6 +226,12 @@ export function wrapEncryptedApi(api: SyncApi, key: Uint8Array): SyncApi {
       const raw = await api.getPeopleUpdate(cursor, expectedSha256);
       return raw === null || raw.length === 0 ? raw : decryptBlob(raw, key);
     },
+    getPeopleUpdates: api.getPeopleUpdates
+      ? async (updates) => {
+          const raw = await api.getPeopleUpdates!(updates);
+          return raw.map((blob) => (blob.length === 0 ? blob : decryptBlob(blob, key)));
+        }
+      : undefined,
     putPeopleSnapshot: (coversCursor, bytes) =>
       api.putPeopleSnapshot(coversCursor, encryptBlob(bytes, key)),
     async getPeopleSnapshot(expectedSha256) {
@@ -243,6 +249,12 @@ export function wrapEncryptedApi(api: SyncApi, key: Uint8Array): SyncApi {
       const raw = await api.getUpdate(outlineId, cursor, expectedSha256);
       return raw === null || raw.length === 0 ? raw : decryptBlob(raw, key);
     },
+    getUpdates: api.getUpdates
+      ? async (outlineId, updates) => {
+          const raw = await api.getUpdates!(outlineId, updates);
+          return raw.map((blob) => (blob.length === 0 ? blob : decryptBlob(blob, key)));
+        }
+      : undefined,
     putSnapshot: (outlineId, coversCursor, bytes) =>
       api.putSnapshot(outlineId, coversCursor, encryptBlob(bytes, key)),
     async getSnapshot(outlineId, expectedSha256) {
