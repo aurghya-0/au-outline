@@ -39,6 +39,10 @@ jobs:
         with:
           packages: ""
 
+      - name: List available Android SDK packages
+        shell: bash
+        run: sdkmanager --list | grep -E "platforms;android-3[6-9]|build-tools;3[6-9]" || true
+
       - name: Install Android SDK components
         shell: bash
         run: |
