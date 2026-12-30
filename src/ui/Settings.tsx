@@ -186,8 +186,14 @@ export function Settings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const mcpBaseUrl = syncUrl || (!webMode && typeof window !== "undefined" ? window.location.origin : "");
-  const mcpEndpoint = onlineMcpUrl(mcpBaseUrl);
+  // Only the web app is served by the sync server; a native shell's origin is not a server.
+  const mcpBaseUrl = syncUrl || (webMode ? window.location.origin : "");
+  let mcpEndpoint = "";
+  try {
+    mcpEndpoint = onlineMcpUrl(mcpBaseUrl);
+  } catch {
+    // A rejected URL (e.g. web served over plain http) must not crash the screen.
+  }
   const mcpConfig = generateOnlineClientConfig(mcpClient, {
     url: mcpEndpoint || "https://your-sync-server/api/mcp",
     token: mcpTokenValue ?? "",
